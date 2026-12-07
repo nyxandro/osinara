@@ -8,10 +8,12 @@
  *   core's own.
  *
  * Each connector checks its link live (for example, whether this group is linked to a portal). A failed check
- * leaves that connector without tools for the step and is logged; the turn goes on with everything else. A
+ * leaves that connector without tools for the step and is logged; the turn goes on with everything else. So does
+ * a caller the database could not confirm (whether the chat is a guest's), as with the core's guest check. A
  * name the connector did not declare up front is dropped and logged: declared names are what the start-up
- * checks compared with the core's. A scenario gets a tool only when the connector allows it there, and an
- * external group's scheduled run re-checks its run, author and group before every call.
+ * checks compared with the core's. A scheduled run, and a child it delegated to, gets a tool only when the
+ * connector allows it there, as with the static tools; an external group's scheduled run re-checks its run,
+ * author and group before every call.
  */
 import type { DynamicResolveContext } from "../../runtime/context.js";
 import type { ToolDefinition } from "../../runtime/tool.js";
@@ -67,9 +69,20 @@ export async function connectorDynamicTools(
 ): Promise<ToolMap> {
   const linked = connectors.filter((connector) => connector.runtime.dynamicTools !== undefined);
   if (linked.length === 0) return {};
-  // The caller's surface was resolved from the same verified auth, so its trust zone is proven here.
-  const caller = await callerFromAuth(ctx.session.auth, resolvePresence(ctx));
-  const scenario = caller.presence === "scenario";
+  let caller: ConnectorCaller;
+  try {
+    // The caller's surface was resolved from the same verified auth, so its trust zone is proven here.
+    caller = await callerFromAuth(ctx.session.auth, resolvePresence(ctx));
+  } catch (error) {
+    // Without the caller's role nothing proves what a connector may show: no connector tools this step.
+    for (const connector of linked) {
+      console.error(JSON.stringify({ code: "AGENT_CONNECTOR_TOOLS_FAILED", connector: connector.declaration.name, ...errorCauseFields(error) }));
+    }
+    return {};
+  }
+  // The core's rule for its scheduled surfaces: a scheduled run and the children it delegated to. A wake-up
+  // keeps the live chat's tools, so a connector refuses a change there itself by `caller.presence`.
+  const scenario = isScheduledSession(ctx);
   // As in the core's external surface: an isolated run re-checks its run, author and group before each call.
   const externalScenario = caller.zone === "external" && isScheduledSession(ctx);
   const surface: Record<string, AnyToolDefinition> = {};

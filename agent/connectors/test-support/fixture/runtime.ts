@@ -2,7 +2,7 @@
  * The runtime of the test-only connector (#596).
  *
  * Export:
- * - `load`: a static tool per zone, a tool shown only to a linked group, a card, a route, a schedule,
+ * - `load`: a static tool per zone, a member's tool kept from scenarios, a tool shown only to a linked group, a card, a route, a schedule,
  *   a capture, a reminder copy, a skill preamble and a service skill (its skills are in the folder). Which group
  *   is linked is set by tests through `setFixtureLinkedGroup`.
  * - `setFixtureLinkedGroup`, `setFixtureReminderCopy`, `FIXTURE_CAPTURED`, `FIXTURE_SKILL_PREAMBLE`: test hooks
@@ -71,6 +71,8 @@ export function load(): ConnectorRuntime {
       { child: "none", definition: echo("fixture_owner"), name: "fixture_owner", privateQuestion: "none", scenario: false, zones: new Set(["owner"]) },
       { child: "read", definition: echo("fixture_member"), name: "fixture_member", privateQuestion: "none", readActions: ["read"], readView: READ_VIEW, scenario: true, zones: new Set(["member", "owner"]) },
       { child: "full", definition: echo("fixture_family"), name: "fixture_family", privateQuestion: "none", scenario: true, zones: new Set(["family_group"]) },
+      // Needs a person there; a delegated child of a live turn may still read with it.
+      { child: "read", definition: echo("fixture_live"), name: "fixture_live", privateQuestion: "none", readActions: ["read"], readView: READ_VIEW, scenario: false, zones: new Set(["member"]) },
     ],
   });
 }

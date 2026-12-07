@@ -252,7 +252,7 @@ export async function startApplication(options: ApplicationOptions): Promise<Run
     softwareUpdateCheckSchedule(),
     answerResendNoticesSchedule(),
     { cron: "* * * * *", name: "turn-recovery", run: ({ waitUntil }) => waitUntil(dispatcher.recover()) },
-  ], LOADED_CONNECTORS);
+  ], { failed: FAILED_CONNECTORS, loaded: LOADED_CONNECTORS });
 
   await dispatcher.recover();
   backgroundTasks.start();

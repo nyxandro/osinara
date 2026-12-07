@@ -4,9 +4,11 @@
  * Constructs covered:
  * - A static tool shows by its zones: the owner's only in the owner's private chat, a member's in every
  *   member's private chat and the owner's, a family group's only there; a tool without `scenario` is absent
- *   from a scheduled run; a delegated child sees a tool in full, its reading actions alone, or nothing.
+ *   from a scheduled run, and from a child the run delegated to; a delegated child sees a tool in full, its
+ *   reading actions alone, or nothing.
  * - A tool shown only with a live link appears while the link is there and leaves the next step after it
- *   goes; a failed live check leaves no tool of the connector and is logged; an external group's scenario
+ *   goes; a failed live check, or a caller the database could not confirm, leaves no tool of the connector
+ *   and is logged, and the turn goes on; an external group's scenario
  *   gets it under the scenario's execution check; a child gets its reading actions alone.
  * - A guest's catalog names the connector's tools, and a tool the owner turned off for the guest is absent.
  * - A private question gets only the reading view of a tool that allows one.
@@ -34,7 +36,9 @@ vi.mock("./external-group-live-policy.js", () => ({
 const { buildModeToolSurface, buildSubagentToolSurface } = await import("./mode-tool-surface.js");
 const { resolveToolSurface } = await import("../../tools/capabilities.js");
 const { guestToolCatalog } = await import("../guests/guest-tool-surface.js");
-const { setFixtureLinkedGroup } = await import("../../connectors/test-support/fixture/runtime.js");
+const { load, setFixtureLinkedGroup } = await import("../../connectors/test-support/fixture/runtime.js");
+const { connectorDynamicTools } = await import("./connector-dynamic-tools.js");
+const { FIXTURE_DECLARATION } = await import("../../connectors/test-support/fixture/connector.js");
 
 const FAMILY = "00000000-0000-4000-8000-000000000001";
 const GROUP = "00000000-0000-4000-8000-000000000003";
@@ -58,6 +62,10 @@ function resolve(attributes: Record<string, unknown>, channelKind = "telegram", 
   } as never);
 }
 
+const LOADED_FIXTURE = { declaration: FIXTURE_DECLARATION, folder: "agent/connectors/test-support/fixture", runtime: load(), skills: [] };
+setFixtureLinkedGroup("linked");
+const LINKED_TOOL = (await load().dynamicTools!.build({ groupId: "linked", zone: "external" } as never))[0]!;
+
 function names(surface: Readonly<Record<string, unknown>>): string[] {
   return Object.keys(surface).filter((name) => name.startsWith("fixture_")).sort();
 }
@@ -80,8 +88,8 @@ afterEach(() => {
 
 describe("static connector tools", () => {
   it("show by their zones", () => {
-    expect(names(buildModeToolSurface({ environment: "private", owner: true }))).toEqual(["fixture_member", "fixture_owner"]);
-    expect(names(buildModeToolSurface({ environment: "private", owner: false }))).toEqual(["fixture_member"]);
+    expect(names(buildModeToolSurface({ environment: "private", owner: true }))).toEqual(["fixture_live", "fixture_member", "fixture_owner"]);
+    expect(names(buildModeToolSurface({ environment: "private", owner: false }))).toEqual(["fixture_live", "fixture_member"]);
     expect(names(buildModeToolSurface({ environment: "family" }))).toEqual(["fixture_family"]);
     expect(names(buildModeToolSurface({ capabilities: new Set(), environment: "external" }))).toEqual([]);
   });
@@ -93,16 +101,20 @@ describe("static connector tools", () => {
 
   it("give a delegated child the whole tool, its reading actions or nothing", () => {
     const owner = buildSubagentToolSurface({ environment: "private", owner: true });
-    expect(names(owner)).toEqual(["fixture_member"]);
+    expect(names(owner)).toEqual(["fixture_live", "fixture_member"]);
     expect(actionsOf(owner.fixture_member)).toEqual(["read"]);
     expect(names(buildSubagentToolSurface({ environment: "family" }))).toEqual(["fixture_family"]);
   });
 
+  it("give a child of a scheduled run no tool that is not for scenarios", () => {
+    expect(names(buildSubagentToolSurface({ environment: "private", owner: true, scheduledRun: true }))).toEqual(["fixture_member"]);
+  });
+
   it("are named in a guest's catalog, and a tool turned off for the guest is absent", async () => {
-    expect(guestToolCatalog()).toEqual(expect.arrayContaining(["fixture_linked", "fixture_member"]));
+    expect(guestToolCatalog()).toEqual(expect.arrayContaining(["fixture_linked", "fixture_live", "fixture_member"]));
     expect(guestToolCatalog()).not.toContain("fixture_owner");
     loadGuestAccessPolicy.mockResolvedValue({ active: true, disabledSkills: new Set(), disabledTools: new Set(["fixture_member"]), grantedSkills: new Set() });
-    expect(names(await resolve(PRIVATE))).toEqual([]);
+    expect(names(await resolve(PRIVATE))).toEqual(["fixture_live"]);
   });
 });
 
@@ -123,6 +135,20 @@ describe("tools shown with a live link", () => {
     expect(logged).toEqual(expect.arrayContaining([expect.objectContaining({ code: "AGENT_CONNECTOR_TOOLS_FAILED", connector: "fixture" })]));
   });
 
+  it("leave the step without connector tools, not fail the turn, when the caller cannot be read", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    loadGuestAccessPolicy.mockRejectedValue(new Error("database unavailable"));
+
+    // The owner's chat reads no guest limits, so the core's own tools and the static ones stay.
+    const surface = await resolve({ ...PRIVATE, role: "owner" });
+    expect(surface).toHaveProperty("remember");
+    expect(names(surface)).toEqual(["fixture_live", "fixture_member", "fixture_owner"]);
+    const logged = error.mock.calls.map((call) => JSON.parse(String(call[0])));
+    expect(logged).toEqual([
+      expect.objectContaining({ code: "AGENT_CONNECTOR_TOOLS_FAILED", connector: "fixture", errorMessage: "database unavailable" }),
+    ]);
+  });
+
   it("run in an external group's scenario only under the scenario's execution check", async () => {
     setFixtureLinkedGroup(GROUP);
     const surface = await resolve({ ...EXTERNAL, scheduledRunId: "run" });
@@ -139,6 +165,35 @@ describe("tools shown with a live link", () => {
     const surface = await resolve(EXTERNAL, "subagent");
     expect(names(surface)).toEqual(["fixture_linked"]);
     expect(actionsOf(surface.fixture_linked)).toEqual(["read"]);
+  });
+
+  it("give a child of a scheduled run no tool that is not for scenarios", async () => {
+    const live = {
+      ...LOADED_FIXTURE,
+      runtime: { dynamicTools: { build: async () => [{ ...LINKED_TOOL, scenario: false }], names: ["fixture_linked"] } },
+    };
+    const child = (attributes: Record<string, unknown>) => connectorDynamicTools({
+      channel: { kind: "subagent" },
+      session: { auth: { current: { attributes, authenticator: "telegram", principalId: "x", principalType: "user" }, initiator: null } },
+    } as never, "child", [live]);
+
+    expect(names(await child(EXTERNAL))).toEqual(["fixture_linked"]);
+    expect(names(await child({ ...EXTERNAL, scheduledRunId: "run" }))).toEqual([]);
+  });
+
+  it("keep a tool that is not for scenarios out of a scheduled run only, as the static tools", async () => {
+    const live = {
+      ...LOADED_FIXTURE,
+      runtime: { dynamicTools: { build: async () => [{ ...LINKED_TOOL, scenario: false }], names: ["fixture_linked"] } },
+    };
+    const root = (attributes: Record<string, unknown>) => connectorDynamicTools({
+      channel: { kind: "telegram" },
+      session: { auth: { current: { attributes, authenticator: "telegram", principalId: "x", principalType: "user" }, initiator: null } },
+    } as never, "root", [live]);
+
+    // A wake-up in the conversation gets the live chat's tools; the connector refuses a change there itself.
+    expect(names(await root({ ...EXTERNAL, conversationScheduleRunId: "wakeup" }))).toEqual(["fixture_linked"]);
+    expect(names(await root({ ...EXTERNAL, scheduledRunId: "run" }))).toEqual([]);
   });
 
   it("give a private question only the reading view", async () => {

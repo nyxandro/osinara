@@ -58,11 +58,8 @@ function everyMatch(pattern: RegExp): RegExp {
   return new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`);
 }
 
-function withoutSecrets(fields: Record<string, unknown>, patterns: readonly RegExp[]): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(fields).map(([name, value]) => [
-    name,
-    typeof value === "string" ? patterns.reduce((text, pattern) => text.replace(everyMatch(pattern), "[secret]"), value) : value,
-  ]));
+function withoutSecrets(patterns: readonly RegExp[]): (text: string) => string {
+  return (text) => patterns.reduce((cleaned, pattern) => cleaned.replace(everyMatch(pattern), "[secret]"), text);
 }
 
 export function createConnectorSecretCapture(dependencies: ConnectorSecretCaptureDependencies): MessageCapture {
@@ -98,7 +95,7 @@ export function createConnectorSecretCapture(dependencies: ConnectorSecretCaptur
       console.error(JSON.stringify({
         code: "AGENT_CONNECTOR_CAPTURE_FAILED",
         connector: declaration.name,
-        ...withoutSecrets(errorCauseFields(error), declaration.secretPatterns),
+        ...errorCauseFields(error, { redact: withoutSecrets(declaration.secretPatterns) }),
       }));
       await notify(declaration.name, message.chatId, failedNotice(declaration.title, removed));
     }

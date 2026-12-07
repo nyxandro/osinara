@@ -412,11 +412,14 @@ export function buildSubagentToolSurface(input: ModeToolSurfaceInput): ToolMap {
     return Object.fromEntries(Object.entries(surface)
       .filter(([name]) => SUBAGENT_TOOL_NAMES.has(name) || Object.hasOwn(SUBAGENT_TOOL_ACTIONS, name)));
   }
+  // A child of a scheduled run is still the run: a connector's tool marked not for scenarios stays out of it.
+  const childViews = Object.entries(CONNECTORS.childViews[trustedSurfaceKey(input)])
+    .filter(([name]) => input.scheduledRun !== true || !CONNECTORS.notForScenarios.has(name));
   return {
     ...Object.fromEntries(Object.entries(buildModeToolSurface(input))
       .filter(([name]) => SUBAGENT_TOOL_NAMES.has(name) || CONNECTORS.childFull.has(name))),
     ...TRUSTED_SUBAGENT_VIEWS[input.environment],
-    ...CONNECTORS.childViews[trustedSurfaceKey(input)],
+    ...Object.fromEntries(childViews),
   };
 }
 

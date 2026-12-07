@@ -2,7 +2,8 @@
  * What broke underneath a failed outbound call, for logs and for the decision to offer a resend.
  *
  * Exports:
- * - `errorCauseFields`: the error's name and message and its deepest cause's code, name and message.
+ * - `errorCauseFields`, `ErrorCauseOptions`: the error's name and message and its deepest cause's code, name and
+ *   message; a provider's own text left out, secrets cut out before a long message is shortened.
  * - `isTelegramTransportFailure`: whether a Telegram send failed in the network, not in an answer.
  *
  * Key construct:
@@ -33,22 +34,34 @@ interface ErrorNode { name?: unknown; type?: unknown; message?: unknown; code?: 
  * not parse — may quote the request, the answer or the key it refused; its status, type and code
  * stay in the record instead.
  */
-function errorMessageField(node: ErrorNode): string | undefined {
+function errorMessageField(node: ErrorNode, redact: (text: string) => string): string | undefined {
   if (node.statusCode !== undefined || !(node instanceof Error) || MODEL_TEXT_ERRORS.has(node.name)) return undefined;
-  return node.message.slice(0, ERROR_MESSAGE_CHARACTERS);
+  return redact(node.message).slice(0, ERROR_MESSAGE_CHARACTERS);
 }
 
-/** `providerText` marks an error the provider itself reported: only its name, type and code are kept. */
-export function errorCauseFields(error: unknown, options: { readonly providerText?: boolean } = {}): Record<string, unknown> {
+export interface ErrorCauseOptions {
+  /** Marks an error the provider itself reported: only its name, type and code are kept. */
+  readonly providerText?: boolean;
+  /**
+   * Cuts secrets out of every recorded text. A message is cleaned before it is shortened, so a secret
+   * the cut would split leaves no recognisable half in the record.
+   */
+  readonly redact?: (text: string) => string;
+}
+
+const UNCHANGED = (text: string): string => text;
+
+export function errorCauseFields(error: unknown, options: ErrorCauseOptions = {}): Record<string, unknown> {
   if (typeof error !== "object" || error === null) return { errorName: typeof error };
   const providerText = options.providerText === true;
+  const redact = options.redact ?? UNCHANGED;
   const top = error as ErrorNode;
   const fields: Record<string, unknown> = {
-    errorName: typeof top.name === "string" ? top.name : typeof top.type === "string" ? top.type : "object",
+    errorName: redact(typeof top.name === "string" ? top.name : typeof top.type === "string" ? top.type : "object"),
   };
-  const message = providerText ? undefined : errorMessageField(top);
+  const message = providerText ? undefined : errorMessageField(top, redact);
   if (message !== undefined) fields.errorMessage = message;
-  if (typeof top.code === "string" || typeof top.code === "number") fields.errorCode = String(top.code);
+  if (typeof top.code === "string" || typeof top.code === "number") fields.errorCode = redact(String(top.code));
   let current: unknown = error;
   let deepest: ErrorNode | undefined;
   let deepestCoded: ErrorNode | undefined;
@@ -65,9 +78,9 @@ export function errorCauseFields(error: unknown, options: { readonly providerTex
   // another's text.
   const cause = deepestCoded ?? deepest;
   if (cause !== undefined) {
-    if (typeof cause.code === "string") fields.causeCode = cause.code;
-    if (typeof cause.name === "string") fields.causeName = cause.name;
-    const causeMessage = providerText ? undefined : errorMessageField(cause);
+    if (typeof cause.code === "string") fields.causeCode = redact(cause.code);
+    if (typeof cause.name === "string") fields.causeName = redact(cause.name);
+    const causeMessage = providerText ? undefined : errorMessageField(cause, redact);
     if (causeMessage !== undefined) fields.causeMessage = causeMessage;
   }
   return fields;

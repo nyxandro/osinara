@@ -85,7 +85,11 @@ export type ConnectorView = "full" | "none" | "read";
 interface ConnectorToolBase {
   readonly name: string;
   readonly definition: AnyToolDefinition;
-  /** Whether a scheduled run gets the tool. */
+  /**
+   * Whether a scheduled run, and a child it delegates to, gets the tool. A wake-up in a conversation and the turn
+   * that brings a background task's result keep the live chat's tools, as the core's own do: a tool that must not
+   * change anything there refuses at the call by `turnPresence`, as Google's do.
+   */
   readonly scenario: boolean;
   readonly child: ConnectorView;
   /** Only `none` or `read`: a private question never changes anything. */
@@ -141,7 +145,11 @@ export interface ConnectorRuntime {
   /** Whether the connector's skills may be granted to an external group. */
   readonly skillsInExternalGroups?: boolean;
   readonly serviceSkills?: readonly ConnectorServiceSkill[];
-  /** Takes a message of the owner's private chat that matched `secretPatterns`; the message never reaches the model. */
+  /**
+   * Takes a message of the owner's private chat that matched `secretPatterns`; the message never reaches the model.
+   * It runs before the queue, so a delivery Telegram repeats (its first answer was lost) brings the same message
+   * again: taking the same secret twice must leave the same state.
+   */
   readonly capture?: { take(message: { readonly text: string; readonly chatId: string; readonly messageId: string }, caller: ConnectorCaller): Promise<void> };
   /** Handlers of `routePaths`, by `METHOD path`. */
   readonly routes?: readonly RuntimeRoute[];

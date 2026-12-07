@@ -1,6 +1,6 @@
 ---
 name: reminder-calendar
-description: Load when a manage_reminder result has calendarCopy, or when the person wants a reminder in their Google Calendar too. It says what each calendarCopy value means and what to tell the person.
+description: Load before setting a reminder the person also wants in their Google Calendar, and when they ask whether a reminder is in the calendar. It says what each calendarCopy value of manage_reminder means and what to tell the person.
 ---
 
 # Reminders in Google Calendar

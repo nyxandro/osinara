@@ -211,7 +211,9 @@ groups:
           runbook: 'Строки прокси песочницы за сутки: AGENT_SANDBOX_EGRESS_UPSTREAM_FAILED, AGENT_SANDBOX_EGRESS_HTTP_FAILED и AGENT_SANDBOX_EGRESS_IPV4_RESOLUTION_FAILED — какие сайты и с какой ошибкой. Все с via=upstream — проверить вход Xray osinara-sandbox; отказы DNS — доступ сервера к 1.1.1.1; таймауты соединения ко всем сайтам — выход сервера в интернет и контейнер sandbox-egress-proxy.'
 
       # A connector that did not come up at start (#596). The agent keeps working without it, so nothing
-      # else shows the failure: the service is gone for the whole family until a release fixes it.
+      # else shows the failure: the service is gone for the whole family until a release fixes it. The
+      # agent logs the failure again every five minutes while the connector is down, so the alert holds
+      # until a start brings it up.
       - alert: OsinaraConnectorLoadFailed
         expr: sum(sum_over_time(log_code_lines_1m{project="osinara-production", code="AGENT_CONNECTOR_LOAD_FAILED"}[15m])) > 0
         labels:
@@ -220,10 +222,11 @@ groups:
         annotations:
           summary: 'Подключение не загрузилось при старте агента'
           description: 'Агент работает, но одного из подключённых сервисов (например, Google) у семьи нет до исправления и выпуска: модель видит строку «сервис недоступен», адреса подключения отвечают страницей о сбое.'
-          runbook: 'Строка AGENT_CONNECTOR_LOAD_FAILED: поле connector — какое подключение, reason — load_error (исключение в коде), invalid_runtime (неверные части) или name_conflict (имя уже занято), errorName, errorMessage и errorCode — причина. Это дефект кода: исправить и выпустить. AGENT_CONNECTORS_LOADED того же старта называет поднятые и упавшие.'
+          runbook: 'Строка AGENT_CONNECTOR_LOAD_FAILED: поле connector — какое подключение, reason — load_error (исключение в коде), invalid_runtime (неверные части) или name_conflict (имя уже занято), errorName, errorMessage и errorCode — причина. Это дефект кода: исправить и выпустить. AGENT_CONNECTORS_LOADED того же старта называет поднятые и упавшие. Пока подключение лежит, строка повторяется каждые 5 минут с repeated: true и только с connector и reason — причина в первой строке после старта. Тревога гаснет лишь после старта, на котором подключение поднялось.'
 
       # A connector that could not take in a secret its owner sent, or could not give its tools to a step
-      # (#596). The person sees the refusal or a model without that service; the cause is ours.
+      # (#596). The person sees the refusal or a model without that service; the cause is ours. Google takes
+      # no secrets and has no tools shown with a live link, so this alert waits for the next connectors.
       - alert: OsinaraConnectorFailing
         expr: sum by (code) (sum_over_time(log_code_lines_1m{project="osinara-production", code=~"AGENT_(CONNECTOR_CAPTURE_FAILED|CONNECTOR_TOOLS_FAILED)"}[15m])) > 0
         labels:

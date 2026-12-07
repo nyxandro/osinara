@@ -94,6 +94,18 @@ describe("connector secret capture", () => {
     expect(JSON.stringify(logged(errors))).not.toContain(SECRET);
   });
 
+  it("keeps no part of a secret that a long error message would cut in two", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    // The log keeps the first 200 characters of a message: this secret starts 15 characters before the cut.
+    const refusal = `${"x".repeat(184)} ${SECRET}`;
+    const { handle } = capture(async () => { throw new Error(refusal, { cause: new Error(refusal) }); });
+
+    await handle(update(SECRET));
+
+    expect(logged(errors)).toEqual([expect.objectContaining({ causeMessage: expect.any(String), errorMessage: expect.any(String) })]);
+    expect(JSON.stringify(logged(errors))).not.toContain(SECRET.slice(0, 15));
+  });
+
   it("says so when the message could not be deleted", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const { deleteMessage, handle, sendMessage } = capture(vi.fn(async () => undefined));

@@ -3,10 +3,13 @@
  *
  * Exports:
  * - `withConnectorRoutes`: the core's routes, then each loaded connector's, then a 503 page on every
- *   address a failed connector declared.
+ *   address a failed connector declared that nobody answers yet.
  * - `withConnectorSchedules`: the core's schedules, then each loaded connector's. A connector's task gives
  *   only its work; the core runs it inside the release's admission gate and reports its heartbeat after the
- *   work completed, the order every core dispatcher keeps (`schedule-heartbeat.ts`).
+ *   work completed, the order every core dispatcher keeps (`schedule-heartbeat.ts`). While a connector is
+ *   down since start, `connector-load-failed` logs its failure again every five minutes: the start logged it
+ *   once, and the alert reads a 15-minute window, so without the repeat it would resolve while the service
+ *   is still gone until a release.
  *
  * A failed connector's address keeps answering, so an old sign-in link gets a page that says the
  * service is down rather than a bare 404; its handler never runs, so nothing the link carries is used.
@@ -23,6 +26,9 @@ import { withRuntimeAdmission } from "./runtime-maintenance.js";
 import { withConnectorScheduleHeartbeat } from "./schedule-heartbeat.js";
 
 const UNAVAILABLE_CODE = "AGENT_CONNECTOR_UNAVAILABLE";
+const LOAD_FAILED_SCHEDULE = "connector-load-failed";
+// Within the alert's 15-minute window even when one minute of the scheduler is lost (it does not catch up).
+const LOAD_FAILED_CRON = "*/5 * * * *";
 
 interface Connectors {
   readonly failed: readonly FailedConnector[];
@@ -65,13 +71,11 @@ function unavailableRoutes(connector: FailedConnector): RuntimeRoute[] {
 
 export function withConnectorRoutes(core: readonly RuntimeRoute[], connectors: Connectors): RuntimeRoute[] {
   const taken = new Set([...core.map(routeKey), `GET ${HEALTH_ROUTE}`, `POST ${HEALTH_ROUTE}`]);
-  const added: Array<{ readonly connector: string; readonly route: RuntimeRoute }> = [
-    ...connectors.loaded.flatMap(({ declaration, runtime }) =>
-      (runtime.routes ?? []).map((route) => ({ connector: declaration.name, route }))),
-    ...connectors.failed.flatMap((failed) =>
-      unavailableRoutes(failed).map((route) => ({ connector: failed.declaration.name, route }))),
-  ];
-  for (const { connector, route } of added) {
+  const handled = connectors.loaded.flatMap(({ declaration, runtime }) =>
+    (runtime.routes ?? []).map((route) => ({ connector: declaration.name, route })));
+  const unavailable = connectors.failed.flatMap((failed) =>
+    unavailableRoutes(failed).map((route) => ({ connector: failed.declaration.name, route })));
+  for (const { connector, route } of [...handled, ...unavailable]) {
     if (taken.has(routeKey(route))) {
       throw new AppError(
         "AGENT_CONNECTOR_CORE_NAME_CONFLICT",
@@ -79,12 +83,34 @@ export function withConnectorRoutes(core: readonly RuntimeRoute[], connectors: C
       );
     }
   }
-  return [...core, ...added.map(({ route }) => route)];
+  // Loading already refused a second connector on a loaded one's address (`name_conflict`), so loaded routes
+  // never repeat. A refused or twice-installed connector still declares that address: its 503 page stands
+  // only where nobody answers yet, or the server would refuse the duplicate and stop the start.
+  const answered = new Set(handled.map(({ route }) => routeKey(route)));
+  const pages = unavailable.filter(({ route }) => {
+    if (answered.has(routeKey(route))) return false;
+    answered.add(routeKey(route));
+    return true;
+  });
+  return [...core, ...handled.map(({ route }) => route), ...pages.map(({ route }) => route)];
 }
 
-export function withConnectorSchedules(core: readonly RuntimeSchedule[], loaded: readonly LoadedConnector[]): RuntimeSchedule[] {
-  const taken = new Set(core.map((schedule) => schedule.name));
-  const added = loaded.flatMap(({ declaration, runtime }) =>
+function loadFailedRepeat(failed: readonly FailedConnector[]): RuntimeSchedule[] {
+  if (failed.length === 0) return [];
+  return [{
+    cron: LOAD_FAILED_CRON,
+    name: LOAD_FAILED_SCHEDULE,
+    run() {
+      for (const { declaration, reason } of failed) {
+        console.error(JSON.stringify({ code: "AGENT_CONNECTOR_LOAD_FAILED", connector: declaration.name, reason, repeated: true }));
+      }
+    },
+  }];
+}
+
+export function withConnectorSchedules(core: readonly RuntimeSchedule[], connectors: Connectors): RuntimeSchedule[] {
+  const taken = new Set([...core.map((schedule) => schedule.name), LOAD_FAILED_SCHEDULE]);
+  const added = connectors.loaded.flatMap(({ declaration, runtime }) =>
     (runtime.schedules ?? []).map((schedule) => ({ connector: declaration.name, schedule })));
   for (const { connector, schedule } of added) {
     if (taken.has(schedule.name)) {
@@ -94,7 +120,7 @@ export function withConnectorSchedules(core: readonly RuntimeSchedule[], loaded:
       );
     }
   }
-  return [...core, ...added.map(({ schedule }) => connectorTask(schedule))];
+  return [...core, ...added.map(({ schedule }) => connectorTask(schedule)), ...loadFailedRepeat(connectors.failed)];
 }
 
 function connectorTask(schedule: ConnectorSchedule): RuntimeSchedule {
