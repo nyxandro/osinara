@@ -5,6 +5,7 @@
  * - `ConnectorCaller`, `ConnectorRole`: who asks, where, and whether a person is there.
  * - `connectorCaller`: projects the running turn's verified auth into a `ConnectorCaller`.
  * - `callerFromAuth`: the same for verified auth and a presence decided elsewhere, such as before a step.
+ * - `privateChatCaller`: the sender of a private message before any turn exists, as their turn would see them.
  *
  * Everything comes from auth the application built from verified Telegram updates and database records;
  * nothing comes from the model. The projection reads one live record — whether the session's family is a
@@ -18,6 +19,7 @@ import type { SessionAuth, SessionAuthContext, SessionContext } from "../runtime
 
 import { CONVERSATION_WAKEUP_SCHEDULE_ATTRIBUTE, conversationWakeupRunId } from "./conversation-wakeups/conversation-wakeup-turn.js";
 import { type ConversationEnvironment, resolveConversationEnvironment } from "./conversation-environment.js";
+import { evaluateConversationAccess, type FamilyIdentity } from "./family-access.js";
 import { isFamilyOwner } from "./family-context.js";
 import { guestPolicyFor } from "./guests/guest-policy.js";
 import { resolveTelegramSessionActor } from "./telegram-session-actor.js";
@@ -93,4 +95,34 @@ export async function connectorCaller(
   ctx: { readonly session: Pick<SessionContext["session"], "auth" | "parent" | "turn"> },
 ): Promise<ConnectorCaller> {
   return await callerFromAuth(ctx.session.auth, turnPresence(ctx.session));
+}
+
+/** Projects the account found by the sender's verified Telegram id through the same rules a private turn's auth gets. */
+export async function privateChatCaller(identity: FamilyIdentity, telegramUserId: string): Promise<ConnectorCaller> {
+  const decision = evaluateConversationAccess({
+    actorKind: "telegram_user",
+    chat: { id: telegramUserId, type: "private" },
+    identity,
+    registeredGroup: null,
+  });
+  if (!decision.allowed) throw decision.error;
+  const auth: SessionAuth = {
+    current: {
+      attributes: {
+        familyId: decision.access.familyId,
+        memoryScopes: decision.access.memoryScopes,
+        role: decision.access.role,
+        telegramActorId: telegramUserId,
+        telegramActorKind: "telegram_user",
+        telegramChatId: telegramUserId,
+        telegramChatType: "private",
+        telegramUserId,
+      },
+      authenticator: "telegram",
+      principalId: identity.userId,
+      principalType: "user",
+    },
+    initiator: null,
+  };
+  return await callerFromAuth(auth, "live");
 }

@@ -36,7 +36,7 @@ describe("independent Telegram queue progress", () => {
       privateBurstReadyIn: vi.fn(async () => null),
       complete: vi.fn(async (id: string) => { completed.push(Number(id)); }), fail: vi.fn() };
     const handler = createTelegramDurableIngress({ reportFailure: vi.fn(), repository: repository as unknown as TelegramIngressRepository,
-      botUsername: "osinara_bot", leaseMilliseconds: 60_000, acceptChatUpdate: vi.fn(async () => true), answerCallbackQuietly: vi.fn(async () => undefined), authorizeVoice: vi.fn(), captureApiKey: vi.fn(async () => ({ kind: "forwarded" as const })),
+      botUsername: "osinara_bot", leaseMilliseconds: 60_000, acceptChatUpdate: vi.fn(async () => true), answerCallbackQuietly: vi.fn(async () => undefined), authorizeVoice: vi.fn(), captureMessage: vi.fn(async () => ({ kind: "forwarded" as const })),
  privateQuestions: NO_PRIVATE_QUESTIONS,
       dismissReplyButtons: vi.fn(async () => undefined), handleReplyButtonPress: vi.fn(), replyButtonsOnArrival: vi.fn(async () => undefined), answerResendOnArrival: vi.fn(async () => undefined), handleAnswerResendCallback: vi.fn(async () => false), handleSoftwareUpdateCallback: vi.fn().mockResolvedValue(false), transcribeVoice: vi.fn(),
       dispatch: vi.fn(async (update: TelegramUpdate) => { dispatched.push(updateMessageId(update)); return dispatchedTurn(update); }),
@@ -70,7 +70,7 @@ describe("independent Telegram queue progress", () => {
     const repository = { claimNext: vi.fn(async () => items.shift() ?? null), beginDispatch: vi.fn(), renewLease: vi.fn(),
       privateBurstReadyIn: vi.fn(async () => null), complete: vi.fn(), fail: vi.fn() };
     const handler = createTelegramDurableIngress({ reportFailure: vi.fn(), repository: repository as unknown as TelegramIngressRepository,
-      botUsername: "osinara_bot", leaseMilliseconds: 60_000, acceptChatUpdate: vi.fn(async () => true), answerCallbackQuietly: vi.fn(async () => undefined), authorizeVoice: vi.fn(), captureApiKey: vi.fn(async () => ({ kind: "forwarded" as const })),
+      botUsername: "osinara_bot", leaseMilliseconds: 60_000, acceptChatUpdate: vi.fn(async () => true), answerCallbackQuietly: vi.fn(async () => undefined), authorizeVoice: vi.fn(), captureMessage: vi.fn(async () => ({ kind: "forwarded" as const })),
  privateQuestions: NO_PRIVATE_QUESTIONS,
       dismissReplyButtons: vi.fn(async () => undefined), handleReplyButtonPress: vi.fn(), replyButtonsOnArrival: vi.fn(async () => undefined), answerResendOnArrival: vi.fn(async () => undefined), handleAnswerResendCallback: vi.fn(async () => false), handleSoftwareUpdateCallback: vi.fn().mockResolvedValue(false), transcribeVoice: vi.fn(),
       dispatch: vi.fn(async (update: TelegramUpdate) => { dispatched.push(updateMessageId(update)); return dispatchedTurn(update); }),
@@ -134,7 +134,7 @@ describe("independent Telegram queue progress", () => {
     const privateGate = new Promise<void>((resolve) => { releasePrivate = resolve; });
     const dispatched: number[] = [];
     const handler = createTelegramDurableIngress({ reportFailure: vi.fn(), repository, botUsername: "osinara_bot",
-      leaseMilliseconds: 60_000, acceptChatUpdate: vi.fn(async () => true), answerCallbackQuietly: vi.fn(async () => undefined), authorizeVoice: vi.fn(), captureApiKey: vi.fn(async () => ({ kind: "forwarded" as const })),
+      leaseMilliseconds: 60_000, acceptChatUpdate: vi.fn(async () => true), answerCallbackQuietly: vi.fn(async () => undefined), authorizeVoice: vi.fn(), captureMessage: vi.fn(async () => ({ kind: "forwarded" as const })),
 
       privateQuestions: NO_PRIVATE_QUESTIONS,
       dismissReplyButtons: vi.fn(async () => undefined), handleReplyButtonPress: vi.fn(), replyButtonsOnArrival: vi.fn(async () => undefined), answerResendOnArrival: vi.fn(async () => undefined), handleAnswerResendCallback: vi.fn(async () => false), handleSoftwareUpdateCallback: vi.fn().mockResolvedValue(false), transcribeVoice: vi.fn(),

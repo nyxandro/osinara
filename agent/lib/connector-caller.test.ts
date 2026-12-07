@@ -7,7 +7,7 @@ vi.mock("./guests/guest-policy.js", () => ({
   guestPolicyFor: vi.fn(async () => guestPolicy.value),
 }));
 
-const { connectorCaller } = await import("./connector-caller.js");
+const { connectorCaller, privateChatCaller } = await import("./connector-caller.js");
 
 const FAMILY = "00000000-0000-4000-8000-000000000001";
 const USER = "00000000-0000-4000-8000-000000000002";
@@ -127,5 +127,26 @@ describe("connectorCaller", () => {
   it("refuses a turn whose trust zone is not proven", async () => {
     const broken = withAttributes(PRIVATE_OWNER, {}, ["memoryScopes"]);
     await expect(connectorCaller(ctx(broken))).rejects.toMatchObject({ code: "AGENT_CONVERSATION_ENVIRONMENT_INVALID" });
+  });
+});
+
+describe("privateChatCaller", () => {
+  beforeEach(() => { guestPolicy.value = null; });
+
+  it("gives the sender of a private message as their own private turn would", async () => {
+    await expect(privateChatCaller({ familyId: FAMILY, role: "owner", userId: USER }, "42")).resolves.toEqual({
+      author: { isFamilyOwner: true, telegramUserId: "42", userId: USER },
+      familyId: FAMILY,
+      presence: "live",
+      role: "owner",
+      userId: USER,
+      zone: "private",
+    });
+  });
+
+  it("names a guest apart from the owner of a family", async () => {
+    guestPolicy.value = { familyId: FAMILY, policy: {} };
+
+    await expect(privateChatCaller({ familyId: FAMILY, role: "owner", userId: USER }, "42")).resolves.toMatchObject({ role: "guest" });
   });
 });
