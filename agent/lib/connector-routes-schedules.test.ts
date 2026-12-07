@@ -7,15 +7,25 @@
  *   `AGENT_CONNECTOR_ROUTE_UNAVAILABLE`, and runs no schedule.
  * - An address or schedule named like the core's (or the health check) stops the start with
  *   `AGENT_CONNECTOR_CORE_NAME_CONFLICT`, for a failed connector's declared address too.
+ * - A connector's task runs inside the release's admission gate and reports `AGENT_SCHEDULE_TICK` under its
+ *   own name only after its work completed: never when the gate kept the work out, never when it failed.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+const admission = vi.hoisted(() => ({ admit: true }));
+vi.mock("./runtime-maintenance.js", () => ({
+  // Stands in for the gate: while a release drains, it returns null without running the work.
+  withRuntimeAdmission: async (_kind: string, work: (id: string) => Promise<unknown>) => (admission.admit ? work("admission") : null),
+}));
 
 import { FIXTURE_DECLARATION } from "../connectors/test-support/fixture/connector.js";
 import { load } from "../connectors/test-support/fixture/runtime.js";
 import type { LoadedConnector } from "../connectors/loaded-connectors.js";
+import type { ConnectorRuntime } from "../connectors/host/contract.js";
 import type { RuntimeSchedule } from "../runtime/scheduler.js";
 import { HEALTH_ROUTE, type RouteContext, type RuntimeRoute } from "../runtime/server.js";
 import { withConnectorRoutes, withConnectorSchedules } from "./connector-routes-schedules.js";
+import { SCHEDULE_HEARTBEAT_CODE } from "./schedule-heartbeat.js";
 
 const FIXTURE_PATH = "/v1/fixture/callback";
 const CONTEXT: RouteContext = { waitUntil: () => undefined };
@@ -33,7 +43,27 @@ const LOADED: LoadedConnector = {
 };
 const FAILED = { declaration: FIXTURE_DECLARATION, reason: "load_error" as const };
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  admission.admit = true;
+  vi.restoreAllMocks();
+});
+
+/** The one task of a connector whose work is `work`, as the scheduler would get it. */
+function connectorTask(work: () => Promise<void>): RuntimeSchedule {
+  const runtime: ConnectorRuntime = { schedules: [{ cron: "* * * * *", name: "fixture-poll", run: work }] };
+  return withConnectorSchedules([], [{ ...LOADED, runtime }])[0]!;
+}
+
+/** Runs one minute of the task and returns what it handed the scheduler to wait for. */
+function runMinute(task: RuntimeSchedule): Promise<unknown> {
+  const waited: Promise<unknown>[] = [];
+  task.run({ waitUntil: (work) => waited.push(work) });
+  expect(waited).toHaveLength(1);
+  return waited[0]!;
+}
+
+const ticks = (info: { mock: { calls: unknown[][] } }) =>
+  info.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>).filter((line) => line.code === SCHEDULE_HEARTBEAT_CODE);
 
 describe("connector routes", () => {
   it("adds a loaded connector's routes after the core's", () => {
@@ -95,5 +125,41 @@ describe("connector schedules", () => {
     expect(() => withConnectorSchedules([coreSchedule("fixture-poll")], [LOADED])).toThrow(
       expect.objectContaining({ code: "AGENT_CONNECTOR_CORE_NAME_CONFLICT", message: expect.stringContaining("fixture-poll") }),
     );
+  });
+
+  it("reports the heartbeat under the task's own name after its work completed", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const order: string[] = [];
+    info.mockImplementation(() => order.push("tick"));
+
+    await runMinute(connectorTask(async () => {
+      order.push("work");
+    }));
+
+    expect(order).toEqual(["work", "tick"]);
+    expect(ticks(info)).toEqual([{ code: SCHEDULE_HEARTBEAT_CODE, schedule: "fixture-poll" }]);
+  });
+
+  it("stays silent while the release's gate keeps the work out", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const work = vi.fn(async () => undefined);
+    admission.admit = false;
+
+    await runMinute(connectorTask(work));
+
+    // A frozen application must not look healthy: the missing line is what the hub alerts on.
+    expect(work).not.toHaveBeenCalled();
+    expect(ticks(info)).toEqual([]);
+  });
+
+  it("stays silent and hands the failure to the scheduler when the work fails", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const failure = new Error("mirror failed");
+
+    await expect(runMinute(connectorTask(async () => {
+      throw failure;
+    }))).rejects.toBe(failure);
+
+    expect(ticks(info)).toEqual([]);
   });
 });

@@ -6,6 +6,8 @@
  *
  * Constructs covered:
  * - Scheduler heartbeat rules hold longer than the chain that delays the metric after a release.
+ * - A connector that failed to load, to take in a secret or to give its tools raises an alert at once,
+ *   on codes the application actually writes (#596).
  * - Every rule watching the embedding family ignores the codes that report normal operation.
  * - The worker announces itself through the shared constant instead of a second literal.
  * - The error burst ignores the sandbox proxy's records of connections that ended normally and of a
@@ -115,6 +117,22 @@ function ruleField(block: string, key: string): string | null {
   return continuation.join(" ").trim();
 }
 
+/** Whether the rule counts a code, named outright or inside an alternation with `AGENT_` factored out. */
+function watchesCode(block: string, code: string): boolean {
+  const expression = ruleField(block, "expr") ?? "";
+  if (expression.includes(`code="${code}"`)) return true;
+  const suffix = code.replace(/^AGENT_/u, "");
+  return /code=~"AGENT_\(([^"]+)\)"/u.exec(expression)?.[1]?.split("|").includes(suffix) === true;
+}
+
+/** The application's source files, tests left out. */
+function applicationSources(): string[] {
+  return ["agent", "scripts", "services"]
+    .flatMap((root) => readdirSync(new URL(root, projectRoot), { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".ts") && !entry.name.includes(".test"))
+      .map((entry) => readFileSync(join(entry.parentPath, entry.name), "utf8")));
+}
+
 function holdMinutes(block: string): number | null {
   const hold = ruleField(block, "for")?.match(/^(\d+)(m|s)$/u);
   if (hold === null || hold === undefined) return null;
@@ -164,8 +182,9 @@ describe("osinara alert rules", () => {
   it("holds the scheduler heartbeat alerts longer than a release takes to report", () => {
     const blocks = alertBlocks("OsinaraSchedulerHeartbeatMissing");
 
-    // One per dispatcher; all of them fire together, because all of them wait on the same restart.
-    expect(blocks.length, "one rule per dispatcher").toBe(4);
+    // One per minute dispatcher, the core's four and the Google calendar mirror's (#596); all of them
+    // fire together, because all of them wait on the same restart.
+    expect(blocks.length, "one rule per dispatcher").toBe(5);
     for (const block of blocks) {
       const hold = holdMinutes(block);
       expect(hold, `rule fires on a single evaluation:\n${block}`).not.toBeNull();
@@ -356,12 +375,12 @@ describe("osinara alert rules", () => {
     // Written with console.info and still counted: a dispatcher still busy when the next minute
     // comes is the first sign of an overloaded host (#336), not routine.
     const countedOnPurpose = new Set(["AGENT_SCHEDULE_CYCLE_SKIPPED"]);
-    const sources = ["agent", "scripts", "services"]
-      .flatMap((root) => readdirSync(new URL(root, projectRoot), { recursive: true, withFileTypes: true })
-        .filter((entry) => entry.isFile() && entry.name.endsWith(".ts") && !entry.name.includes(".test"))
-        .map((entry) => readFileSync(join(entry.parentPath, entry.name), "utf8")));
-    const informational = new Set(sources.flatMap((source) =>
-      [...source.matchAll(/console\.info\(\s*JSON\.stringify\(\s*\{\s*code:\s*"(AGENT_[A-Z_]+)"/gu)].map((match) => match[1]!)));
+    const sources = applicationSources();
+    // A connector writes its information through `connectorLog(name).info("CODE", …)`.
+    const informational = new Set(sources.flatMap((source) => [
+      ...source.matchAll(/console\.info\(\s*JSON\.stringify\(\s*\{\s*code:\s*"(AGENT_[A-Z_]+)"/gu),
+      ...source.matchAll(/\.info\(\s*"(AGENT_[A-Z_]+)"/gu),
+    ].map((match) => match[1]!)));
 
     // Every release restarts the runtime and recovers its turns; counting those lines lit the
     // burst alert on a healthy deployment (#320) and would hide a real failure among them.
@@ -369,6 +388,27 @@ describe("osinara alert rules", () => {
     for (const code of informational) {
       if (countedOnPurpose.has(code)) continue;
       expect(excludesCode(block!, code), `OsinaraErrorBurst counts the routine ${code}`).toBe(true);
+    }
+  });
+
+  it("alerts at once on a connector that failed to load, to take in a secret or to give its tools", () => {
+    // The application keeps working without a failed connector, so nothing else would show the failure.
+    const watched: Record<string, readonly string[]> = {
+      OsinaraConnectorFailing: ["AGENT_CONNECTOR_CAPTURE_FAILED", "AGENT_CONNECTOR_TOOLS_FAILED"],
+      OsinaraConnectorLoadFailed: ["AGENT_CONNECTOR_LOAD_FAILED"],
+    };
+    const sources = applicationSources().join("\n");
+
+    for (const [alert, codes] of Object.entries(watched)) {
+      const blocks = alertBlocks(alert);
+      expect(blocks, alert).toHaveLength(1);
+      // At once: the first line is the failure itself, there is no passing state to wait out.
+      expect(holdMinutes(blocks[0]!), alert).toBeNull();
+      for (const code of codes) {
+        expect(watchesCode(blocks[0]!, code), `${alert} does not count ${code}`).toBe(true);
+        // Renaming the code in the application would leave the alert blind without a sound.
+        expect(sources, `no application file writes ${code}`).toContain(`"${code}"`);
+      }
     }
   });
 

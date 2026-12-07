@@ -5,6 +5,7 @@
  * - `SCHEDULE_HEARTBEAT_CODE`: stable code external monitoring matches on.
  * - `ScheduleName`: the dispatchers that report, as a closed set.
  * - `withScheduleHeartbeat`: runs one dispatcher cycle and records it only when it completed.
+ * - `withConnectorScheduleHeartbeat`: the same for a connector's task, under the name it registered with.
  *
  * A stopped scheduler produces no error: reminders simply never arrive. The only observable
  * difference between a healthy minute and a dead one is this line, so it is written after the
@@ -26,10 +27,19 @@ export type ScheduleName =
   | "reminder-dispatch"
   | "software-update-check";
 
-export async function withScheduleHeartbeat<T>(
-  schedule: ScheduleName,
-  run: () => Promise<T>,
-): Promise<T> {
+export function withScheduleHeartbeat<T>(schedule: ScheduleName, run: () => Promise<T>): Promise<T> {
+  return reportCompleted(schedule, run);
+}
+
+/**
+ * A connector's names are not a closed set the core knows. The core wraps the task itself with the name
+ * the task was registered under (`connector-routes-schedules.ts`), so the two cannot differ.
+ */
+export function withConnectorScheduleHeartbeat<T>(schedule: string, run: () => Promise<T>): Promise<T> {
+  return reportCompleted(schedule, run);
+}
+
+async function reportCompleted<T>(schedule: string, run: () => Promise<T>): Promise<T> {
   const result = await run();
   console.info(JSON.stringify({ code: SCHEDULE_HEARTBEAT_CODE, schedule }));
   return result;

@@ -4,7 +4,9 @@
  * Exports:
  * - `withConnectorRoutes`: the core's routes, then each loaded connector's, then a 503 page on every
  *   address a failed connector declared.
- * - `withConnectorSchedules`: the core's schedules, then each loaded connector's.
+ * - `withConnectorSchedules`: the core's schedules, then each loaded connector's. A connector's task gives
+ *   only its work; the core runs it inside the release's admission gate and reports its heartbeat after the
+ *   work completed, the order every core dispatcher keeps (`schedule-heartbeat.ts`).
  *
  * A failed connector's address keeps answering, so an old sign-in link gets a page that says the
  * service is down rather than a bare 404; its handler never runs, so nothing the link carries is used.
@@ -12,10 +14,13 @@
  * because the loader cannot know them. A name taken from the core stops the start with
  * `AGENT_CONNECTOR_CORE_NAME_CONFLICT`.
  */
+import type { ConnectorSchedule } from "../connectors/host/contract.js";
 import type { FailedConnector, LoadedConnector } from "../connectors/loaded-connectors.js";
 import type { RuntimeSchedule } from "../runtime/scheduler.js";
 import { HEALTH_ROUTE, type RuntimeRoute } from "../runtime/server.js";
 import { AppError } from "./app-error.js";
+import { withRuntimeAdmission } from "./runtime-maintenance.js";
+import { withConnectorScheduleHeartbeat } from "./schedule-heartbeat.js";
 
 const UNAVAILABLE_CODE = "AGENT_CONNECTOR_UNAVAILABLE";
 
@@ -89,5 +94,15 @@ export function withConnectorSchedules(core: readonly RuntimeSchedule[], loaded:
       );
     }
   }
-  return [...core, ...added.map(({ schedule }) => schedule)];
+  return [...core, ...added.map(({ schedule }) => connectorTask(schedule))];
+}
+
+function connectorTask(schedule: ConnectorSchedule): RuntimeSchedule {
+  return {
+    cron: schedule.cron,
+    name: schedule.name,
+    run({ waitUntil }) {
+      waitUntil(withRuntimeAdmission("ordinary", () => withConnectorScheduleHeartbeat(schedule.name, () => schedule.run())));
+    },
+  };
 }

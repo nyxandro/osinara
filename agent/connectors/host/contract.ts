@@ -8,6 +8,7 @@
  *   of its cards and infrastructure.
  * - `ConnectorRuntime`, `defineConnectorRuntime`: the parts its `load()` returns.
  * - `ConnectorTool`, `DynamicConnectorTools`, `ConnectorToolZone`, `ConnectorView`: tools and where they show.
+ * - `ConnectorSchedule`: a minute task; the core runs it under the release's gate and reports its heartbeat.
  * - `ConnectorPromptReader`: who reads a connector's line of the model's instructions.
  * - `ConnectorCaller`, `ConnectorPresence`: the verified caller a connector learns only from the core.
  * - `InstalledConnector`, `ConnectorModule`: one line of the installed list.
@@ -23,7 +24,6 @@
  */
 import type { ToolDefinition } from "../../runtime/tool.js";
 import type { RuntimeRoute } from "../../runtime/server.js";
-import type { RuntimeSchedule } from "../../runtime/scheduler.js";
 import type { ConversationEnvironment } from "../../lib/conversation-environment.js";
 import type { ApprovalMessageInput } from "../../lib/telegram-hitl/approval-message.js";
 import type { ConnectorCaller } from "../../lib/connector-caller.js";
@@ -115,6 +115,18 @@ export interface ConnectorServiceSkill {
   readonly tools: readonly string[];
 }
 
+/**
+ * A connector's task by the clock. It gives only its work: the core runs the work inside the release's
+ * admission gate and writes `AGENT_SCHEDULE_TICK` under `name` once the work completed, so a task can
+ * neither skip its heartbeat nor report one for a minute the gate kept it out. A cycle still running skips
+ * the next minute.
+ */
+export interface ConnectorSchedule {
+  readonly cron: string;
+  readonly name: string;
+  run(): Promise<unknown>;
+}
+
 export interface ConnectorRuntime {
   readonly tools?: readonly ConnectorTool[];
   readonly dynamicTools?: DynamicConnectorTools;
@@ -133,7 +145,7 @@ export interface ConnectorRuntime {
   readonly capture?: { take(message: { readonly text: string; readonly chatId: string; readonly messageId: string }, caller: ConnectorCaller): Promise<void> };
   /** Handlers of `routePaths`, by `METHOD path`. */
   readonly routes?: readonly RuntimeRoute[];
-  readonly schedules?: readonly RuntimeSchedule[];
+  readonly schedules?: readonly ConnectorSchedule[];
   /**
    * Whether a written reminder shows in the person's external calendar, as the value of `calendarCopy` in
    * `manage_reminder`'s answer; at most one connector has it.

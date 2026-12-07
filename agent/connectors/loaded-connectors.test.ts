@@ -92,7 +92,7 @@ describe("loadConnectors", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.spyOn(console, "info").mockImplementation(() => undefined);
     const runtime = (): ConnectorRuntime => ({ tools: [{ ...tool, name: "shared_tool", zones: new Set(["owner"]) }] });
-    const schedule = (): ConnectorRuntime => ({ schedules: [{ cron: "* * * * *", name: "poll", run: () => undefined }] });
+    const schedule = (): ConnectorRuntime => ({ schedules: [{ cron: "* * * * *", name: "poll", run: async () => undefined }] });
     const reminderCopy = (): ConnectorRuntime => ({ reminderCopy: async () => "shown" });
     const result = await loadConnectors([
       connector("first", runtime),

@@ -64,7 +64,7 @@ export function load(): ConnectorRuntime {
       return reminderCopy;
     },
     routes: [{ handle: async () => new Response("fixture"), method: "GET", path: "/v1/fixture/callback" }],
-    schedules: [{ cron: "* * * * *", name: "fixture-poll", run: () => undefined }],
+    schedules: [{ cron: "* * * * *", name: "fixture-poll", run: async () => undefined }],
     skillPreamble: FIXTURE_SKILL_PREAMBLE,
     serviceSkills: [{ environments: new Set(["external"]), name: "fixture-procedure", tools: ["fixture_linked"] }],
     tools: [

@@ -1,9 +1,7 @@
 /**
- * What a connector's addresses and minute tasks run under (#596).
+ * What a connector's addresses run under (#596).
  *
- * Exports, the core's own: `withRuntimeAdmission` — work that a release waits for; `RuntimeRoute`,
- * `RuntimeSchedule`.
+ * Export, the core's own: `RuntimeRoute`. A minute task is the contract's `ConnectorSchedule`: the core
+ * itself runs it under the release's gate and reports its heartbeat.
  */
-export { withRuntimeAdmission } from "../../lib/runtime-maintenance.js";
 export type { RuntimeRoute } from "../../runtime/server.js";
-export type { RuntimeSchedule } from "../../runtime/scheduler.js";
