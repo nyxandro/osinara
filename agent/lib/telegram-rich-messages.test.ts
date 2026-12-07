@@ -298,6 +298,20 @@ describe("postTelegramRichMessage", () => {
     expect(errorLog).toHaveBeenCalledOnce();
   });
 
+  it("logs the low-level cause of a network failure", async () => {
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const reset = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("fetch failed", { cause: reset }));
+
+    await expect(postTelegramRichMessage("Ответ", telegramTarget())).rejects.toThrow("fetch failed");
+
+    expect(JSON.parse(String(errorLog.mock.calls[0]?.[0]))).toMatchObject({
+      causeCode: "ECONNRESET",
+      code: "AGENT_TELEGRAM_RICH_MESSAGE_DELIVERY_AMBIGUOUS",
+      errorName: "TypeError",
+    });
+  });
+
   it("tells a refusal of the message from any other failure, with Telegram's reason", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const failure = (status: number, description: string) => new Response(

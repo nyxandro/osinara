@@ -4,24 +4,44 @@
  * Exports:
  * - `TelegramFinalDeliveryStart`: claimed, replayed, or terminal delivery state.
  * - `telegramFinalDeliveryRepository`: intent, chunk receipt, completion, and ambiguity transitions; whether a
- *   turn's final message began going out.
+ *   turn's final message began going out. An ambiguity can keep the answer for a resend a person asks for
+ *   (#589): the offer is written in the transaction that makes the delivery ambiguous.
  */
+import type { PoolClient } from "pg";
+
 import { AppError } from "./app-error.js";
+import {
+  insertAnswerResendOffer,
+  newAnswerResendToken,
+} from "./answer-resend/answer-resend-repository.js";
 import { database } from "./database.js";
+import type { TelegramAnswerResendOfferDraft } from "./telegram-final-delivery.js";
 import type { TelegramChatType } from "../runtime/telegram/inbound.js";
 
 export type TelegramFinalDeliveryStart =
   | { deliveryId: string; deliveryToken: string; status: "started" }
   | { messages: Array<{ chatType: TelegramChatType; messageId: string }>; status: "delivered" }
-  | { diagnosticCode: string; status: "ambiguous" | "failed" };
+  | { deliveryId: string; diagnosticCode: string; offered: boolean; status: "ambiguous" }
+  | { deliveryId: string; diagnosticCode: string; status: "failed" };
+
+function offerInsert(deliveryId: string, draft: TelegramAnswerResendOfferDraft) {
+  return { ...draft, deliveryId, token: newAnswerResendToken() };
+}
+
+async function hasResendOffer(client: { query: PoolClient["query"] }, deliveryId: string): Promise<boolean> {
+  const found = await client.query("SELECT 1 FROM telegram_answer_resend_offers WHERE delivery_id = $1", [deliveryId]);
+  return (found.rowCount ?? 0) > 0;
+}
 
 export const telegramFinalDeliveryRepository = {
   async start(input: {
-    applicationSessionId: string;
+    applicationSessionId: string | null;
     chunkCount: number;
     agentSessionId: string;
     agentTurnId: string;
     outputHash: string;
+    /** Kept when a crash is found to have cut this delivery's send. */
+    resendOffer?: TelegramAnswerResendOfferDraft;
   }): Promise<TelegramFinalDeliveryStart> {
     const client = await database().connect();
     try {
@@ -78,14 +98,27 @@ export const telegramFinalDeliveryRepository = {
                completed_at = now(), updated_at = now() WHERE id = $1`,
           [delivery.id, code],
         );
+        if (input.resendOffer !== undefined) await insertAnswerResendOffer(client, offerInsert(delivery.id, input.resendOffer));
+        const offered = await hasResendOffer(client, delivery.id);
         await client.query("COMMIT");
-        return { diagnosticCode: code, status: "ambiguous" };
+        return { deliveryId: delivery.id, diagnosticCode: code, offered, status: "ambiguous" };
       }
-      if (delivery.status === "ambiguous" || delivery.status === "failed") {
+      if (delivery.status === "ambiguous") {
+        const offered = await hasResendOffer(client, delivery.id);
         await client.query("COMMIT");
         return {
+          deliveryId: delivery.id,
           diagnosticCode: delivery.diagnostic_code ?? "AGENT_TELEGRAM_FINAL_DELIVERY_AMBIGUOUS",
-          status: delivery.status,
+          offered,
+          status: "ambiguous",
+        };
+      }
+      if (delivery.status === "failed") {
+        await client.query("COMMIT");
+        return {
+          deliveryId: delivery.id,
+          diagnosticCode: delivery.diagnostic_code ?? "AGENT_TELEGRAM_FINAL_DELIVERY_AMBIGUOUS",
+          status: "failed",
         };
       }
       const started = await client.query<{ id: string; delivery_token: string }>(
@@ -166,6 +199,37 @@ export const telegramFinalDeliveryRepository = {
        WHERE id = $1 AND status = 'started' AND delivery_token = $2`,
       [deliveryId, deliveryToken, ambiguous ? "ambiguous" : "failed", diagnosticCode],
     );
+  },
+
+  /**
+   * The send broke in the network: the delivery turns ambiguous and, in the same transaction, the answer
+   * is kept for a resend. False when the attempt had already lost its token.
+   */
+  async failWithResendOffer(
+    deliveryId: string,
+    deliveryToken: string,
+    draft: TelegramAnswerResendOfferDraft,
+  ): Promise<boolean> {
+    const client = await database().connect();
+    try {
+      await client.query("BEGIN");
+      const failed = await client.query(
+        `UPDATE telegram_final_deliveries
+         SET status = 'ambiguous', delivery_token = NULL, diagnostic_code = 'AGENT_TELEGRAM_FINAL_DELIVERY_AMBIGUOUS',
+             completed_at = now(), updated_at = now()
+         WHERE id = $1 AND status = 'started' AND delivery_token = $2`,
+        [deliveryId, deliveryToken],
+      );
+      const kept = (failed.rowCount ?? 0) > 0;
+      if (kept) await insertAnswerResendOffer(client, offerInsert(deliveryId, draft));
+      await client.query("COMMIT");
+      return kept;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   },
 
   /** Whether any final message of the turn began going out, whatever became of it. */

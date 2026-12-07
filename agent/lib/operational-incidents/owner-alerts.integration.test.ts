@@ -28,10 +28,17 @@ suite("owner-only operational incidents", () => {
   it("does not repeat an ambiguous Telegram send and still delivers independent incidents", async () => {
     await createMainAgentMemoryFixture();
     for (const key of ["first", "second"]) await recordOperationalIncident({ key, code: "AGENT_TEST_FAILURE", summary: "Сбой обработки", context: {} });
-    const deliver = vi.fn().mockRejectedValueOnce(new Error("connection reset")).mockResolvedValue(undefined);
+    const reset = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
+    const deliver = vi.fn().mockRejectedValueOnce(new TypeError("fetch failed", { cause: reset })).mockResolvedValue(undefined);
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
     await dispatchOperationalIncidents({ deliver });
     await dispatchOperationalIncidents({ deliver });
     expect(deliver).toHaveBeenCalledTimes(2);
+    // #590: the cause names what broke underneath "fetch failed".
+    expect(errorLog.mock.calls.map((call) => JSON.parse(String(call[0])))).toContainEqual(
+      expect.objectContaining({ causeCode: "ECONNRESET", code: "AGENT_INCIDENT_DELIVERY_UNCONFIRMED" }),
+    );
+    errorLog.mockRestore();
     expect((await database().query("SELECT status FROM operational_incidents ORDER BY created_at,id")).rows)
       .toEqual([{ status: "ambiguous" }, { status: "delivered" }]);
   });

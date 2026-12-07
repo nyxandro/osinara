@@ -52,20 +52,23 @@ export const conversationWakeupRunRepository = {
         return await withdrawUnstartedRun(client, row.schedule_id, turn.runId, WAKEUP_NOT_STARTED_CODE);
       }
       if (row.agent_turn_id !== turn.agentTurnId) return false;
-      const delivered = await client.query<{ delivered: boolean }>(
-        `SELECT EXISTS (
-           SELECT 1 FROM telegram_final_deliveries
-            WHERE application_session_id = $1 AND agent_session_id = $2 AND agent_turn_id = $3
-              AND status = 'delivered') AS delivered`,
+      // An answer whose send broke in the network was kept for a resend its chat can ask for (#589).
+      const delivery = await client.query<{ delivered: boolean; offered: boolean }>(
+        `SELECT coalesce(bool_or(delivery.status = 'delivered'), false) AS delivered,
+                coalesce(bool_or(offer.id IS NOT NULL), false) AS offered
+           FROM telegram_final_deliveries delivery
+           LEFT JOIN telegram_answer_resend_offers offer ON offer.delivery_id = delivery.id
+          WHERE delivery.application_session_id = $1 AND delivery.agent_session_id = $2 AND delivery.agent_turn_id = $3`,
         [turn.applicationSessionId, turn.agentSessionId, turn.agentTurnId],
       );
+      const { delivered, offered } = delivery.rows[0]!;
       return await finishActiveAgentScheduleRun(client, {
         applicationSessionId: turn.applicationSessionId,
         completedAt: turn.completedAt,
         agentSessionId: turn.agentSessionId,
         outcome: turn.failureCode !== null
           ? { errorCode: turn.failureCode, kind: "failed" }
-          : delivered.rows[0]?.delivered ? { kind: "delivered" } : { kind: "silent" },
+          : delivered ? { kind: "delivered" } : offered ? { kind: "offered" } : { kind: "silent" },
         runId: turn.runId,
       });
     });

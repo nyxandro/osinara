@@ -20,8 +20,6 @@
  * - A wake-up turn runs as an ordinary turn of its conversation without progress notices or
  *   reactions, closes its schedule run on completion, and spends no conversation turn budget.
  */
-import { setTimeout as sleep } from "node:timers/promises";
-
 import type { TelegramTurnEvents } from "../runtime/telegram/channel-types.js";
 import type { TelegramChannelHooks } from "../runtime/telegram/telegram-dispatch.js";
 import { createTelegramDurableIngress, type DurableIngressDependencies } from "../lib/telegram-durable-ingress.js";
@@ -29,14 +27,10 @@ import { handleTelegramMessage } from "../lib/telegram-on-message.js";
 import { telegramOutputWithoutMemoryDirective } from "../lib/telegram-progress.js";
 import { logTelegramSilentTurn } from "../lib/telegram-silent-turn.js";
 import { deliverTelegramProgressNotice } from "../lib/telegram-progress-notice.js";
-import { asidePauseMilliseconds } from "../lib/telegram-aside-pacing.js";
-import { stripTelegramAsideDirectives } from "../lib/telegram-authored-split.js";
 import { recordMemoryUsageDeclaration } from "../lib/memory-usage-report.js";
-import { deliverTelegramFinalOutput } from "../lib/telegram-final-delivery.js";
+import { deliverTelegramTurnAnswer, telegramAnswerPlan } from "../lib/telegram-answer-delivery.js";
 import { prepareTelegramTurn } from "../lib/telegram-turn-preparation.js";
 import { answerDrafts, startAnswerDraft } from "../lib/telegram-answer-draft/answer-draft-turns.js";
-import { postTelegramPresentationChunk } from "../lib/telegram-presentation-post.js";
-import { prepareTelegramAnswerFiles } from "../lib/answer-files/telegram-answer-files.js";
 import { reportUndeliveredReplyButtons, turnReplyButtons } from "../lib/reply-buttons/reply-button-delivery.js";
 import { REPLY_BUTTON_MESSAGE_ATTRIBUTE } from "../lib/reply-buttons/reply-button-contract.js";
 import { dismissReplyButtonsOnMessage } from "../lib/reply-buttons/reply-button-dismissal.js";
@@ -61,10 +55,8 @@ import {
   SCHEDULED_TELEGRAM_TARGET_MISMATCH_CODE,
   scheduledTelegramTargetMatches,
 } from "../lib/agent-schedules/scheduled-telegram-target.js";
-import { telegramGroupJournalRepository } from "../lib/telegram-group-journal-repository.js";
 import { recordTelegramFailure } from "../lib/operational-incidents/telegram-failure.js";
-import { AppError, isAppError } from "../lib/app-error.js";
-import { conversationTimelineRepository } from "../lib/conversation-timeline-repository.js";
+import { AppError } from "../lib/app-error.js";
 import { setTelegramMessageReaction } from "../lib/telegram-message-reaction.js";
 import {
   releaseMemoryTurnSources,
@@ -87,6 +79,7 @@ import {
 import { createTelegramVoiceAuthorizer } from "../lib/telegram-voice-authorization.js";
 import { telegramRepository } from "../lib/telegram-repository.js";
 import { handleSoftwareUpdateCallback } from "../lib/software-updates/callback.js";
+import { answerResendOnArrival, handleAnswerResendCallback } from "../lib/answer-resend/answer-resend-callback.js";
 import { recordOperationalIncident } from "../lib/operational-incidents/owner-alerts.js";
 import { TELEGRAM_INGRESS_LEASE_MS } from "../config.js";
 import { noticeFailedTurn } from "../lib/telegram-turn-failure-notice.js";
@@ -208,7 +201,16 @@ export const telegramTurnEvents: TelegramTurnEvents = {
       ? undefined
       : telegramTurnReplyParameters(channel.state, ctx);
     const replyParameters = output.standalone ? undefined : turnReplyParameters;
-    const durableText = stripTelegramAsideDirectives(message);
+    const plan = telegramAnswerPlan({
+      applicationSessionId: sessionId,
+      channel,
+      ctx,
+      finishReason: data.finishReason,
+      message,
+      replyButtonRows: output.replyButtons?.rows ?? null,
+      replyParameters,
+      scheduled: scheduledDelivery,
+    });
     // Buttons the model wrote go out inside the last message of its final answer.
     const replyButtons = turnReplyButtons({
       agentSessionId: ctx.session.id,
@@ -217,138 +219,12 @@ export const telegramTurnEvents: TelegramTurnEvents = {
       found: output.replyButtons,
       telegramChatId: channel.telegram.chatId,
     });
-    let sentMessages: Awaited<ReturnType<typeof deliverTelegramFinalOutput>>;
-    try {
-      // Files the answer shows are read with the chat's rights and go inside its rich message.
-      const answer = await prepareTelegramAnswerFiles({
-        agentTurnId: ctx.session.turn.id,
-        markdown: isScheduledSession(ctx) ? durableText : message,
-        session: ctx.session,
-      });
-      sentMessages = await deliverTelegramFinalOutput({
-        applicationSessionId: sessionId,
-        deliveryIdentity: {
-          chatId: channel.telegram.chatId,
-          messageThreadId: channel.telegram.messageThreadId ?? null,
-          replyParameters: replyParameters ?? null,
-        },
-        agentSessionId: ctx.session.id,
-        agentTurnId: ctx.session.turn.id,
-        answer,
-        replyButtons: replyButtons !== null,
-        sendChunk: async (chunk, ordinal, last) => {
-          // An authored aside is a second thought, so it arrives after a visible typing pause.
-          if (chunk.pacing === "aside") {
-            await channel.telegram.startTyping();
-            await sleep(asidePauseMilliseconds(chunk.text));
-          }
-          const post = async (text: string) => await postTelegramPresentationChunk(
-            { format: chunk.format, media: chunk.media, text },
-            channel,
-            ordinal === 0 ? replyParameters : undefined,
-          );
-          return last && replyButtons !== null ? await replyButtons.sendLast(chunk, post) : await post(chunk.text);
-        },
-      });
-    } catch (error) {
-      if (scheduledDelivery) {
-        const errorCode = isAppError(error)
-          ? error.code
-          : "AGENT_TELEGRAM_FINAL_DELIVERY_FAILED";
-        console.error(JSON.stringify({
-          code: "AGENT_SCHEDULE_FINAL_DELIVERY_FAILED",
-          deliveryErrorCode: errorCode,
-          errorName: error instanceof Error ? error.name : "UnknownError",
-          runId: scheduledDelivery.runId,
-        }));
-        try {
-          await agentScheduleDispatchRepository.failRun(
-            sessionId,
-            ctx.session.id,
-            errorCode,
-            new Date(),
-          );
-        } catch (persistenceError) {
-          // Terminal persistence is secondary: log it without replacing the actionable delivery error.
-          console.error(JSON.stringify({
-            code: "AGENT_SCHEDULE_FINAL_DELIVERY_FAILURE_PERSISTENCE_FAILED",
-            deliveryErrorCode: errorCode,
-            errorName: persistenceError instanceof Error ? persistenceError.name : "UnknownError",
-            runId: scheduledDelivery.runId,
-          }));
-        }
-      }
-      throw error;
-    }
-    await replyButtons?.afterDelivery(sentMessages);
-    const deliveredAt = new Date();
-    const groupId = scheduledDelivery?.groupId ??
-      (typeof currentAttributes?.groupId === "string" ? currentAttributes.groupId : null);
-    if (scheduledDelivery) {
-      const firstMessage = sentMessages[0];
-      if (!firstMessage) {
-        throw new Error(
-          "AGENT_SCHEDULE_DELIVERY_CONFIRMATION_MISSING: Telegram не подтвердил доставку результата расписания",
-        );
-      }
-      await agentScheduleDispatchRepository.completeDeliveredRun({
-        applicationSessionId: sessionId,
-        content: durableText,
-        deliveredAt,
-        agentSessionId: ctx.session.id,
-        familyId: scheduledDelivery.familyId,
-        groupId: scheduledDelivery.groupId,
-        messageThreadId: scheduledDelivery.messageThreadId,
-        ownerUserId: scheduledDelivery.ownerUserId,
-        runId: scheduledDelivery.runId,
-        scheduledFor: new Date(scheduledDelivery.scheduledFor),
-        scope: scheduledDelivery.scope,
-        telegramChatId: scheduledDelivery.telegramChatId,
-        telegramMessageId: firstMessage.messageId,
-        title: scheduledDelivery.title,
-      });
-    }
-    const conversationId = typeof currentAttributes?.telegramConversationId === "string"
-      ? currentAttributes.telegramConversationId
-      : null;
-    if ((conversationId || groupId) && data.finishReason === "stop") {
-      const replyToEntryId = typeof currentAttributes?.telegramTimelineEntryId === "string"
-        ? currentAttributes.telegramTimelineEntryId
-        : null;
-      const forumTopicId = scheduledDelivery?.forumTopicId ??
-        (typeof currentAttributes?.telegramForumTopicId === "string"
-          ? currentAttributes.telegramForumTopicId
-          : null);
-      // The primary delivery receipt is durable before this secondary conversation projection.
-      if (groupId) {
-        await telegramGroupJournalRepository.recordAgentResponse({
-          applicationSessionId: isScheduledSession(ctx) ? null : sessionId,
-          contentText: durableText,
-          deliveredAt,
-          groupId,
-          messageThreadId: forumTopicId,
-          replyToEntryId,
-          telegramMessageIds: sentMessages.map((sent) => sent.messageId),
-        });
-      } else if (conversationId) {
-        await conversationTimelineRepository.recordAgentResponse({
-          applicationSessionId: sessionId,
-          contentText: durableText,
-          conversationId,
-          deliveredAt,
-          messageThreadId: null,
-          replyToEntryId,
-          telegramMessageIds: sentMessages.map((sent) => sent.messageId),
-        });
-      }
-    }
-    if (!isScheduledSession(ctx)) {
-      await registerTelegramDeliveredMessageRoutes(
-        channel,
-        ctx,
-        sentMessages.map((sent) => sent.messageId),
-      );
-    }
+    await deliverTelegramTurnAnswer({
+      channel,
+      plan,
+      registerRoutes: async (messageIds) => await registerTelegramDeliveredMessageRoutes(channel, ctx, messageIds),
+      replyButtons,
+    });
   },
   async "turn.failed"(data, channel, ctx) {
     // Before the failure notice, so no draft lands after it.
@@ -478,6 +354,8 @@ export function createTelegramIngress(runtime: Pick<DurableIngressDependencies, 
     handleReplyButtonPress,
     replyButtonsOnArrival,
     handleSoftwareUpdateCallback,
+    handleAnswerResendCallback,
+    answerResendOnArrival,
     leaseMilliseconds: TELEGRAM_INGRESS_LEASE_MS,
     reportFailure: recordOperationalIncident,
     repository: telegramIngressRepository,

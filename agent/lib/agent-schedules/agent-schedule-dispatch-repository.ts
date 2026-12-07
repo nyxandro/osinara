@@ -35,6 +35,7 @@ import {
   failAgentScheduleRunByIdentityForNotification,
   failAgentScheduleRunForNotification,
 } from "./agent-schedule-run-failure.js";
+import { completeOfferedAgentScheduleRun } from "./agent-schedule-run-offered.js";
 import { completeSilentAgentScheduleRun } from "./agent-schedule-run-silence.js";
 import {
   beginAgentScheduleDispatch,
@@ -474,6 +475,7 @@ export const agentScheduleDispatchRepository = {
     }
   },
 
+  completeOfferedRun: completeOfferedAgentScheduleRun,
   completeSilentRun: completeSilentAgentScheduleRun,
   failRun: failAgentScheduleRun,
   failRunByIdentityForNotification: failAgentScheduleRunByIdentityForNotification,

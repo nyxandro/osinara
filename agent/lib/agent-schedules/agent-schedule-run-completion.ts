@@ -2,7 +2,8 @@
  * SQL-backed completion helpers for scheduled agent runs.
  *
  * Exports:
- * - `AgentScheduleRunOutcome`: delivered result, deliberate silence, or failure with its code.
+ * - `AgentScheduleRunOutcome`: delivered result, a result kept for a resend, deliberate silence, or failure
+ *   with its code.
  * - `finishActiveAgentScheduleRun`: marks a running hand-off completed or failed and advances recurrence.
  * - `completeDeliveredAgentScheduleRun`: atomically records Telegram delivery and successful completion.
  *
@@ -34,6 +35,9 @@ interface ActiveRunRow {
 
 export type AgentScheduleRunOutcome =
   | { kind: "delivered" }
+  // The answer's send broke in the network and its chat was offered to have it sent again (#589): the
+  // run did its work, and the owner is not told.
+  | { kind: "offered" }
   // The model finished the run with the empty-delivery marker, as its scenario allowed.
   | { kind: "silent" }
   | { errorCode: string; kind: "failed" };

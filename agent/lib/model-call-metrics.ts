@@ -3,74 +3,17 @@ import { createHash, randomUUID } from "node:crypto";
 import type { LanguageModelMiddleware } from "ai";
 import type { LanguageModelV4Usage } from "@ai-sdk/provider";
 
+import { errorCauseFields } from "./error-cause.js";
+
 const SESSION_SAMPLES = 128;
 const PREFIX_CHARACTERS = 128 * 1024;
 const BLOCK_CHARACTERS = 1024;
-// Enough for "Cannot connect to API: …" or "Proxy response (502) !== 200 …"; the cap keeps a long
-// low-level message from swamping the record.
-const ERROR_MESSAGE_CHARACTERS = 200;
-const ERROR_CAUSE_DEPTH = 5;
-// AI SDK quotes the model's unparsable chunk in these messages: answer or reasoning text.
-const MODEL_TEXT_ERRORS = new Set(["AI_TypeValidationError", "AI_JSONParseError"]);
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 interface Sample { system: string; tools: string; blocks: string[] }
-interface ErrorNode { name?: unknown; type?: unknown; message?: unknown; code?: unknown; statusCode?: unknown; cause?: unknown }
-
-/**
- * Only text written by this code, undici or Node is logged. The provider's own text — an HTTP error
- * body (the error then has a status), an error part of the stream (a plain object), a chunk that did
- * not parse — may quote the request, the answer or the key it refused; its status, type and code
- * stay in the record instead.
- */
-function errorMessageField(node: ErrorNode): string | undefined {
-  if (node.statusCode !== undefined || !(node instanceof Error) || MODEL_TEXT_ERRORS.has(node.name)) return undefined;
-  return node.message.slice(0, ERROR_MESSAGE_CHARACTERS);
-}
-
-/**
- * What broke in a failed call: the error itself, the HTTP status if the provider answered, and the
- * deepest cause — undici and AI SDK wrap the socket error or the proxy's refusal two levels down,
- * under messages like "fetch failed" or "Request was cancelled.". `providerText` marks an error the
- * provider itself reported in its stream (a plain object or an `Error`): only its name, type and code
- * are kept.
- */
-function failureFields(error: unknown, providerText: boolean): Record<string, unknown> {
-  if (typeof error !== "object" || error === null) return { errorName: typeof error };
-  const top = error as ErrorNode;
-  const fields: Record<string, unknown> = {
-    errorName: typeof top.name === "string" ? top.name : typeof top.type === "string" ? top.type : "object",
-  };
-  const message = providerText ? undefined : errorMessageField(top);
-  if (message !== undefined) fields.errorMessage = message;
-  if (typeof top.code === "string" || typeof top.code === "number") fields.errorCode = String(top.code);
-  let current: unknown = error;
-  let deepest: ErrorNode | undefined;
-  let deepestCoded: ErrorNode | undefined;
-  for (let depth = 0; depth < ERROR_CAUSE_DEPTH && typeof current === "object" && current !== null; depth += 1) {
-    const node = current as ErrorNode;
-    if (fields.statusCode === undefined && typeof node.statusCode === "number") fields.statusCode = node.statusCode;
-    if (node !== top) {
-      deepest = node;
-      // DOMException carries a legacy numeric code; only string codes name a cause (UND_ERR_*, E*).
-      if (typeof node.code === "string") deepestCoded = node;
-    }
-    current = node.cause;
-  }
-  // Code, name and message come from one error, so the record never pairs one cause's code with
-  // another's text.
-  const cause = deepestCoded ?? deepest;
-  if (cause !== undefined) {
-    if (typeof cause.code === "string") fields.causeCode = cause.code;
-    if (typeof cause.name === "string") fields.causeName = cause.name;
-    const causeMessage = providerText ? undefined : errorMessageField(cause);
-    if (causeMessage !== undefined) fields.causeMessage = causeMessage;
-  }
-  return fields;
-}
 
 /** A call its turn cancelled is not the model failing: OsinaraModelCallsFailing counts "failed" (#492). */
 function thrownOutcome(signal: AbortSignal | undefined, error: unknown, providerText = false): Record<string, unknown> {
-  return signal?.aborted ? { outcome: "cancelled" } : { outcome: "failed", ...failureFields(error, providerText) };
+  return signal?.aborted ? { outcome: "cancelled" } : { outcome: "failed", ...errorCauseFields(error, { providerText }) };
 }
 
 export function createModelCallMetrics(options: {
