@@ -5,18 +5,15 @@
  * - `requireGoogleWorkspaceConnectionActor`: verified personal or family profile actor.
  * - `resolveGoogleWorkspaceAuthorization`: resolves the exact current workspace ID.
  */
-import type { SessionContext } from "../../runtime/context.js";
-
-import { AppError } from "../app-error.js";
-import { resolveSessionCaller } from "../session-auth.js";
-import { requireWorkspaceAuthorization } from "../workspaces/workspace-context.js";
-import { workspaceRepository } from "../workspaces/workspace-repository.js";
+import { callerWorkspaces } from "../../connectors/host/files.js";
+import { AppError, type SessionContext } from "../../connectors/host/tools.js";
 import type { GoogleIntegrationAuthorization } from "./google-integration-contract.js";
 
 export function requireGoogleWorkspaceConnectionActor(
   ctx: Pick<SessionContext, "session">,
 ): Omit<GoogleIntegrationAuthorization, "workspaceId"> {
-  const caller = resolveSessionCaller(ctx);
+  // Only the current caller counts: an initiator left from an earlier step is not who asks now.
+  const caller = ctx.session.auth.current;
   const attributes = caller?.attributes;
   const role = attributes?.role;
   if (
@@ -55,7 +52,7 @@ export async function resolveGoogleWorkspaceAuthorization(
   ctx: Pick<SessionContext, "session">,
 ): Promise<GoogleIntegrationAuthorization> {
   const actor = requireGoogleWorkspaceConnectionActor(ctx);
-  const mounts = await workspaceRepository.mounts(requireWorkspaceAuthorization(ctx));
+  const mounts = await callerWorkspaces(ctx);
   const profile = mounts.find((mount) => mount.mountPoint === actor.scope);
   if (!profile) {
     throw new AppError(

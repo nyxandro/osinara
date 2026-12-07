@@ -14,6 +14,8 @@
  */
 import { createHash } from "node:crypto";
 
+import { reminderPlainText } from "../../connectors/host/reminders.js";
+import { addLocalMinutes, localParts } from "../../connectors/host/time.js";
 import type { MirrorCopyRow, MirrorReminderSource, PushedCopy } from "./calendar-mirror-contract.js";
 import {
   CALENDAR_MIRROR_COPY_FOOTER,
@@ -23,9 +25,8 @@ import {
   CALENDAR_MIRROR_PRIVATE_REMINDER,
 } from "./calendar-mirror-config.js";
 import { shiftForQuietHours } from "./calendar-mirror-quiet-hours.js";
-import { addLocalMinutes, localParts } from "../scheduling/wall-clock.js";
 import { reminderRecurrenceRule } from "./calendar-mirror-recurrence.js";
-import { copyTitle, reminderPlainText } from "./calendar-mirror-text.js";
+import { copyTitle } from "./calendar-mirror-text.js";
 
 export interface CalendarEventTime {
   dateTime: string;

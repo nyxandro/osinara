@@ -9,7 +9,7 @@
  */
 import { createHash } from "node:crypto";
 
-import { AppError } from "../app-error.js";
+import { AppError } from "../../connectors/host/tools.js";
 import type { GoogleIntegrationAccount } from "./google-integration-contract.js";
 
 export interface CompleteAuthorizationInput {

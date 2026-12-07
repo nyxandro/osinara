@@ -1,13 +1,39 @@
 /**
- * Google Workspace argv and policy error contracts.
+ * Google Workspace argv and policy refusals.
  *
  * Exports:
+ * - `GoogleWorkspaceCommandRefusal`: a command the reviewed allowlist refuses, with the reason and the
+ *   correction the model gets.
  * - `validateGoogleWorkspaceArgv`: rejects empty, oversized, and NUL-containing argv.
  * - `googleWorkspaceCommandForbidden`: structured correctable allowlist rejection.
  * - `googleWorkspaceArgumentsTooLarge`: stable HITL presentation-size rejection.
+ *
+ * The sandbox runner bundles the allowlist and checks every command again, so this file imports nothing:
+ * the agent's tools turn a refusal into their model-facing error in `google-workspace-command-check.ts`.
  */
-import { AppError } from "../app-error.js";
-import { ModelFacingError } from "../model-facing-error.js";
+type RefusalCode = "AGENT_GOOGLE_WORKSPACE_ARGUMENTS_TOO_LARGE" | "AGENT_GOOGLE_WORKSPACE_COMMAND_FORBIDDEN";
+
+export class GoogleWorkspaceCommandRefusal extends Error {
+  readonly code: RefusalCode;
+  readonly reason: string;
+  /** What the model changes before it tries again; absent for a refusal it cannot correct. */
+  readonly correction: string | null;
+  readonly example: Readonly<Record<string, unknown>> | null;
+
+  constructor(input: {
+    readonly code: RefusalCode;
+    readonly correction: string | null;
+    readonly example?: Readonly<Record<string, unknown>>;
+    readonly reason: string;
+  }) {
+    super(`${input.code}: ${input.reason}`);
+    this.name = "GoogleWorkspaceCommandRefusal";
+    this.code = input.code;
+    this.correction = input.correction;
+    this.example = input.example ?? null;
+    this.reason = input.reason;
+  }
+}
 
 const MAX_ARGUMENT_COUNT = 128;
 const MAX_ARGUMENT_LENGTH = 64 * 1024;
@@ -16,23 +42,21 @@ export function googleWorkspaceCommandForbidden(
   reason = "Команда или route отсутствует в проверенном allowlist.",
   correction = "Сверьте trusted skill и передайте API resource и method отдельными аргументами; этот отказ не означает, что OAuth-профиль доступен только для чтения.",
   example?: Readonly<Record<string, unknown>>,
-): AppError {
-  return new ModelFacingError({
-    category: "input",
+): GoogleWorkspaceCommandRefusal {
+  return new GoogleWorkspaceCommandRefusal({
     code: "AGENT_GOOGLE_WORKSPACE_COMMAND_FORBIDDEN",
     correction,
     reason,
-    retryable: true,
-    sideEffectStatus: "not_started",
     ...(example ? { example } : {}),
   });
 }
 
-export function googleWorkspaceArgumentsTooLarge(): AppError {
-  return new AppError(
-    "AGENT_GOOGLE_WORKSPACE_ARGUMENTS_TOO_LARGE",
-    "Параметры изменения Google Workspace слишком велики для полного показа перед подтверждением",
-  );
+export function googleWorkspaceArgumentsTooLarge(): GoogleWorkspaceCommandRefusal {
+  return new GoogleWorkspaceCommandRefusal({
+    code: "AGENT_GOOGLE_WORKSPACE_ARGUMENTS_TOO_LARGE",
+    correction: null,
+    reason: "Параметры изменения Google Workspace слишком велики для полного показа перед подтверждением",
+  });
 }
 
 export function validateGoogleWorkspaceArgv(argv: readonly string[]): void {

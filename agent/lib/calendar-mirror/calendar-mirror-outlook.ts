@@ -9,7 +9,7 @@
  * reminder into a failed call, which the model could repeat as a second reminder: it is logged and
  * reported as `unknown`, about which the model promises nothing.
  */
-import type { ReminderRecord } from "../reminders/reminder-record.js";
+import type { ReminderRecord } from "../../connectors/host/reminders.js";
 import { calendarMirrorRepository } from "./calendar-mirror-repository.js";
 
 export type CalendarCopyOutlook = "calendar_stopped" | "no_google" | "not_shown_frequent" | "paused" | "unknown" | "will_appear";

@@ -14,7 +14,7 @@
  */
 import { randomUUID } from "node:crypto";
 
-import { isAppError } from "../app-error.js";
+import { isAppError } from "../../connectors/host/tools.js";
 import { CalendarCallError, type GoogleCalendarClient } from "../google-workspace/google-calendar-client.js";
 import type { GoogleIntegrationAuthorization } from "../google-workspace/google-integration-contract.js";
 import type { CalendarMirrorActor, CalendarMirrorProfile } from "./calendar-mirror-contract.js";

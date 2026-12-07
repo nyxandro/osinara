@@ -2,35 +2,26 @@
  * Messages of the reminder ↔ Google Calendar mirror to the person.
  *
  * Exports:
- * - `createCalendarMirrorNotices`: sends a notice to the profile's chats and records it.
- * - `productionCalendarMirrorNotices`: the same over Telegram and PostgreSQL.
- * - `NoticeDependencies`, `NoticeRecipient`.
+ * - `noticeText`: the words of each notice.
+ * - `createCalendarMirrorNotices`: hands a notice to the core's delivery for the profile's chats.
+ * - `productionCalendarMirrorNotices`: the same over the core's delivery and recipients.
+ * - `NoticeDependencies`.
  *
- * A personal profile is told in its owner's private chat, the family profile in every family group.
- * Each message is recorded as a proactive delivery so the model sees it in the chat's history and
- * understands a reply such as «верни». A deleted calendar is offered back with one button pressed
- * by the profile's owner; the press reaches the model as the person's message. Delivery is a
- * boundary: a failure is logged once and not retried, because the stop it reports is visible in
- * the connection status anyway and a second attempt might repeat a delivered message.
+ * A personal profile is told in its owner's private chat, the family profile in every family group
+ * (`noticeRecipients` of the window). The core records each message as a proactive delivery, so the model
+ * sees it in the chat's history and understands a reply such as «верни». A deleted calendar is offered back
+ * with one button pressed by the profile's owner; the press reaches the model as the person's message.
+ * The core logs a failed recipient once and does not retry it: the stop it reports is visible in the
+ * connection status anyway, and a second attempt might repeat a delivered message.
  */
-import { callTelegramApi } from "../../runtime/telegram/api.js";
-import type { JsonObject } from "../../runtime/json.js";
-
-import { TELEGRAM_API_REQUEST_TIMEOUT_MS } from "../../config.js";
-import { proactiveDeliveryRepository } from "../proactive-deliveries/proactive-delivery-repository.js";
-import { newReplyButtonToken, type ReplyButtonRows } from "../reply-buttons/reply-button-contract.js";
-import { replyButtonMarkup } from "../reply-buttons/reply-button-markup.js";
-import { replyButtonRepository } from "../reply-buttons/reply-button-repository.js";
-import { telegramRichMessageRequest } from "../telegram-rich-messages.js";
+import { type ConnectorNotice, deliverNotice, type NoticeRecipient, noticeRecipients } from "../../connectors/host/chats.js";
 import type { CalendarMirrorProfile } from "./calendar-mirror-contract.js";
 import { calendarMirrorCalendarName } from "./calendar-mirror-config.js";
 import type { CalendarMirrorNotice, MirrorNotices, UnsupportedEditReason } from "./calendar-mirror-cycle-context.js";
-import { calendarMirrorRepository } from "./calendar-mirror-repository.js";
+import { GOOGLE_CONNECTOR_NAME } from "../google-workspace/google-integration-contract.js";
 
 const RESTORE_BUTTON_TEXT = "Вернуть календарь";
-const RESTORE_BUTTONS: ReplyButtonRows = [[{ text: RESTORE_BUTTON_TEXT }]];
 const DELIVERY_TITLE = "Google Календарь";
-const TELEGRAM_BAD_REQUEST_STATUS = 400;
 const EDIT_REASONS: Readonly<Record<UnsupportedEditReason, string>> = {
   all_day: "у напоминания должно быть время, а не весь день",
   instance: "одно повторение из серии я пока менять не умею",
@@ -38,36 +29,9 @@ const EDIT_REASONS: Readonly<Record<UnsupportedEditReason, string>> = {
   recurrence: "такой повтор я пока не умею: только каждый день, неделю, месяц или год",
 };
 
-export interface NoticeRecipient {
-  addresseeTelegramUserId: string;
-  chatId: string;
-  /** Unknown for a group the bot has not seen typed yet: the restore button then cannot be offered. */
-  chatType: "group" | "private" | "supergroup" | null;
-  groupId: string | null;
-  ownerUserId: string | null;
-}
-
-interface TelegramAnswer {
-  body: unknown;
-  ok: boolean;
-  status: number;
-}
-
 export interface NoticeDependencies {
-  buttons: {
-    activate(id: string, messageId: string): Promise<void>;
-    discard(id: string): Promise<void>;
-    stage(input: {
-      addresseeTelegramUserId: string;
-      buttons: ReplyButtonRows;
-      messageText: string;
-      telegramChatId: string;
-      telegramChatType: Exclude<NoticeRecipient["chatType"], null>;
-    }): Promise<{ id: string; markdown: string }>;
-  };
-  recipients(profile: CalendarMirrorProfile): Promise<NoticeRecipient[]>;
-  recordDelivery(delivery: Parameters<typeof proactiveDeliveryRepository.record>[0]): Promise<void>;
-  send(method: "sendMessage" | "sendRichMessage", body: JsonObject): Promise<TelegramAnswer>;
+  deliver(notice: ConnectorNotice): Promise<unknown>;
+  recipients(profile: CalendarMirrorProfile): Promise<readonly NoticeRecipient[]>;
 }
 
 export function noticeText(profile: CalendarMirrorProfile, notice: CalendarMirrorNotice): string {
@@ -97,137 +61,26 @@ export function noticeText(profile: CalendarMirrorProfile, notice: CalendarMirro
   }
 }
 
-function messageIdOf(answer: TelegramAnswer): string | null {
-  const result = (answer.body as { result?: { message_id?: unknown } } | null)?.result;
-  return typeof result?.message_id === "number" ? String(result.message_id) : null;
-}
-
-/**
- * The button is presentation of a message that matters more: when it cannot be prepared, the words
- * go out without it and the failure is logged, as with a reminder's buttons.
- */
-async function stageRestoreButton(
-  dependencies: NoticeDependencies,
-  recipient: NoticeRecipient,
-  chatType: Exclude<NoticeRecipient["chatType"], null>,
-  text: string,
-): Promise<{ id: string; markdown: string } | null> {
-  try {
-    return await dependencies.buttons.stage({
-      addresseeTelegramUserId: recipient.addresseeTelegramUserId,
-      buttons: RESTORE_BUTTONS,
-      messageText: text,
-      telegramChatId: recipient.chatId,
-      telegramChatType: chatType,
-    });
-  } catch (error) {
-    console.error(JSON.stringify({
-      code: "AGENT_CALENDAR_MIRROR_NOTICE_BUTTON_FAILED",
-      error: error instanceof Error ? error.message : String(error),
-      groupId: recipient.groupId,
-    }));
-    return null;
-  }
-}
-
-async function deliver(
-  dependencies: NoticeDependencies,
-  recipient: NoticeRecipient,
-  text: string,
-  offerRestore: boolean,
-): Promise<string> {
-  const plain = async () => await dependencies.send("sendMessage", { chat_id: recipient.chatId, text });
-  let answer: TelegramAnswer;
-  if (offerRestore && recipient.chatType === null) {
-    console.error(JSON.stringify({ code: "AGENT_CALENDAR_MIRROR_NOTICE_BUTTON_UNAVAILABLE", groupId: recipient.groupId }));
-  }
-  const staged = offerRestore && recipient.chatType !== null
-    ? await stageRestoreButton(dependencies, recipient, recipient.chatType, text)
-    : null;
-  if (staged !== null) {
-    const rich = telegramRichMessageRequest({ chat_id: recipient.chatId }, staged.markdown, []);
-    answer = await dependencies.send("sendRichMessage", (rich as { body: JsonObject }).body);
-    if (!answer.ok) {
-      // A refusal delivered nothing: the prepared button goes away.
-      await dependencies.buttons.discard(staged.id);
-      // A message Telegram cannot take as it is still goes out as words, without the button.
-      if (answer.status === TELEGRAM_BAD_REQUEST_STATUS) answer = await plain();
-    } else {
-      const messageId = messageIdOf(answer);
-      if (messageId !== null) await dependencies.buttons.activate(staged.id, messageId);
-    }
-  } else {
-    answer = await plain();
-  }
-  const messageId = answer.ok ? messageIdOf(answer) : null;
-  if (messageId === null) throw new Error(`AGENT_CALENDAR_MIRROR_NOTICE_REJECTED: Telegram status ${answer.status}`);
-  return messageId;
-}
-
 export function createCalendarMirrorNotices(dependencies: NoticeDependencies): MirrorNotices {
   return {
     async send(profile, notice, now) {
-      const text = noticeText(profile, notice);
-      const recipients = await dependencies.recipients(profile);
-      for (const recipient of recipients) {
-        try {
-          const messageId = await deliver(dependencies, recipient, text, notice.kind === "calendar_deleted");
-          await dependencies.recordDelivery({
-            content: text,
-            deliveredAt: now,
-            familyId: profile.familyId,
-            groupId: recipient.groupId,
-            messageThreadId: null,
-            ownerUserId: recipient.ownerUserId,
-            scheduledFor: now,
-            scope: profile.scope,
-            sourceId: profile.workspaceId,
-            sourceKind: "calendar_mirror_notice",
-            telegramChatId: recipient.chatId,
-            telegramMessageId: messageId,
-            title: DELIVERY_TITLE,
-          });
-        } catch (error) {
-          console.error(JSON.stringify({
-            code: "AGENT_CALENDAR_MIRROR_NOTICE_FAILED",
-            error: error instanceof Error ? error.message : String(error),
-            notice: notice.kind,
-            workspaceId: profile.workspaceId,
-          }));
-        }
-      }
+      await dependencies.deliver({
+        connector: GOOGLE_CONNECTOR_NAME,
+        familyId: profile.familyId,
+        kind: "calendar_mirror_notice",
+        now,
+        recipients: await dependencies.recipients(profile),
+        scope: profile.scope,
+        sourceId: profile.workspaceId,
+        text: noticeText(profile, notice),
+        title: DELIVERY_TITLE,
+        ...(notice.kind === "calendar_deleted" ? { button: RESTORE_BUTTON_TEXT } : {}),
+      });
     },
   };
 }
 
-function requireBotToken(): string {
-  const botToken = process.env.TELEGRAM_BOT_TOKEN;
-  if (!botToken) throw new Error("AGENT_TELEGRAM_CONFIG_MISSING: Не задан токен Telegram для сообщений календаря");
-  return botToken;
-}
-
 export const productionCalendarMirrorNotices = createCalendarMirrorNotices({
-  buttons: {
-    async activate(id, messageId) {
-      await replyButtonRepository.activate(id, messageId, []);
-    },
-    async discard(id) {
-      await replyButtonRepository.discard(id);
-    },
-    async stage(input) {
-      const set = await replyButtonRepository.stageForReminder({ ...input, reminderId: null, token: newReplyButtonToken() });
-      return { id: set.id, markdown: `${input.messageText}\n\n${replyButtonMarkup(set.buttons, set.token)}` };
-    },
-  },
-  recipients: (profile) => calendarMirrorRepository.noticeRecipients(profile),
-  recordDelivery: (delivery) => proactiveDeliveryRepository.record(delivery),
-  async send(method, body) {
-    const signal = AbortSignal.timeout(TELEGRAM_API_REQUEST_TIMEOUT_MS);
-    return await callTelegramApi({
-      body,
-      botToken: requireBotToken(),
-      fetch: (request, init) => fetch(request, { ...init, signal }),
-      method,
-    });
-  },
+  deliver: deliverNotice,
+  recipients: (profile) => noticeRecipients(profile),
 });

@@ -10,7 +10,7 @@
  * A connection whose stored grant Google no longer honors is not «connected»: connect checks the
  * token and starts a new consent instead of answering that everything is ready.
  */
-import { defineTool } from "../../runtime/tool.js";
+import { defineTool, isAppError } from "../../connectors/host/tools.js";
 import { z } from "zod";
 
 import {
@@ -19,7 +19,6 @@ import {
   removeCalendarBeforeDisconnect,
   restoreRemindersCalendar,
 } from "../calendar-mirror/calendar-mirror-connection.js";
-import { isAppError } from "../app-error.js";
 import { googleAccountRepository } from "../google-workspace/google-account-repository.js";
 import { googleWorkspaceChangeRefusal } from "../google-workspace/google-workspace-live-turn.js";
 import type { GoogleIntegrationScope } from "../google-workspace/google-integration-contract.js";

@@ -11,7 +11,7 @@
  * handled. A reminder being delivered right now is left for the next minute. Every change is audited with
  * `source: google_calendar`.
  */
-import { withTransaction } from "../connector-transactions.js";
+import { withTransaction } from "../../connectors/host/database.js";
 import {
   applyExternalEdit,
   createReminderFromExternalEvent,
@@ -20,7 +20,7 @@ import {
   type ExternalEditResult,
   type ExternalRecurrence,
   type ExternalSchedule,
-} from "../reminders/reminder-external-changes.js";
+} from "../../connectors/host/reminders.js";
 import type { CalendarMirrorActor, CalendarMirrorProfile } from "./calendar-mirror-contract.js";
 import { CALENDAR_MIRROR_ALL_DAY_REMINDER_TIME } from "./calendar-mirror-config.js";
 

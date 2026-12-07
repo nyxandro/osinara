@@ -8,7 +8,7 @@
  * Google access reuses the connection the model uses: the same encrypted refresh token, the same
  * live membership check and the same per-profile lock, taken without waiting so the person goes first.
  */
-import { AppError } from "../app-error.js";
+import { AppError } from "../../connectors/host/tools.js";
 import { createGoogleCalendarClient } from "../google-workspace/google-calendar-client.js";
 import { tryWithGoogleWorkspaceExecutionAccount } from "../google-workspace/google-execution-authorization.js";
 import { refreshGoogleAccessToken } from "../google-workspace/google-oauth-client.js";

@@ -3,7 +3,7 @@
  *
  * Exports: calendar names and descriptions, copy layout, cycle limits and the private event marks.
  */
-import { AGENT_DISPLAY_NAME } from "../agent-name.js";
+import { AGENT_DISPLAY_NAME } from "../../connectors/host/identity.js";
 import type { CalendarMirrorScope } from "./calendar-mirror-contract.js";
 
 /** Length of a copy: long enough to be visible in the calendar grid, marked free so it blocks nothing. */

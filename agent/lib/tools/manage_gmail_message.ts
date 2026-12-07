@@ -2,8 +2,7 @@
  * Structured Gmail message mutations over one bounded batch: in a live turn they run without a
  * confirmation card; a scenario run is refused, since nobody is there to see it.
  */
-import type { ToolContext } from "../../runtime/tool.js";
-import { defineTool } from "../../runtime/tool.js";
+import { defineTool, type ToolContext } from "../../connectors/host/tools.js";
 
 import {
   GMAIL_MESSAGE_BATCH_MAX,

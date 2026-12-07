@@ -4,7 +4,7 @@
  * Export:
  * - `shiftForQuietHours`: the local moment a reminder really goes out, as the dispatcher delays it.
  */
-import { addLocalDays } from "../scheduling/wall-clock.js";
+import { addLocalDays } from "../../connectors/host/time.js";
 import type { QuietHours } from "./calendar-mirror-contract.js";
 
 /**

@@ -7,6 +7,9 @@
  * - `classifyModelFacingGoogleWorkspaceCommand`: reserves structured application-owned actions.
  * - `isGoogleWorkspaceAccessGrant`: whether a command opens the user's data to other people.
  *
+ * A refusal is a `GoogleWorkspaceCommandRefusal`: this file imports nothing outside Google's folder, because the
+ * sandbox runner bundles it; the agent's tools take it through `google-workspace-command-check.ts`.
+ *
  * The allowlist is pinned to the installed gws 0.22.5 command tree. Command meaning is never
  * inferred from model prose, JSON bodies, flag names, or substrings in user-controlled values.
  */

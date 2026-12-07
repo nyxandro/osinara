@@ -5,7 +5,6 @@
     "agent/lib/calendar-mirror/",
     "agent/application.ts",
     "agent/channels/google-oauth.ts",
-    "agent/config.ts",
     "agent/lib/api-keys/api-key-crypto.ts",
     "agent/lib/background-tasks/background-task-event-turn.ts",
     "agent/lib/group-skills/group-skill-definitions.ts",

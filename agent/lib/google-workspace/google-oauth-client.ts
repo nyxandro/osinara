@@ -7,8 +7,8 @@
  */
 import { z } from "zod";
 
-import { AppError } from "../app-error.js";
-import { errorCauseFields } from "../error-cause.js";
+import { AppError } from "../../connectors/host/tools.js";
+import { errorCauseFields } from "../../connectors/host/log.js";
 import {
   GOOGLE_OAUTH_AUTHORIZE_URL,
   GOOGLE_OAUTH_TOKEN_URL,

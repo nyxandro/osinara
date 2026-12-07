@@ -6,18 +6,15 @@
  *   live turn, a command that opens the user's data to other people waits for the owner's button,
  *   and a delegated task or a scenario run only reads.
  */
-import type { SessionContext } from "../../runtime/context.js";
-import { defineTool } from "../../runtime/tool.js";
+import { AppError, defineTool, groupApprovalDenial, type SessionContext } from "../../connectors/host/tools.js";
 import { z } from "zod";
 
-import { AppError } from "../app-error.js";
 import {
   classifyGoogleWorkspaceCommand,
   classifyModelFacingGoogleWorkspaceCommand,
   isGoogleWorkspaceAccessGrant,
-} from "../google-workspace/google-workspace-command-policy.js";
+} from "../google-workspace/google-workspace-command-check.js";
 import { googleWorkspaceChangeRefusal } from "../google-workspace/google-workspace-live-turn.js";
-import { groupApprovalDenial } from "../telegram-hitl/approval-surface.js";
 import {
   executeGoogleWorkspace,
 } from "../google-workspace/google-workspace-executor.js";

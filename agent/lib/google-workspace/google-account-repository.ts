@@ -4,7 +4,8 @@
  * Export:
  * - `googleAccountRepository.getDefaultAccount`: returns the live authorized decrypted account.
  */
-import { database } from "../database.js";
+import { lockWorkspace } from "../../connectors/host/access.js";
+import { connectorDatabase } from "../../connectors/host/database.js";
 import type { PoolClient } from "pg";
 import { assertGoogleWorkspaceAccess } from "./google-integration-access.js";
 import type {
@@ -61,7 +62,7 @@ export const googleAccountRepository = {
     auth: GoogleIntegrationAuthorization,
     encryptionKey: string,
   ): Promise<DecryptedGoogleAccount | null> {
-    const client = await database().connect();
+    const client = await connectorDatabase().connect();
     try {
       await assertGoogleWorkspaceAccess(client, auth, false);
       return await loadDefaultAccount(client, auth.workspaceId, encryptionKey);
@@ -76,11 +77,11 @@ export const googleAccountRepository = {
     management: boolean,
     operation: (account: DecryptedGoogleAccount | null) => Promise<T>,
   ): Promise<T> {
-    const client = await database().connect();
+    const client = await connectorDatabase().connect();
     try {
       await client.query("BEGIN");
       await assertGoogleWorkspaceAccess(client, auth, management);
-      await client.query("SELECT id FROM workspaces WHERE id = $1 FOR UPDATE", [auth.workspaceId]);
+      await lockWorkspace(client, auth.workspaceId);
       const account = await loadDefaultAccount(client, auth.workspaceId, encryptionKey);
       const value = await operation(account);
       await client.query("COMMIT");

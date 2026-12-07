@@ -2,16 +2,11 @@
  * Reminder text as Google Calendar shows it, and back.
  *
  * Exports:
- * - `reminderPlainText`: the reminder without markup; links keep their address, files become «📎 подпись».
  * - `copyTitle`: «🔔 » and the first line, bounded for the calendar grid.
  * - `titleFromSummary`, `contentWithTitle`: a title a person typed in Google, put back as the first line.
  * - `contentFromEvent`: text of a reminder made from a person's own event, or null without words.
  */
-import type { Nodes } from "mdast";
-
-import { REMINDER_CONTENT_MAX_LENGTH } from "../reminders/reminder-config.js";
-import { readMarkdownTree } from "../markdown-syntax.js";
-import { stripTelegramAsideDirectives } from "../telegram-authored-split.js";
+import { REMINDER_CONTENT_MAX_LENGTH, reminderPlainText } from "../../connectors/host/reminders.js";
 import {
   CALENDAR_MIRROR_COPY_FOOTER,
   CALENDAR_MIRROR_TITLE_MAX,
@@ -20,47 +15,6 @@ import {
 
 // A label for the calendar grid only; the reminder itself keeps its text.
 const EMPTY_TITLE = "Напоминание";
-
-function inlineText(node: Nodes): string {
-  switch (node.type) {
-    case "text":
-    case "inlineCode":
-    case "code":
-      return node.value;
-    case "break":
-      return "\n";
-    case "image":
-      return `📎 ${node.alt?.trim() || "файл"}`;
-    case "link": {
-      const label = node.children.map(inlineText).join("");
-      return label === node.url || label === "" ? node.url : `${label} (${node.url})`;
-    }
-    case "html":
-      return "";
-    default:
-      return "children" in node ? (node.children as Nodes[]).map(inlineText).join("") : "";
-  }
-}
-
-function blockLines(node: Nodes): string[] {
-  if (node.type === "list") {
-    return node.children.flatMap((item) => blockLines(item).map((line, index) => index === 0 ? `• ${line}` : line));
-  }
-  if (node.type === "listItem" || node.type === "blockquote") {
-    return node.children.flatMap(blockLines);
-  }
-  if (node.type === "thematicBreak") return [];
-  return inlineText(node).split("\n");
-}
-
-export function reminderPlainText(content: string): string {
-  const tree = readMarkdownTree(stripTelegramAsideDirectives(content));
-  return tree.children
-    .flatMap(blockLines)
-    .map((line) => line.replace(/\s+/gu, " ").trim())
-    .filter((line) => line !== "")
-    .join("\n");
-}
 
 function bounded(text: string): string {
   const characters = [...text];

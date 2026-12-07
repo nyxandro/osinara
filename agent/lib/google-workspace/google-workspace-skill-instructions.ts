@@ -1,4 +1,4 @@
-import { AGENT_DISPLAY_NAME } from "../agent-name.js";
+import { AGENT_DISPLAY_NAME } from "../../connectors/host/identity.js";
 
 /** Every individually loaded Google skill includes Osinara's execution contract. */
 export const GOOGLE_WORKSPACE_EXECUTION_GUIDE = [

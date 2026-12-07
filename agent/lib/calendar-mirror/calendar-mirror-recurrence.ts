@@ -7,9 +7,9 @@
  * - `parseGoogleRecurrence`: a rule a person set in Google, accepted only when the bot repeats the
  *   same way; anything else (several weekdays, «third Tuesday», an end date or count) is refused.
  */
-import { REMINDER_RECURRENCE_INTERVAL_MAX } from "../reminders/reminder-config.js";
+import { REMINDER_RECURRENCE_INTERVAL_MAX } from "../../connectors/host/reminders.js";
 import type { MirrorRecurrence } from "./calendar-mirror-contract.js";
-import { localParts, localWeekday } from "../scheduling/wall-clock.js";
+import { localParts, localWeekday } from "../../connectors/host/time.js";
 
 const MONTH_END_DAYS: Readonly<Record<number, string>> = {
   29: "28,29",

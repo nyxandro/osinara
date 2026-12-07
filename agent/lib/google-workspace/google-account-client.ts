@@ -6,7 +6,7 @@
  */
 import { z } from "zod";
 
-import { AppError } from "../app-error.js";
+import { AppError } from "../../connectors/host/tools.js";
 import {
   GOOGLE_PROVIDER_REQUEST_TIMEOUT_MILLISECONDS,
   GOOGLE_USERINFO_URL,

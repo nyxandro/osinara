@@ -5,16 +5,17 @@
  * - Workspace-bound authorization, claim, account, and credential contracts.
  * - `googleIntegrationRepository`: one-time OAuth state, profile persistence, lookup, and removal.
  */
-import { GOOGLE_WORKSPACE_PROFILE_LOCK_HASH_SEED } from "../../config.js";
-import { AppError } from "../app-error.js";
+import { lockWorkspace, recordAuditEvent, workspaceGrant } from "../../connectors/host/access.js";
+import { connectorDatabase, withConnectorLock, withTransaction } from "../../connectors/host/database.js";
+import { AppError } from "../../connectors/host/tools.js";
 import { calendarMirrorRepository } from "../calendar-mirror/calendar-mirror-repository.js";
-import { database } from "../database.js";
 import { assertGoogleWorkspaceAccess } from "./google-integration-access.js";
-import type {
-  ClaimedGoogleAuthorization,
-  GoogleIntegrationAccount,
-  GoogleIntegrationAuthorization,
-  GoogleIntegrationScope,
+import {
+  type ClaimedGoogleAuthorization,
+  GOOGLE_CONNECTOR_NAME,
+  type GoogleIntegrationAccount,
+  type GoogleIntegrationAuthorization,
+  type GoogleIntegrationScope,
 } from "./google-integration-contract.js";
 import {
   type AccountRow,
@@ -38,14 +39,8 @@ export const googleIntegrationRepository = {
     if (Number.isNaN(input.expiresAt.getTime())) {
       throw new AppError("AGENT_GOOGLE_OAUTH_EXPIRY_INVALID", "Не удалось создать OAuth-ссылку");
     }
-    const client = await database().connect();
-    try {
-      await client.query("BEGIN");
-      // A transaction lock makes the pending-state check atomic across concurrent connect calls.
-      await client.query(
-        "SELECT pg_advisory_xact_lock(hashtextextended($1, $2))",
-        [auth.workspaceId, GOOGLE_WORKSPACE_PROFILE_LOCK_HASH_SEED],
-      );
+    // The profile's lock makes the pending-state check atomic across concurrent connect calls.
+    return await withConnectorLock(GOOGLE_CONNECTOR_NAME, auth.workspaceId, async (client) => {
       await assertGoogleWorkspaceAccess(client, auth, true);
       await client.query(
         `UPDATE oauth_authorizations
@@ -82,7 +77,6 @@ export const googleIntegrationRepository = {
         [auth.workspaceId, GOOGLE_WORKSPACE_PROVIDER],
       );
       if (pending.rows[0]) {
-        await client.query("COMMIT");
         return {
           created: false,
           deliveryCompleted: pending.rows[0].delivery_completed_at !== null,
@@ -112,21 +106,15 @@ export const googleIntegrationRepository = {
           "Не удалось создать OAuth-ссылку. Повторите подключение",
         );
       }
-      await client.query("COMMIT");
       return { authorizationId, created: true, expiresAt: input.expiresAt.toISOString() };
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release();
-    }
+    });
   },
 
   async completeAuthorizationDelivery(
     auth: GoogleIntegrationAuthorization,
     authorizationId: string,
   ): Promise<void> {
-    const client = await database().connect();
+    const client = await connectorDatabase().connect();
     try {
       await client.query("BEGIN");
       await assertGoogleWorkspaceAccess(client, auth, true);
@@ -160,41 +148,36 @@ export const googleIntegrationRepository = {
   },
 
   async claimAuthorization(rawState: string, now: Date): Promise<ClaimedGoogleAuthorization> {
-    const result = await database().query<{
-      actor_user_id: string;
-      authorization_id: string;
-      family_id: string;
-      scope: GoogleIntegrationScope;
-      telegram_chat_id: string;
-      workspace_id: string;
-    }>(
-      `UPDATE oauth_authorizations AS oauth_row
-       SET status = 'processing', claimed_at = $2
-       FROM workspaces AS workspace
-       WHERE oauth_row.state_hash = $1 AND oauth_row.provider = $3
-         AND oauth_row.status = 'pending' AND oauth_row.expires_at >= $2
-         AND workspace.id = oauth_row.workspace_id
-         AND workspace.family_id = oauth_row.family_id
-         AND (
-           (workspace.scope = 'personal' AND workspace.owner_user_id = oauth_row.actor_user_id
-             AND EXISTS (
-               SELECT 1 FROM family_memberships
-               WHERE family_id = oauth_row.family_id
-                 AND user_id = oauth_row.actor_user_id
-             ))
-           OR
-           (workspace.scope = 'family' AND EXISTS (
-             SELECT 1 FROM family_memberships
-             WHERE family_id = oauth_row.family_id
-               AND user_id = oauth_row.actor_user_id AND role = 'owner'
-           ))
-         )
-       RETURNING oauth_row.id AS authorization_id, oauth_row.family_id,
-                 oauth_row.actor_user_id, oauth_row.workspace_id,
-                 oauth_row.telegram_chat_id, workspace.scope`,
-       [googleOAuthStateHash(rawState), now, GOOGLE_WORKSPACE_PROVIDER],
-    );
-    const claimed = result.rows[0];
+    // The row lock admits one claimer; the access the link was made for is read live at the claim.
+    const claimed = await withTransaction(async (tx) => {
+      const pending = await tx.query<{
+        actor_user_id: string;
+        authorization_id: string;
+        family_id: string;
+        telegram_chat_id: string;
+        workspace_id: string;
+      }>(
+        `SELECT id AS authorization_id, family_id, actor_user_id, workspace_id, telegram_chat_id
+         FROM oauth_authorizations
+         WHERE state_hash = $1 AND provider = $3 AND status = 'pending' AND expires_at >= $2
+         FOR UPDATE`,
+        [googleOAuthStateHash(rawState), now, GOOGLE_WORKSPACE_PROVIDER],
+      );
+      const row = pending.rows[0];
+      if (!row) return null;
+      const grant = await workspaceGrant(tx, {
+        familyId: row.family_id,
+        userId: row.actor_user_id,
+        workspaceId: row.workspace_id,
+      });
+      // A personal profile is its owner's; only the family's owner connects the family profile.
+      if (grant === null || (grant.scope === "family" && grant.familyRole !== "owner")) return null;
+      await tx.query(
+        "UPDATE oauth_authorizations SET status = 'processing', claimed_at = $2 WHERE id = $1",
+        [row.authorization_id, now],
+      );
+      return { ...row, scope: grant.scope };
+    });
     if (!claimed) {
       throw new AppError(
         "AGENT_GOOGLE_OAUTH_STATE_INVALID",
@@ -221,7 +204,7 @@ export const googleIntegrationRepository = {
     }
     const refresh = encryptGoogleToken(input.refreshToken, input.encryptionKey);
     const access = encryptGoogleToken(input.accessToken, input.encryptionKey);
-    const client = await database().connect();
+    const client = await connectorDatabase().connect();
     try {
       await client.query("BEGIN");
       await assertGoogleWorkspaceAccess(client, {
@@ -251,7 +234,7 @@ export const googleIntegrationRepository = {
       }
 
       // The workspace lock serializes replacements and default-account selection.
-      await client.query("SELECT id FROM workspaces WHERE id = $1 FOR UPDATE", [claim.workspaceId]);
+      await lockWorkspace(client, claim.workspaceId);
       await client.query(
         `DELETE FROM integration_accounts
          WHERE workspace_id = $1 AND provider = $2 AND external_account_id <> $3`,
@@ -321,20 +304,13 @@ export const googleIntegrationRepository = {
         integrationAccountId: stored.id,
         workspaceId: claim.workspaceId,
       });
-      await client.query(
-        `INSERT INTO audit_events (family_id, actor_user_id, event_type, subject_id, metadata)
-         VALUES ($1, $2, 'integration.connected', $3,
-                 jsonb_build_object('provider', $4::text, 'scope', $5::text,
-                                    'workspaceId', $6::text))`,
-        [
-          claim.familyId,
-          claim.actorUserId,
-          stored.id,
-          GOOGLE_WORKSPACE_PROVIDER,
-          claim.scope,
-          claim.workspaceId,
-        ],
-      );
+      await recordAuditEvent(client, {
+        actorUserId: claim.actorUserId,
+        eventType: "integration.connected",
+        familyId: claim.familyId,
+        metadata: { provider: GOOGLE_WORKSPACE_PROVIDER, scope: claim.scope, workspaceId: claim.workspaceId },
+        subjectId: stored.id,
+      });
       // The derived gws profile is materialized before commit while the workspace row is locked.
       // Disconnect cannot delete DB credentials and then race a stale profile write.
       await materializeProfile();
@@ -349,7 +325,7 @@ export const googleIntegrationRepository = {
   },
 
   async failAuthorization(claim: ClaimedGoogleAuthorization, errorCode: string): Promise<void> {
-    await database().query(
+    await connectorDatabase().query(
       `UPDATE oauth_authorizations
        SET status = 'failed', completed_at = now(), error_code = $2
        WHERE id = $1 AND provider = $3 AND status = 'processing'`,
@@ -361,11 +337,11 @@ export const googleIntegrationRepository = {
     auth: GoogleIntegrationAuthorization,
     removeProfile: () => Promise<void>,
   ): Promise<boolean> {
-    const client = await database().connect();
+    const client = await connectorDatabase().connect();
     try {
       await client.query("BEGIN");
       await assertGoogleWorkspaceAccess(client, auth, true);
-      await client.query("SELECT id FROM workspaces WHERE id = $1 FOR UPDATE", [auth.workspaceId]);
+      await lockWorkspace(client, auth.workspaceId);
       // Explicit disconnect also revokes every not-yet-completed consent link for this profile.
       await client.query(
         `UPDATE oauth_authorizations
@@ -380,20 +356,13 @@ export const googleIntegrationRepository = {
         [auth.workspaceId, GOOGLE_WORKSPACE_PROVIDER],
       );
       for (const account of deleted.rows) {
-        await client.query(
-          `INSERT INTO audit_events (family_id, actor_user_id, event_type, subject_id, metadata)
-           VALUES ($1, $2, 'integration.disconnected', $3,
-                   jsonb_build_object('provider', $4::text, 'scope', $5::text,
-                                      'workspaceId', $6::text))`,
-          [
-            auth.familyId,
-            auth.userId,
-            account.id,
-            GOOGLE_WORKSPACE_PROVIDER,
-            auth.scope,
-            auth.workspaceId,
-          ],
-        );
+        await recordAuditEvent(client, {
+          actorUserId: auth.userId,
+          eventType: "integration.disconnected",
+          familyId: auth.familyId,
+          metadata: { provider: GOOGLE_WORKSPACE_PROVIDER, scope: auth.scope, workspaceId: auth.workspaceId },
+          subjectId: account.id,
+        });
       }
       await removeProfile();
       await client.query("COMMIT");

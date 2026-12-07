@@ -9,13 +9,11 @@
  * would reach the reminder only a minute later and bypass the reminder tool's checks, so changing it
  * is refused and the model is pointed at manage_reminder. Reading it stays allowed.
  */
-import type { ToolContext } from "../../runtime/tool.js";
+import { AppError, ModelFacingError, type ToolContext } from "../../connectors/host/tools.js";
 
-import { AppError } from "../app-error.js";
 import { calendarMirrorRepository } from "../calendar-mirror/calendar-mirror-repository.js";
-import { ModelFacingError } from "../model-facing-error.js";
 import { withGoogleWorkspaceExecutionAccount } from "./google-execution-authorization.js";
-import { classifyGoogleWorkspaceCommand } from "./google-workspace-command-policy.js";
+import { classifyGoogleWorkspaceCommand } from "./google-workspace-command-check.js";
 import { runGoogleWorkspaceCommand } from "./google-workspace-command-runner.js";
 import type { GoogleIntegrationAuthorization } from "./google-integration-contract.js";
 import { resolveGoogleWorkspaceAuthorization } from "./google-workspace-context.js";

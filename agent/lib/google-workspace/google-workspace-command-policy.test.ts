@@ -13,7 +13,7 @@ import {
   classifyGoogleWorkspaceCommand,
   classifyModelFacingGoogleWorkspaceCommand,
   isGoogleWorkspaceAccessGrant,
-} from "./google-workspace-command-policy.js";
+} from "./google-workspace-command-check.js";
 
 describe("classifyGoogleWorkspaceCommand", () => {
   it("returns an executable discovery example for the observed malformed Gmail calls", () => {

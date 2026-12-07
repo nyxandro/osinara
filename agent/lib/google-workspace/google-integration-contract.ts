@@ -2,13 +2,16 @@
  * Workspace-bound Google integration contracts.
  *
  * Exports:
+ * - `GOOGLE_CONNECTOR_NAME`: the connector's permanent name — its locks, logs, notices and sandbox profile.
  * - `GoogleIntegrationScope`: personal or family Google profile boundary.
  * - `GoogleIntegrationAuthorization`: verified actor and exact personal/family workspace.
  * - `ClaimedGoogleAuthorization`: one-time OAuth claim bound to the target workspace.
  * - `GoogleIntegrationAccount`: safe connected-account metadata.
  * - `DecryptedGoogleAccount`: internal credential material used to provision native gws.
  */
-import type { FamilyRole } from "../family-access.js";
+import type { FamilyRole } from "../../connectors/host/access.js";
+
+export const GOOGLE_CONNECTOR_NAME = "google";
 
 export type GoogleIntegrationScope = "family" | "personal";
 

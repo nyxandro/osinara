@@ -11,7 +11,7 @@
 import type { GoogleAccountIdentity } from "./google-account-client.js";
 import { getGoogleAccountIdentity } from "./google-account-client.js";
 import { calendarMirrorCalendarName } from "../calendar-mirror/calendar-mirror-config.js";
-import { AppError, isAppError } from "../app-error.js";
+import { AppError, isAppError } from "../../connectors/host/tools.js";
 import {
   missingGoogleWorkspaceScopes,
   requireGoogleOAuthEnvironment,

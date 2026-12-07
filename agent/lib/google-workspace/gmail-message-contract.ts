@@ -1,7 +1,7 @@
 /** Structured contract for Gmail message state changes over one bounded batch of exact messages. */
 import { z } from "zod";
 
-import { AppError } from "../app-error.js";
+import { AppError } from "../../connectors/host/tools.js";
 
 // A larger selection goes through consecutive calls, so one call's ID list stays small.
 export const GMAIL_MESSAGE_BATCH_MAX = 30;

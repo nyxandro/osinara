@@ -13,10 +13,9 @@
  *
  * Which turn is which is decided by `turnPresence`, the same rule every connector gets.
  */
-import type { SessionContext } from "../../runtime/context.js";
+import { AppError, type SessionContext } from "../../connectors/host/tools.js";
 
-import { AppError } from "../app-error.js";
-import { turnPresence } from "../turn-presence.js";
+import { turnPresence } from "../../connectors/host/caller.js";
 
 export function googleWorkspaceChangeRefusal(ctx: Pick<SessionContext, "session">): AppError | null {
   const presence = turnPresence(ctx.session);

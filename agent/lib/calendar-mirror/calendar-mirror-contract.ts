@@ -10,9 +10,8 @@
  * Local date-times are wall-clock strings `YYYY-MM-DDTHH:MM:SS` in the reminder's IANA timezone:
  * Google takes them together with a time zone, so no instant arithmetic is needed for a copy.
  */
-import type { FamilyRole } from "../family-access.js";
-import type { ReminderForExternalCopy } from "../reminders/reminder-external-changes.js";
-import type { ReminderRecurrence } from "../reminders/reminder-record.js";
+import type { FamilyRole } from "../../connectors/host/access.js";
+import type { ReminderForExternalCopy, ReminderRecurrence } from "../../connectors/host/reminders.js";
 
 export type CalendarMirrorState =
   | "active"
@@ -48,7 +47,7 @@ export interface CalendarMirrorActor {
   userId: string;
 }
 
-export type { QuietHours } from "../reminders/reminder-external-changes.js";
+export type { QuietHours } from "../../connectors/host/reminders.js";
 
 export type MirrorRecurrence = ReminderRecurrence;
 

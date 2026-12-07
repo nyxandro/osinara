@@ -8,16 +8,14 @@
  * The child receives one reviewed argv array, one workspace cwd, and one credential profile. There
  * are no retries; timeout, output bounds, and non-zero exits become stable Russian application errors.
  */
-import type { ToolContext } from "../../runtime/tool.js";
-
-import { GOOGLE_WORKSPACE_COMMAND_TIMEOUT_MS } from "../../config.js";
 import {
-  runConnectorCommand,
   type ConnectorCommandResult,
   type ConnectorExecutionRequest,
+  runConnectorCommand,
 } from "../../connectors/host/sandbox.js";
-import { ModelFacingError } from "../model-facing-error.js";
-import type { GoogleIntegrationAuthorization } from "./google-integration-contract.js";
+import { ModelFacingError, type ToolContext } from "../../connectors/host/tools.js";
+import { GOOGLE_CONNECTOR_NAME, type GoogleIntegrationAuthorization } from "./google-integration-contract.js";
+import { GOOGLE_WORKSPACE_COMMAND_TIMEOUT_MS } from "./google-workspace-config.js";
 
 export interface GoogleWorkspaceCommandResult {
   exitCode: number;
@@ -25,8 +23,6 @@ export interface GoogleWorkspaceCommandResult {
   stdout: string;
 }
 
-// The sandbox runner keys a connector's profile by the connector's name.
-const RUNNER_PROFILE = "google";
 const MODEL_DIAGNOSTIC_MAX_CHARACTERS = 1_000;
 const REDACTED_DIAGNOSTIC_VALUE = "[СКРЫТО]";
 
@@ -155,5 +151,5 @@ export function createGoogleWorkspaceCommandRunner(
 }
 
 export const runGoogleWorkspaceCommand = createGoogleWorkspaceCommandRunner({
-  run: (request, signal) => runConnectorCommand({ ...request, profile: RUNNER_PROFILE }, signal),
+  run: (request, signal) => runConnectorCommand({ ...request, profile: GOOGLE_CONNECTOR_NAME }, signal),
 });

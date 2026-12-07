@@ -2,13 +2,14 @@
  * Google Workspace integration constants and lazy environment validation.
  *
  * Exports:
- * - OAuth endpoints, UserInfo and Gmail metadata endpoints, scope matrix, and state lifetime.
+ * - OAuth endpoints, UserInfo and Gmail metadata endpoints, scope matrix, state lifetime, and the
+ *   time limit of one sandboxed command.
  * - `missingGoogleWorkspaceScopes`: detects stale OAuth grants after scope expansion.
  * - `requireGoogleOAuthEnvironment`: validates integration secrets only when invoked.
  */
 import { z } from "zod";
 
-import { AppError } from "../app-error.js";
+import { AppError } from "../../connectors/host/tools.js";
 import { requireGoogleTokenEncryptionKey } from "./google-token-crypto.js";
 
 export const GOOGLE_OAUTH_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -16,6 +17,8 @@ export const GOOGLE_OAUTH_CALLBACK_PATH = "/v1/google-oauth/callback";
 export const GOOGLE_OAUTH_STATE_TTL_MILLISECONDS = 10 * 60_000;
 export const GOOGLE_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token";
 export const GOOGLE_PROVIDER_REQUEST_TIMEOUT_MILLISECONDS = 15_000;
+// One `gws` command in the sandbox, from the container's start to its exit.
+export const GOOGLE_WORKSPACE_COMMAND_TIMEOUT_MS = 60_000;
 export const GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo";
 // Broad user scopes cover every supported read/write mode without app-only or admin impersonation.
 export const GOOGLE_WORKSPACE_SCOPES = [

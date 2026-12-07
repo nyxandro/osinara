@@ -6,8 +6,8 @@
  *   last wrote there, and the reminder fields a copy is computed from.
  * - `CopyWrite`: what is recorded after a copy was written to Google.
  */
-import { database } from "../database.js";
-import { listRemindersForExternalCopies } from "../reminders/reminder-external-changes.js";
+import { connectorDatabase } from "../../connectors/host/database.js";
+import { listRemindersForExternalCopies } from "../../connectors/host/reminders.js";
 import type {
   CalendarMirrorProfile,
   MirrorCopyRow,
@@ -66,7 +66,7 @@ export const calendarMirrorCopyStore = {
   },
 
   async copies(workspaceId: string): Promise<MirrorCopyRow[]> {
-    const result = await database().query<CopyRow>(
+    const result = await connectorDatabase().query<CopyRow>(
       `SELECT ${COPY_COLUMNS} FROM calendar_mirror_copies WHERE workspace_id = $1 ORDER BY created_at, id`,
       [workspaceId],
     );
@@ -75,7 +75,7 @@ export const calendarMirrorCopyStore = {
 
   /** Records the copy before Google is called, so a lost answer is retried under the same event id. */
   async insertPendingCopy(workspaceId: string, reminderId: string, eventId: string): Promise<MirrorCopyRow> {
-    const result = await database().query<CopyRow>(
+    const result = await connectorDatabase().query<CopyRow>(
       `INSERT INTO calendar_mirror_copies (workspace_id, kind, reminder_id, event_id)
        VALUES ($1, 'copy', $2, $3)
        RETURNING ${COPY_COLUMNS}`,
@@ -85,7 +85,7 @@ export const calendarMirrorCopyStore = {
   },
 
   async insertIgnored(workspaceId: string, eventId: string, etag: string | null, eventUpdated: Date | null): Promise<void> {
-    await database().query(
+    await connectorDatabase().query(
       `INSERT INTO calendar_mirror_copies (workspace_id, kind, event_id, etag, event_updated)
        VALUES ($1, 'ignored', $2, $3, $4)
        ON CONFLICT (workspace_id, event_id) DO UPDATE
@@ -96,7 +96,7 @@ export const calendarMirrorCopyStore = {
   },
 
   async recordCopyWritten(copyId: string, write: CopyWrite): Promise<void> {
-    await database().query(
+    await connectorDatabase().query(
       `UPDATE calendar_mirror_copies
        SET etag = $2, event_updated = $3, fingerprint = $4, pushed = $5::jsonb,
            series_start_local = $6::timestamp, shown = $7, rejected_fingerprint = NULL,
@@ -116,7 +116,7 @@ export const calendarMirrorCopyStore = {
 
   /** The bot removed the event because the reminder has no copy now (paused, failed, frequent). */
   async recordCopyHidden(copyId: string, fingerprint: string): Promise<void> {
-    await database().query(
+    await connectorDatabase().query(
       `UPDATE calendar_mirror_copies
        SET shown = false, fingerprint = $2, pushed = NULL, series_start_local = NULL,
            rejected_fingerprint = NULL, last_error_code = NULL, updated_at = now()
@@ -127,14 +127,14 @@ export const calendarMirrorCopyStore = {
 
   /** Keeps what Google holds now without a write of the bot, e.g. after a person's edit was applied. */
   async recordCopySeen(copyId: string, etag: string | null, eventUpdated: Date | null): Promise<void> {
-    await database().query(
+    await connectorDatabase().query(
       "UPDATE calendar_mirror_copies SET etag = $2, event_updated = $3, updated_at = now() WHERE id = $1",
       [copyId, etag, eventUpdated],
     );
   },
 
   async recordCopyRejected(copyId: string, fingerprint: string, errorCode: string): Promise<void> {
-    await database().query(
+    await connectorDatabase().query(
       `UPDATE calendar_mirror_copies
        SET rejected_fingerprint = $2, last_error_code = $3, updated_at = now()
        WHERE id = $1`,
@@ -144,7 +144,7 @@ export const calendarMirrorCopyStore = {
 
   /** Points a copy at the event that continues its series after a split in Google. */
   async moveCopyToEvent(copyId: string, eventId: string): Promise<void> {
-    await database().query(
+    await connectorDatabase().query(
       "UPDATE calendar_mirror_copies SET event_id = $2, fingerprint = NULL, updated_at = now() WHERE id = $1",
       [copyId, eventId],
     );
@@ -155,7 +155,7 @@ export const calendarMirrorCopyStore = {
    * removal cut off halfway never reads as a person's deletes after the same account reconnects.
    */
   async hideAllCopies(workspaceId: string, fingerprint: string): Promise<void> {
-    await database().query(
+    await connectorDatabase().query(
       `UPDATE calendar_mirror_copies
        SET shown = false, fingerprint = $2, pushed = NULL, series_start_local = NULL, updated_at = now()
        WHERE workspace_id = $1 AND kind = 'copy'`,
@@ -164,7 +164,7 @@ export const calendarMirrorCopyStore = {
   },
 
   async deleteCopy(copyId: string): Promise<void> {
-    await database().query("DELETE FROM calendar_mirror_copies WHERE id = $1", [copyId]);
+    await connectorDatabase().query("DELETE FROM calendar_mirror_copies WHERE id = $1", [copyId]);
   },
 
   /**

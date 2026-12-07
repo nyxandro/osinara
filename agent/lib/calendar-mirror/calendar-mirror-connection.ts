@@ -13,8 +13,9 @@
  * not stop the disconnect; the person is told to delete the calendar or reconnect the same account,
  * whose calendar and copies are kept for that.
  */
-import { AppError } from "../app-error.js";
-import { database } from "../database.js";
+import { familyRole } from "../../connectors/host/access.js";
+import { connectorDatabase } from "../../connectors/host/database.js";
+import { AppError } from "../../connectors/host/tools.js";
 import { createGoogleCalendarClient } from "../google-workspace/google-calendar-client.js";
 import { withGoogleWorkspaceExecutionAccount } from "../google-workspace/google-execution-authorization.js";
 import { assertGoogleWorkspaceAccess } from "../google-workspace/google-integration-access.js";
@@ -30,7 +31,7 @@ export type CalendarCleanup = "failed" | "kept_with_your_events" | "nothing_to_r
 
 /** The same live right the disconnect itself checks: a family's Google is managed by its owner. */
 async function requireManagementRight(auth: GoogleIntegrationAuthorization): Promise<void> {
-  const client = await database().connect();
+  const client = await connectorDatabase().connect();
   try {
     await client.query("BEGIN");
     await assertGoogleWorkspaceAccess(client, auth, true);
@@ -122,16 +123,12 @@ export async function calendarMirrorStatus(workspaceId: string): Promise<Calenda
 
 /** Only the family owner brings back the family calendar; a person brings back their own. */
 async function requireRestoreRight(auth: GoogleIntegrationAuthorization): Promise<void> {
-  const client = await database().connect();
+  const client = await connectorDatabase().connect();
   try {
     await client.query("BEGIN");
     await assertGoogleWorkspaceAccess(client, auth, false);
     if (auth.scope === "family") {
-      const membership = await client.query<{ role: string }>(
-        "SELECT role FROM family_memberships WHERE family_id = $1 AND user_id = $2",
-        [auth.familyId, auth.userId],
-      );
-      if (membership.rows[0]?.role !== "owner") {
+      if (await familyRole(client, auth.familyId, auth.userId) !== "owner") {
         throw new AppError("AGENT_OWNER_REQUIRED", "Вернуть семейный календарь напоминаний может только владелец семьи");
       }
     }
