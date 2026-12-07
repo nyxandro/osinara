@@ -14,14 +14,17 @@
  *   checks, the durable volumes the backup copies, the installer's production resources. Production
  *   volumes are named `osinara-production-<key>`, which the backup and the installer rely on.
  * - Exact nginx locations, and `/opt/osinara/*` programs of the image.
- * - A connector's variables reach the agent service of both compose files.
+ * - A connector's variables reach the agent service of both compose files, and its volume is mounted in the
+ *   agent at `/app/<volume>` there and in the release's exact list, which the deploy tests' fixtures follow.
+ * - Every connector file the Dockerfile or a package script names exists: a cut-out connector's install
+ *   step would otherwise break only the image build.
  * - Heartbeat alerts on the hub: each core minute dispatcher and each connector task has exactly one,
  *   and none is left watching a task that is gone.
  * - A mismatch names the file and the element: an unowned volume, a backup line a cut-out connector
  *   left behind, a task with no heartbeat rule, a rule whose task was cut out.
  * - With no connector installed every check still holds: an empty kind is not a failure.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
@@ -294,6 +297,27 @@ describe("the repository's infrastructure", () => {
           expect(environment, `${file}: ${variable} of connector "${connector.name}"`).toMatch(new RegExp(`^ {6}${variable}:`, "mu"));
         }
       }
+    }
+  });
+
+  it("mounts each connector volume in the agent at /app/<volume>", () => {
+    const release = read("scripts/production-deploy/release.sh");
+    for (const volume of CONNECTOR_DECLARATIONS.flatMap((connector) => connector.infra.volumes)) {
+      for (const file of ["compose.yaml", "compose.production.yaml"]) {
+        expect(serviceBlock(read(file), "agent"), `${file}: ${volume}`).toContain(`\n      - ${volume}:/app/${volume}\n`);
+      }
+      expect(release, `release.sh: ${volume}`).toContain(
+        `{service: "agent", type: "volume", source: "${volume}", target: "/app/${volume}"}`,
+      );
+    }
+  });
+
+  it("names only connector files that exist in the Dockerfile and the package scripts", () => {
+    const scripts = Object.values((JSON.parse(read("package.json")) as { scripts: Record<string, string> }).scripts).join("\n");
+    for (const [file, text] of [["Dockerfile", read("Dockerfile")], ["package.json", scripts]] as const) {
+      const missing = [...new Set([...text.matchAll(/agent\/connectors\/[A-Za-z0-9._/-]+/gu)].map((match) => match[0]))]
+        .filter((path) => !existsSync(new URL(path, projectRoot)));
+      expect(missing, file).toEqual([]);
     }
   });
 

@@ -36,7 +36,6 @@ const CONNECTOR_TOKEN_VARIABLES = Object.values(CONNECTOR_RUNNER_PROFILES).map((
 
 /** A connector's token belongs to its one-shot container only; model-controlled Bash never sees one. */
 function expectNoConnectorToken(environment: readonly string[] | undefined): void {
-  expect(CONNECTOR_TOKEN_VARIABLES.length).toBeGreaterThan(0);
   for (const variable of CONNECTOR_TOKEN_VARIABLES) expect((environment ?? []).join("\n")).not.toContain(variable);
 }
 
@@ -442,8 +441,12 @@ describe("buildSandboxContainerOptions", () => {
   it("removes compute on session and runner shutdown", async () => {
     const removeSession = vi.fn(async () => undefined);
     const removeOrphan = vi.fn(async () => undefined);
-    const removeConnectorOrphan = vi.fn(async () => undefined);
-    const [connectorLabel] = connectorExecutionLabels();
+    // One leftover container per installed connector that runs a program; none when no connector does.
+    const connectorOrphans = connectorExecutionLabels().map((label, index) => ({
+      id: `connector-orphan-${index}`,
+      label,
+      remove: vi.fn(async () => undefined),
+    }));
     const sessionContainer = {
       inspect: vi.fn(async () => ({ Config: { Labels: {} }, State: { Running: true } })),
       remove: removeSession,
@@ -452,9 +455,7 @@ describe("buildSandboxContainerOptions", () => {
       getContainer: vi.fn((id: string) =>
         id === "shutdown-orphan"
           ? { remove: removeOrphan }
-          : id === "connector-orphan"
-          ? { remove: removeConnectorOrphan }
-          : sessionContainer
+          : connectorOrphans.find((orphan) => orphan.id === id) ?? sessionContainer
       ),
       listNetworks: vi.fn(async () => []),
       listContainers: vi.fn(async () => [
@@ -463,11 +464,7 @@ describe("buildSandboxContainerOptions", () => {
           Labels: { "dev.osinara.sandbox.session-id": SANDBOX_SESSION_ID },
           State: "exited",
         },
-        {
-          Id: "connector-orphan",
-          Labels: { [connectorLabel!]: "true" },
-          State: "exited",
-        },
+        ...connectorOrphans.map((orphan) => ({ Id: orphan.id, Labels: { [orphan.label]: "true" }, State: "exited" })),
       ]),
     } as unknown as Docker;
     const engine = createDockerSandboxEngine({
@@ -484,7 +481,7 @@ describe("buildSandboxContainerOptions", () => {
 
     expect(removeSession).toHaveBeenCalledWith({ force: true, v: true });
     expect(removeOrphan).toHaveBeenCalledWith({ force: true, v: true });
-    expect(removeConnectorOrphan).toHaveBeenCalledWith({ force: true, v: true });
+    for (const orphan of connectorOrphans) expect(orphan.remove, orphan.label).toHaveBeenCalledWith({ force: true, v: true });
   });
 
   it("keeps repeated shutdown idempotent when another handle removed the container", async () => {

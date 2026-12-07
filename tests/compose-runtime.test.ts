@@ -5,7 +5,7 @@
  * - Local E5 runtime is immutable and resource bounded.
  * - Removed antivirus infrastructure cannot return to the runtime.
  * - PDF processing stays inside the normal sandbox instead of a parallel service.
- * - Docker socket, runner control plane, egress proxy, tools, and Google credentials remain isolated.
+ * - Docker socket, runner control plane, egress proxy, tools, and connectors' credential volumes remain isolated.
  * - Native skill package assets are shipped in the production agent image.
  * - Production agent runtime includes system CA roots for native integration binaries.
  * - Node application services explicitly select the production runtime image stage.
@@ -18,6 +18,7 @@ import { existsSync, readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
+import { CONNECTOR_DECLARATIONS } from "../agent/connectors/declarations.js";
 import {
   MEMORY_EMBEDDING_WORKER_READY_PATH,
   MEMORY_EMBEDDING_WORKER_STALE_MILLISECONDS,
@@ -308,10 +309,12 @@ describe("Docker Compose runtime wiring", () => {
 
     expect(agent).not.toContain("/var/run/docker.sock");
     expect(runner).toContain("      - /var/run/docker.sock:/var/run/docker.sock\n");
-    expect(agent).toContain(
-      "      - google-workspace-credentials:/app/google-workspace-credentials\n",
-    );
-    expect(runner).not.toContain("google-workspace-credentials");
+    // A connector's data volume belongs to the agent alone; the runner starts its program with a
+    // token for one command and never holds the volume.
+    for (const volume of CONNECTOR_DECLARATIONS.flatMap((connector) => connector.infra.volumes)) {
+      expect(agent).toContain(`      - ${volume}:/app/${volume}\n`);
+      expect(runner).not.toContain(volume);
+    }
     expect(runner).toContain("      - tool-environments:/runner/tools\n");
     expect(runner).toContain("      - sandbox-control\n");
     expect(runner).not.toContain("      - sandbox-egress\n");
@@ -327,7 +330,7 @@ describe("Docker Compose runtime wiring", () => {
       const rest = compose.slice(start + 1);
       const proxy = rest.slice(0, rest.search(/\n {2}[a-z][a-z0-9-]*:\n/u));
 
-      // The proxy faces sandbox traffic: a compromise there must not open the Google tokens.
+      // The proxy faces sandbox traffic: a compromise there must not open the connectors' tokens.
       expect(proxy).toContain("SANDBOX_API_KEY_ENCRYPTION_KEY");
       expect(proxy).not.toContain("INTEGRATION_TOKEN_ENCRYPTION_KEY");
     },
