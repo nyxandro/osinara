@@ -82,7 +82,7 @@ function ingress(
     botUsername: "osinara_bot",
     dispatch: vi.fn().mockResolvedValue(DISPATCHED),
     dismissReplyButtons: vi.fn(async () => undefined), handleReplyButtonPress: vi.fn(), handleSoftwareUpdateCallback: vi.fn().mockResolvedValue(false),
-    replyButtonsOnArrival: vi.fn(async () => undefined),
+    replyButtonsOnArrival: vi.fn(async () => undefined), answerResendOnArrival: vi.fn(async () => undefined), handleAnswerResendCallback: vi.fn(async () => false),
     leaseMilliseconds: 60_000,
 
     privateQuestions: NO_PRIVATE_QUESTIONS,
@@ -460,6 +460,27 @@ describe("createTelegramDurableIngress", () => {
     expect(storage.value.beginDispatch).not.toHaveBeenCalled();
     expect(storage.value.complete).toHaveBeenCalledWith("1002", storage.claim.leaseToken, undefined);
     vi.restoreAllMocks();
+  });
+
+  // #589: "send again" under the notice of a broken answer.
+  it("decides a resend press on arrival and in the queue, without a turn", async () => {
+    const storage = repository();
+    const pressPayload = { ...callbackPayload(), callback_query: { ...(callbackPayload().callback_query as object), data: `rs:${"A".repeat(22)}` } };
+    storage.value.claimNext = vi.fn()
+      .mockResolvedValueOnce({ ...storage.claim, payload: pressPayload, updateId: "1002", voice: null })
+      .mockResolvedValueOnce(null);
+    const handleAnswerResendCallback = vi.fn(async () => true);
+    const { dependencies, handle } = ingress(storage, { handleAnswerResendCallback });
+
+    const { tasks, update } = await deliver(handle, pressPayload);
+    await Promise.all(tasks);
+    await runDrain(handle, pressPayload);
+
+    expect(dependencies.answerResendOnArrival).toHaveBeenCalledWith(update, "1002");
+    expect(handleAnswerResendCallback).toHaveBeenCalledWith(expect.objectContaining({ data: `rs:${"A".repeat(22)}` }), "1002");
+    expect(dependencies.handleSoftwareUpdateCallback).not.toHaveBeenCalled();
+    expect(dependencies.dispatch).not.toHaveBeenCalled();
+    expect(storage.value.beginDispatch).not.toHaveBeenCalled();
   });
 
   it("continues a reply-button press as the message its handler built", async () => {

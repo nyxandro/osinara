@@ -1,6 +1,7 @@
 /** Durable system incidents: one logical failure, one verified owner-private delivery. */
 import { AppError } from "../app-error.js";
 import { database } from "../database.js";
+import { errorCauseFields } from "../error-cause.js";
 import { memoryReviewOwnerAlertTransport } from "../memory-review/memory-review-owner-alert-transport.js";
 import type { PoolClient, QueryConfig } from "pg";
 
@@ -94,7 +95,7 @@ export async function dispatchOperationalIncidents(dependencies = { deliver: mem
       } catch (error) {
         status = "ambiguous";
         console.error(JSON.stringify({ code: "AGENT_INCIDENT_DELIVERY_UNCONFIRMED", incidentId: incident.id,
-          errorName: error instanceof Error ? error.name : "UnknownError" }));
+          ...errorCauseFields(error) }));
       }
     }
     await database().query(`UPDATE operational_incidents SET status=$3,delivery_token=NULL,updated_at=now()

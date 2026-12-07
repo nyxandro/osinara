@@ -38,7 +38,7 @@ async function ownerAuth(): Promise<SessionAuthContext> {
 function ingressOver(telegram: ReturnType<typeof runtimeTelegram>, runTurn = telegram.runTurn) {
   return createTelegramDurableIngress({
     acceptChatUpdate: vi.fn(async () => true), answerCallbackQuietly: vi.fn(async () => undefined), authorizeVoice: vi.fn(), captureApiKey: vi.fn(async () => ({ kind: "forwarded" as const })), botUsername: "osinara_bot", dispatch: telegram.dispatch,
-    dismissReplyButtons: vi.fn(async () => undefined), handleReplyButtonPress: vi.fn(), replyButtonsOnArrival: vi.fn(async () => undefined), handleSoftwareUpdateCallback: vi.fn().mockResolvedValue(false), leaseMilliseconds: 60_000, privateBurst: NO_BURSTS,
+    dismissReplyButtons: vi.fn(async () => undefined), handleReplyButtonPress: vi.fn(), replyButtonsOnArrival: vi.fn(async () => undefined), answerResendOnArrival: vi.fn(async () => undefined), handleAnswerResendCallback: vi.fn(async () => false), handleSoftwareUpdateCallback: vi.fn().mockResolvedValue(false), leaseMilliseconds: 60_000, privateBurst: NO_BURSTS,
  privateQuestions: NO_PRIVATE_QUESTIONS,
     reportFailure: vi.fn(), repository: telegramIngressRepository, runTurn, transcribeVoice: vi.fn(),
   });

@@ -60,10 +60,14 @@ export async function checkTelegramAnswer(
 export async function prepareTelegramAnswerFiles(input: {
   readonly agentTurnId: string;
   readonly markdown: string;
-  readonly session: { readonly auth: SessionAuth };
+  /**
+   * The chat's workspace rights, or null where it has none (`answerWorkspaceAuthorization`). A resend
+   * of a broken answer passes the rights its turn had, after it checked the chat's access again.
+   */
+  readonly workspace: () => WorkspaceAuthorization | null;
 }): Promise<PreparedTelegramAnswer> {
   const answer = await prepareAnswerFiles({
-    auth: () => answerWorkspaceAuthorization(input.session),
+    auth: input.workspace,
     markdown: input.markdown,
     resolver: answerFileResolver,
     turnId: input.agentTurnId,

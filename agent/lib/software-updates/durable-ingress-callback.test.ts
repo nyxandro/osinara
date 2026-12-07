@@ -63,7 +63,7 @@ describe("software update callback durable ingress", () => {
       botUsername: "osinara_bot",
       dispatch,
       dismissReplyButtons: vi.fn(async () => undefined),
-      replyButtonsOnArrival: vi.fn(async () => undefined),
+      replyButtonsOnArrival: vi.fn(async () => undefined), answerResendOnArrival: vi.fn(async () => undefined), handleAnswerResendCallback: vi.fn(async () => false),
       handleReplyButtonPress: vi.fn(),
       handleSoftwareUpdateCallback,
       leaseMilliseconds: 60_000,

@@ -3,6 +3,9 @@
  *
  * Exports:
  * - `deliverTelegramFinalOutput`: sends plain or rich chunks once behind the durable outbox barrier.
+ * - `TelegramFinalDeliveryOffered`: the send broke in the network, or a crash cut it, and the answer
+ *   was kept for a resend a person asks for (#589); it is never sent again on its own.
+ * - `TelegramAnswerResendOfferDraft`: what a caller hands in to have such an offer kept.
  *
  * Key construct:
  * - An answer without files is identified by its chunks, as before files existed, so a delivery
@@ -13,6 +16,7 @@
 import { createHash } from "node:crypto";
 
 import { AppError } from "./app-error.js";
+import { isTelegramTransportFailure } from "./error-cause.js";
 import {
   presentTelegramAnswer,
   type PreparedTelegramAnswer,
@@ -31,6 +35,26 @@ function chunkHash(chunk: TelegramAnswerChunk): string {
     : hash({ media: chunk.media.map((upload) => `${upload.id}:${upload.sha256}`), text: chunk.text });
 }
 
+export interface TelegramAnswerResendOfferDraft {
+  /** The answer's delivery plan, as the resend reads it back. */
+  readonly deliveryInput: unknown;
+  readonly formatVersion: number;
+  readonly messageThreadId: string | null;
+  readonly telegramChatId: string;
+}
+
+/** The answer may or may not have arrived; the chat will be offered to have it sent again. */
+export class TelegramFinalDeliveryOffered extends AppError {
+  constructor(cause?: unknown) {
+    super(
+      "AGENT_TELEGRAM_FINAL_DELIVERY_AMBIGUOUS",
+      "Связь с Telegram оборвалась при отправке ответа; его можно отправить ещё раз кнопкой",
+      cause === undefined ? undefined : { cause },
+    );
+    this.name = "TelegramFinalDeliveryOffered";
+  }
+}
+
 function terminalDeliveryError(code: string): AppError {
   return new AppError(
     code,
@@ -39,7 +63,8 @@ function terminalDeliveryError(code: string): AppError {
 }
 
 export async function deliverTelegramFinalOutput(input: {
-  applicationSessionId: string;
+  /** Null only for a resend whose conversation session was erased meanwhile. */
+  applicationSessionId: string | null;
   deliveryIdentity: unknown;
   agentSessionId: string;
   agentTurnId: string;
@@ -47,6 +72,12 @@ export async function deliverTelegramFinalOutput(input: {
   answer: PreparedTelegramAnswer;
   /** The answer carries reply buttons: its last message is rich, the only kind that holds them. */
   replyButtons: boolean;
+  /**
+   * Keeps the answer for a resend a person asks for when its send breaks in the network or a crash
+   * cuts it; the delivery then ends in `TelegramFinalDeliveryOffered`. Without it an unclear end is
+   * terminal, as for a failure notice, whose text nobody needs sent again.
+   */
+  resendOffer?: TelegramAnswerResendOfferDraft;
   /** `last` marks the final message of the answer, the one that carries reply buttons. */
   sendChunk(chunk: TelegramAnswerChunk, ordinal: number, last: boolean): Promise<SentTelegramMessage>;
 }): Promise<SentTelegramMessage[]> {
@@ -60,14 +91,22 @@ export async function deliverTelegramFinalOutput(input: {
     agentSessionId: input.agentSessionId,
     agentTurnId: input.agentTurnId,
     outputHash,
+    ...(input.resendOffer === undefined ? {} : { resendOffer: input.resendOffer }),
   });
   if (start.status === "delivered") return start.messages;
+  // A crash cut this send, or an earlier attempt of the same answer already left the offer.
+  if (start.status === "ambiguous" && start.offered && input.resendOffer !== undefined) throw new TelegramFinalDeliveryOffered();
   if (start.status !== "started") throw terminalDeliveryError(start.diagnosticCode);
 
   const sent: SentTelegramMessage[] = [];
+  // Only the send itself can break in the network; a failed receipt after it is Telegram's yes.
+  let sendFailure: unknown;
   try {
     for (const [ordinal, chunk] of chunks.entries()) {
-      const message = await input.sendChunk(chunk, ordinal, ordinal === chunks.length - 1);
+      const message = await input.sendChunk(chunk, ordinal, ordinal === chunks.length - 1).catch((error: unknown) => {
+        sendFailure = error;
+        throw error;
+      });
       await telegramFinalDeliveryRepository.confirmChunk({
         chatType: message.chatType,
         contentHash: chunkHash(chunk),
@@ -81,6 +120,10 @@ export async function deliverTelegramFinalOutput(input: {
     await telegramFinalDeliveryRepository.complete(start.deliveryId, start.deliveryToken);
     return sent;
   } catch (error) {
+    if (input.resendOffer !== undefined && error === sendFailure && isTelegramTransportFailure(error)) {
+      await telegramFinalDeliveryRepository.failWithResendOffer(start.deliveryId, start.deliveryToken, input.resendOffer);
+      throw new TelegramFinalDeliveryOffered(error);
+    }
     const definitive = error instanceof AppError && error.code.endsWith("_DELIVERY_FAILED");
     await telegramFinalDeliveryRepository.fail(
       start.deliveryId,

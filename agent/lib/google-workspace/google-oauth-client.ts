@@ -8,6 +8,7 @@
 import { z } from "zod";
 
 import { AppError } from "../app-error.js";
+import { errorCauseFields } from "../error-cause.js";
 import {
   GOOGLE_OAUTH_AUTHORIZE_URL,
   GOOGLE_OAUTH_TOKEN_URL,
@@ -89,7 +90,7 @@ async function requestToken(
   } catch (error) {
     console.error(JSON.stringify({
       code: "AGENT_GOOGLE_OAUTH_NETWORK_FAILED",
-      errorName: error instanceof Error ? error.name : "UnknownError",
+      ...errorCauseFields(error),
     }));
     // A fetch timeout is a DOMException with a read-only message, so the error is wrapped, not edited.
     throw new AppError(

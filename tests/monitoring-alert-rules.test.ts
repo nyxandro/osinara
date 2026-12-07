@@ -259,6 +259,29 @@ describe("osinara alert rules", () => {
     }
   });
 
+  // #589: an answer whose send broke is no longer a failed turn and sends the owner nothing; the chat
+  // gets a notice with a "send again" button. When that notice did not reach the chat either, nobody
+  // but the duty reader can learn the answer was lost.
+  it("raises OsinaraAnswerResendNoticeFailed when the notice of a broken answer did not reach its chat", () => {
+    const [block] = alertBlocks("OsinaraAnswerResendNoticeFailed");
+    expect(block, "the alert this guards has been renamed").toBeDefined();
+    expect(ruleField(block!, "expr")).toBe(
+      'sum(sum_over_time(log_code_lines_1m{project="osinara-production", code="AGENT_TELEGRAM_RESEND_NOTICE_FAILED"}[15m])) > 0',
+    );
+    expect(read("agent/lib/answer-resend/answer-resend-notices.ts")).toContain('"AGENT_TELEGRAM_RESEND_NOTICE_FAILED"');
+    // The course of an offer and a chat that refused the bot are no errors of the application.
+    const [burst] = alertBlocks("OsinaraErrorBurst");
+    for (const code of [
+      "AGENT_ANSWER_RESEND_OFFERED", "AGENT_ANSWER_RESEND_NOTICE_SENT", "AGENT_ANSWER_RESENT", "AGENT_ANSWER_RESEND_SESSION_GONE",
+      "AGENT_TELEGRAM_RESEND_NOTICE_REFUSED", "AGENT_ANSWER_RESEND_FORBIDDEN", "AGENT_ANSWER_RESEND_REFUSED", "AGENT_ANSWER_RESEND_UNCLEAR",
+    ]) {
+      expect(excludesCode(burst!, code), `OsinaraErrorBurst still counts ${code}`).toBe(true);
+    }
+    for (const code of ["AGENT_TELEGRAM_RESEND_NOTICE_FAILED", "AGENT_ANSWER_RESEND_FAILED", "AGENT_TELEGRAM_FINAL_DELIVERY_AMBIGUOUS"]) {
+      expect(excludesCode(burst!, code), `OsinaraErrorBurst no longer counts ${code}`).toBe(false);
+    }
+  });
+
   // A dropped or refused connection gets no answer from the hub, so no AGENT_MODEL_TRANSIENT_RESPONSE
   // line: on 14.11.2026 151 failed calls went by without OsinaraModelTransientBurst (#492).
   it("holds OsinaraModelDown from a failed model call until the first successful one (#541)", () => {
@@ -293,7 +316,7 @@ describe("osinara alert rules", () => {
     // "cancelled" for a call its turn stopped, which the alert leaves out (#573 added the failure's
     // fields, so the choice lives in one helper used on every thrown path).
     const writer = read("agent/lib/model-call-metrics.ts");
-    expect(writer).toContain('signal?.aborted ? { outcome: "cancelled" } : { outcome: "failed", ...failureFields(error, providerText) }');
+    expect(writer).toContain('signal?.aborted ? { outcome: "cancelled" } : { outcome: "failed", ...errorCauseFields(error, { providerText }) }');
     expect(writer.match(/\.\.\.thrownOutcome\(params\.abortSignal, error\)/gu)).toHaveLength(2);
     expect(writer).toContain("catch (error) { recordThrown(error);");
     expect(writer).toContain('if (part.type === "error") recordThrown(part.error, true);');

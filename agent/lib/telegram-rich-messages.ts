@@ -32,6 +32,7 @@ import type { TelegramChatType } from "../runtime/telegram/inbound.js";
 
 import { TELEGRAM_API_REQUEST_TIMEOUT_MS, TELEGRAM_RICH_MEDIA_UPLOAD_TIMEOUT_MS } from "../config.js";
 import { AppError } from "./app-error.js";
+import { errorCauseFields } from "./error-cause.js";
 import { markdownCodeRanges, readMarkdownTree } from "./markdown-syntax.js";
 import type { TelegramReplyParameters } from "./telegram-reply.js";
 import { formatTelegramRichMessages } from "./telegram-rich-markdown.js";
@@ -176,7 +177,7 @@ async function requestTelegramRichApi(
     console.error(
       JSON.stringify({
         code: transportCode,
-        errorName: error instanceof Error ? error.name : "UnknownError",
+        ...errorCauseFields(error),
         method,
       }),
     );

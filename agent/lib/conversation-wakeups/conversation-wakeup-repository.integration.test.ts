@@ -25,6 +25,7 @@ import { readFileSync } from "node:fs";
 
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
+import { insertAnswerResendOffer, newAnswerResendToken } from "../answer-resend/answer-resend-repository.js";
 import { agentScheduleDispatchRepository } from "../agent-schedules/agent-schedule-dispatch-repository.js";
 import type { AgentScheduleAuthorization } from "../agent-schedules/agent-schedule-context.js";
 import { agentScheduleRepository } from "../agent-schedules/agent-schedule-repository.js";
@@ -120,7 +121,7 @@ describeWithDatabase("conversation wake-ups", () => {
     await database().query(
       `TRUNCATE telegram_ingress_wakeups, agent_schedule_runs, agent_schedule_operations, agent_schedules,
          telegram_turn_interjections, telegram_ingress_ignored_updates,
-         telegram_ingress_updates, telegram_ingress_continuation_aliases, telegram_ingress_queues,
+         telegram_ingress_updates, telegram_ingress_continuation_aliases, telegram_ingress_queues, telegram_final_deliveries,
          conversation_session_routes, conversation_sessions, conversation_route_generations,
          application_conversations, family_memberships, users, families, operational_incidents, agent_session_state CASCADE`,
     );
@@ -309,6 +310,33 @@ describeWithDatabase("conversation wake-ups", () => {
     expect(state.rows[0]).toMatchObject({ completed_runs: 1, future: true, status: "active" });
     const run = await database().query("SELECT status FROM agent_schedule_runs WHERE id = $1", [job.runId]);
     expect(run.rows[0].status).toBe("completed");
+  });
+
+  // #589: the wake-up's answer broke in the network and its chat was offered to have it sent again.
+  it("counts a wake-up whose answer waits for a resend as done, without a notice to the owner", async () => {
+    await createWakeup();
+    const job = await queueDue();
+    const claim = await conversationWakeupRepository.claimNext(LEASE);
+    await conversationWakeupRepository.prepare(claim!, conversationCanonicalRouteToken);
+    await conversationWakeupRepository.bindDispatch(database(), claim!, { ...handoff(), sessionId: "ses_agent_1", turnId: "turn_wakeup" });
+    const turn = { applicationSessionId: sessionId, agentSessionId: "ses_agent_1", agentTurnId: "turn_4", runId: job.runId };
+    await conversationWakeupRunRepository.admitTurn(turn);
+    const delivery = await database().query<{ id: string }>(
+      `INSERT INTO telegram_final_deliveries (application_session_id, agent_session_id, agent_turn_id, output_hash,
+         expected_chunk_count, status, started_at, completed_at, diagnostic_code)
+       VALUES ($1, 'ses_agent_1', 'turn_4', $2, 1, 'ambiguous', now(), now(), 'AGENT_TELEGRAM_FINAL_DELIVERY_AMBIGUOUS')
+       RETURNING id`,
+      [sessionId, "b".repeat(64)],
+    );
+    await insertAnswerResendOffer(database(), { deliveryId: delivery.rows[0]!.id, deliveryInput: {}, formatVersion: 1,
+      messageThreadId: null, telegramChatId: "101", token: newAnswerResendToken() });
+
+    expect(await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), failureCode: null })).toBe(true);
+
+    const run = await database().query("SELECT status, error_code FROM agent_schedule_runs WHERE id = $1", [job.runId]);
+    expect(run.rows[0]).toEqual({ error_code: null, status: "completed" });
+    const notices = await database().query("SELECT count(*)::int AS n FROM operational_incidents");
+    expect(notices.rows[0]).toEqual({ n: 0 });
   });
 
   it("deletes a wake-up that still waits in the queue together with its schedule", async () => {

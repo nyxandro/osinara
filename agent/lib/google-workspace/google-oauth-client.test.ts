@@ -101,6 +101,19 @@ describe("Google Workspace OAuth client", () => {
     expect((failure as AppError).cause).toBe(timeout);
   });
 
+  // #590: the log line named only "TypeError", so a reset could not be told from a lost name lookup.
+  it("logs the low-level cause of a network failure", async () => {
+    const reset = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("fetch failed", { cause: reset }); }));
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await refreshGoogleAccessToken(config, "refresh-secret").catch(() => undefined);
+
+    const line = JSON.parse(String(errorLog.mock.calls[0]?.[0]));
+    expect(line).toMatchObject({ causeCode: "ECONNRESET", code: "AGENT_GOOGLE_OAUTH_NETWORK_FAILED", errorName: "TypeError" });
+    errorLog.mockRestore();
+  });
+
   // The connection tool and the calendar mirror tell a revoked grant from a passing failure by this code.
   it("reports a revoked grant as expired access", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
