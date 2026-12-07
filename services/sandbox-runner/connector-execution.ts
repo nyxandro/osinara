@@ -1,8 +1,9 @@
 /**
- * One-shot credentialed Google Workspace container execution.
+ * One-shot credentialed execution of a connector's program (#596).
  *
  * Export:
- * - `executeGoogleWorkspaceContainer`: exact argv execution with isolated mounts and bounded output.
+ * - `executeConnectorContainer`: checks the exact argv with the connector's profile, then runs it once in
+ *   a container of its own with one workspace, the egress proxy and the token, bounded output, and removal.
  */
 import { randomUUID } from "node:crypto";
 import { PassThrough } from "node:stream";
@@ -11,27 +12,28 @@ import type Docker from "dockerode";
 
 import {
   SANDBOX_RUNNER_MAX_OUTPUT_BYTES,
-  type GoogleWorkspaceExecutionRequest,
+  type ConnectorExecutionRequest,
   type SandboxRunnerProcessResponse,
 } from "../../agent/lib/sandbox-runner/sandbox-runner-contract.js";
-import { classifyGoogleWorkspaceCommand } from "../../agent/lib/google-workspace/google-workspace-command-policy.js";
+import { connectorRunnerProfile } from "./connector-profiles.js";
 import { collectLimitedStream, type DestroyableStream } from "./docker-sandbox-files.js";
 import {
-  buildGoogleWorkspaceContainerOptions,
+  buildConnectorContainerOptions,
   type SandboxDockerRuntime,
 } from "./docker-sandbox-options.js";
 
 const PROCESS_KILL_GRACE_SECONDS = 5;
 
-export async function executeGoogleWorkspaceContainer(input: {
+export async function executeConnectorContainer(input: {
   docker: Docker;
-  request: GoogleWorkspaceExecutionRequest;
+  request: ConnectorExecutionRequest;
   runtime: SandboxDockerRuntime;
   signal?: AbortSignal;
 }): Promise<SandboxRunnerProcessResponse> {
-  // The privileged runner repeats application policy validation before accepting the live token.
-  classifyGoogleWorkspaceCommand(input.request.argv);
-  const options = buildGoogleWorkspaceContainerOptions(input.runtime, input.request);
+  const profile = connectorRunnerProfile(input.request.profile);
+  // The privileged runner repeats the connector's own check before it accepts the live token.
+  profile.validate(input.request.argv);
+  const options = buildConnectorContainerOptions(input.runtime, profile, input.request);
   options.Cmd = [
     "timeout",
     "--signal=TERM",
@@ -39,7 +41,7 @@ export async function executeGoogleWorkspaceContainer(input: {
     String(Math.max(1, Math.ceil(input.request.timeoutMs / 1_000))),
     ...(options.Cmd ?? []),
   ];
-  options.name = `osinara-gws-${randomUUID()}`;
+  options.name = `osinara-connector-${input.request.profile}-${randomUUID()}`;
   const container = await input.docker.createContainer(options);
   let stream: (NodeJS.ReadWriteStream & DestroyableStream) | null = null;
   try {

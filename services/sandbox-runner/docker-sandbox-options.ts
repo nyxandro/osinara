@@ -5,13 +5,15 @@
  * - `SandboxDockerRuntime`: resolved Docker resources owned by Compose.
  * - `SANDBOX_CONTAINER_POLICY_VERSION`: invalidates containers created under older runtime policy.
  * - `buildSandboxContainerOptions`: creates fail-closed scoped container options.
- * - `buildGoogleWorkspaceContainerOptions`: creates a one-shot credential boundary.
+ * - `buildConnectorContainerOptions`: creates a one-shot credential boundary for a connector's program.
+ * - `CONNECTOR_PROGRAM_FOLDER`: where connectors' programs sit; the durable sandbox hides it.
  * - `resolveTrustedToolMount`: selects the only persistent HOME mount for a trusted session.
  */
 import type Docker from "dockerode";
 
+import type { ConnectorRunnerProfile } from "../../agent/connectors/host/contract.js";
 import type {
-  GoogleWorkspaceExecutionRequest,
+  ConnectorExecutionRequest,
   SandboxRunnerCreateRequest,
   SandboxRunnerMount,
 } from "../../agent/lib/sandbox-runner/sandbox-runner-contract.js";
@@ -25,6 +27,7 @@ export interface SandboxDockerRuntime {
 }
 
 export const SANDBOX_CONTAINER_POLICY_VERSION = "12";
+export const CONNECTOR_PROGRAM_FOLDER = "/opt/osinara";
 
 const AGENT_BROWSER_SESSION_NAME = "osinara";
 const AGENT_BROWSER_RESTORE_SAVE_POLICY = "auto";
@@ -33,7 +36,6 @@ const AGENT_BROWSER_RESTORE_SAVE_POLICY = "auto";
 const AGENT_BROWSER_IDLE_TIMEOUT_MILLISECONDS = 10 * 60 * 1000;
 const PROXY_URL = "http://sandbox-egress-proxy:3128";
 const BASE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-const GOOGLE_WORKSPACE_BINARY = "/opt/osinara/gws";
 // Packages the image ships for skills, such as `docx`; the scope's own installs come first.
 const SANDBOX_TOOLS_NODE_MODULES = "/opt/sandbox-tools/node_modules";
 const RUSSIAN_TRUSTED_ROOT_CA_PATH =
@@ -44,8 +46,6 @@ const SANDBOX_MEMORY_BYTES = 2 * 1024 * 1024 * 1024;
 // background task's, with commands beside them (#529). Two browsers then share the 2 GB: memory, not this
 // limit, bounds them, and the kernel ends the heaviest tab first.
 const SANDBOX_PIDS_LIMIT = 512;
-// One `gws` process: it never needs the room of a browser.
-const GOOGLE_WORKSPACE_PIDS_LIMIT = 256;
 const SANDBOX_SHM_BYTES = 256 * 1024 * 1024;
 
 function volumeMount(source: string, target: string, subpath: string): Docker.MountSettings {
@@ -181,9 +181,9 @@ export function buildSandboxContainerOptions(
       ReadonlyRootfs: false,
       SecurityOpt: ["no-new-privileges:true"],
       ShmSize: SANDBOX_SHM_BYTES,
-      // The shared image contains gws, but durable model-controlled Bash must never see it.
+      // The shared image contains the connectors' programs, but durable model-controlled Bash must never see them.
       Tmpfs: {
-        "/opt/osinara": "ro,noexec,nosuid,size=64k,mode=0555",
+        [CONNECTOR_PROGRAM_FOLDER]: "ro,noexec,nosuid,size=64k,mode=0555",
         "/tmp": "rw,noexec,nosuid,size=512m,mode=1777",
       },
     },
@@ -204,17 +204,18 @@ export function buildSandboxContainerOptions(
   };
 }
 
-export function buildGoogleWorkspaceContainerOptions(
+export function buildConnectorContainerOptions(
   runtime: SandboxDockerRuntime,
-  request: GoogleWorkspaceExecutionRequest,
+  profile: ConnectorRunnerProfile,
+  request: ConnectorExecutionRequest,
 ): Docker.ContainerCreateOptions {
   return {
     AttachStderr: true,
     AttachStdin: false,
     AttachStdout: true,
-    Cmd: [GOOGLE_WORKSPACE_BINARY, ...request.argv],
+    Cmd: [profile.binary, ...request.argv],
     Env: [
-      `GOOGLE_WORKSPACE_CLI_TOKEN=${request.accessToken}`,
+      `${profile.tokenVariable}=${request.accessToken}`,
       "HOME=/tmp",
       `HTTP_PROXY=${PROXY_URL}`,
       `HTTPS_PROXY=${PROXY_URL}`,
@@ -227,11 +228,11 @@ export function buildGoogleWorkspaceContainerOptions(
       AutoRemove: false,
       CapDrop: ["ALL"],
       Init: true,
-      Memory: SANDBOX_MEMORY_BYTES,
+      Memory: profile.memoryBytes,
       Mounts: [volumeMount(runtime.workspaceVolume, "/workspace", request.workspaceId)],
-      NanoCpus: SANDBOX_CPU_NANOSECONDS,
+      NanoCpus: profile.nanoCpus,
       NetworkMode: runtime.egressNetwork,
-      PidsLimit: GOOGLE_WORKSPACE_PIDS_LIMIT,
+      PidsLimit: profile.pidsLimit,
       Privileged: false,
       ReadonlyRootfs: true,
       SecurityOpt: ["no-new-privileges:true"],
@@ -239,7 +240,7 @@ export function buildGoogleWorkspaceContainerOptions(
     },
     Image: runtime.image,
     Labels: {
-      "dev.osinara.google-workspace-execution": "true",
+      [profile.label]: "true",
       "dev.osinara.sandbox.project": runtime.project,
     },
     OpenStdin: false,

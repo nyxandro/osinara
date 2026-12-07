@@ -11,6 +11,7 @@
  * - `ConnectorPromptReader`: who reads a connector's line of the model's instructions.
  * - `ConnectorCaller`, `ConnectorPresence`: the verified caller a connector learns only from the core.
  * - `InstalledConnector`, `ConnectorModule`: one line of the installed list.
+ * - `ConnectorRunnerProfile`: how the sandbox runner starts the connector's own program with a live token.
  * - `CONNECTOR_NAME_PATTERN`: what a connector's name may be.
  * - `BREAKS_A_CARD_LINE`: what a line of a confirmation card may not contain.
  * - `missingReadingView`: whether a tool shown for reading only lacks its reading actions or view.
@@ -153,6 +154,27 @@ export interface InstalledConnector {
   readonly folder: string;
   /** A literal `import()` of the connector's `runtime.ts`, so a failure of its code is caught at loading. */
   readonly runtime: () => Promise<ConnectorModule>;
+}
+
+/**
+ * A connector's program in the sandbox runner, in `agent/connectors/<name>/runner-profile.ts`. The runner
+ * bundles the file and everything it imports, so the file reaches nothing outside its connector's folder,
+ * not even this window except for types. The runner starts each command in a container of its own that
+ * sees one workspace, the egress proxy and the token, and removes it afterwards.
+ */
+export interface ConnectorRunnerProfile {
+  /** The program in the sandbox image, under `/opt/osinara/`, a folder model-controlled Bash never sees. */
+  readonly binary: string;
+  /** Marks the profile's containers, so the runner removes those left behind by a stop. */
+  readonly label: string;
+  readonly memoryBytes: number;
+  readonly nanoCpus: number;
+  /** Counts threads, as Docker's limit does. */
+  readonly pidsLimit: number;
+  /** The environment variable that carries the token to the program. */
+  readonly tokenVariable: string;
+  /** Throws for a command the connector never allows; the runner calls it again before it starts anything. */
+  validate(argv: readonly string[]): void;
 }
 
 export function defineConnector(declaration: ConnectorDeclaration): ConnectorDeclaration {

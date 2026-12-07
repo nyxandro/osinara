@@ -43,7 +43,8 @@ import {
   resolveSandboxToolMount,
   type SandboxDockerRuntime,
 } from "./docker-sandbox-options.js";
-import { executeGoogleWorkspaceContainer } from "./google-workspace-container.js";
+import { executeConnectorContainer } from "./connector-execution.js";
+import { connectorExecutionLabels } from "./connector-profiles.js";
 import { cleanupGroupNetworks, ensureGroupNetwork, removeUnusedGroupNetwork } from "./group-egress-network.js";
 import { syncSandboxSkills } from "./skill-sync.js";
 
@@ -57,7 +58,6 @@ const SANDBOX_NETWORK_LABEL = "sandbox-egress";
 const SANDBOX_SESSION_LABEL = "dev.osinara.sandbox.session-id";
 const SANDBOX_PROJECT_LABEL = "dev.osinara.sandbox.project";
 const SANDBOX_REQUEST_HASH_LABEL = "dev.osinara.sandbox.request-hash";
-const GOOGLE_WORKSPACE_EXECUTION_LABEL = "dev.osinara.google-workspace-execution";
 
 interface RunnerMount {
   Destination?: string;
@@ -183,7 +183,7 @@ export function createDockerSandboxEngine(input: {
           );
         }
         if (request.access !== "restricted") {
-          // Exactly one verified scope owns HOME and the read-only Google profile mount.
+          // Exactly one verified scope owns HOME and the persistent tool environment.
           const toolMount = resolveSandboxToolMount(request);
           const toolsPath = `${input.roots.toolsRoot}/${toolMount.workspaceId}`;
           await mkdir(toolsPath, { recursive: true });
@@ -257,8 +257,8 @@ export function createDockerSandboxEngine(input: {
         return await executeSandboxProcess(input.docker, container, processRequest, signal);
       });
     },
-    async runGoogleWorkspace(request, signal) {
-      return await executeGoogleWorkspaceContainer({
+    async runConnector(request, signal) {
+      return await executeConnectorContainer({
         docker: input.docker,
         request,
         runtime: input.runtime,
@@ -417,9 +417,10 @@ export function createDockerSandboxEngine(input: {
           label: [`${SANDBOX_PROJECT_LABEL}=${input.runtime.project}`],
         },
       });
+      const connectorLabels = connectorExecutionLabels();
       const owned = containers.filter((item) =>
         item.Labels[SANDBOX_SESSION_LABEL] !== undefined ||
-        item.Labels[GOOGLE_WORKSPACE_EXECUTION_LABEL] === "true"
+        connectorLabels.some((label) => item.Labels[label] === "true")
       );
       await Promise.all(owned.map(async (item) => {
         const remove = () => input.docker.getContainer(item.Id).remove({ force: true, v: true }).catch((error) => {

@@ -22,7 +22,6 @@ import {
   buildSandboxContainerOptions,
   createDockerSandboxEngine,
 } from "./docker-sandbox-engine.js";
-import { buildGoogleWorkspaceContainerOptions } from "./docker-sandbox-options.js";
 import { sandboxRequestHash } from "./docker-sandbox-lifecycle.js";
 
 const PERSONAL_WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
@@ -114,26 +113,6 @@ describe("buildSandboxContainerOptions", () => {
       expect.stringContaining("GOOGLE_WORKSPACE_CLI_CREDENTIALS_FILE"),
       expect.stringContaining("/tools/family"),
     ]));
-  });
-
-  it("creates one-shot GWS compute with exact argv and only one workspace", () => {
-    const dangerous = "$(touch /tmp/pwned); a && rm -rf /";
-    const options = buildGoogleWorkspaceContainerOptions(runtime, {
-      accessToken: "access-secret",
-      argv: ["gmail", "+send", "--subject", dangerous],
-      timeoutMs: 60_000,
-      workspaceId: PERSONAL_WORKSPACE_ID,
-    });
-
-    expect(options.Cmd).toEqual(["/opt/osinara/gws", "gmail", "+send", "--subject", dangerous]);
-    expect(options.HostConfig?.Mounts).toEqual([
-      expect.objectContaining({
-        Target: "/workspace",
-        VolumeOptions: { Subpath: PERSONAL_WORKSPACE_ID },
-      }),
-    ]);
-    expect(options.Env).toContain("GOOGLE_WORKSPACE_CLI_TOKEN=access-secret");
-    expect(options.HostConfig).toMatchObject({ ReadonlyRootfs: true });
   });
 
   it("mounts only the family tool environment without Google credentials", () => {

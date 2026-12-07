@@ -71,7 +71,7 @@ export function createSandboxEngineDouble(input: { readonly db: Pick<Pool, "quer
     async removePath(sessionId, request) {
       await rm(real(sessionId, request.path), { force: request.force === true, recursive: request.recursive === true });
     },
-    async runGoogleWorkspace() { throw new Error("TEST_GOOGLE_WORKSPACE_UNAVAILABLE"); },
+    async runConnector() { throw new Error("TEST_CONNECTOR_EXECUTION_UNAVAILABLE"); },
     async runProcess(sessionId, request) {
       const logged = (await input.db.query<{ id: number }>(
         `INSERT INTO ${E2E_TABLES.sandboxProcesses} (sandbox_session_id, command) VALUES ($1, $2) RETURNING id`,

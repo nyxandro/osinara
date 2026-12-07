@@ -38,11 +38,15 @@ const PERMANENT_MENTIONS: Readonly<Record<string, string>> = {
     "reminders created from calendar events before #596 carry only `source: google_calendar` in the stored journal",
   "agent/lib/reminders/reminder-timezone-wait.integration.test.ts": "proves the stored `source: google_calendar` mark is still read",
   "agent/lib/telegram-content/telegram-content-description.ts": "`google_place_type` is a field of Telegram's venue",
+  "services/sandbox-runner/connector-profiles.ts": "lists the connectors' runner profiles, one line each",
 };
 const PENDING = JSON.parse(readFileSync(join(ROOT, CONNECTORS, "pending-core-mentions.json"), "utf8")) as { paths: string[] };
 
 // The modules of the connectors' folder the core may import: declarations as data, runtimes through the loader.
 const ENTRANCES = [`${CONNECTORS}/declarations.ts`, `${CONNECTORS}/loaded-connectors.ts`];
+// The sandbox runner's bundle takes each connector's program profile and nothing else of the connector.
+const RUNNER_PROFILES = "services/sandbox-runner/connector-profiles.ts";
+const RUNNER_PROFILE = new RegExp(`^${CONNECTORS}/[a-z0-9]+/runner-profile\\.ts$`, "u");
 
 
 function walk(directory: string, accept: (path: string) => boolean): string[] {
@@ -110,6 +114,7 @@ describe("connector boundary", () => {
     const crossings = core.flatMap((path) => imports(path)
       .filter(({ target }) => inConnectors(target))
       .filter(({ target }) => !ENTRANCES.includes(target) && !target.startsWith(`${CONNECTORS}/host/`))
+      .filter(({ target }) => !(path === RUNNER_PROFILES && RUNNER_PROFILE.test(target)))
       // The core's tests exercise its slots with the test-only connectors; its code never reaches them.
       .filter(({ target }) => !(isTest(path) && target.startsWith(`${CONNECTORS}/test-support/`)))
       .map(({ target }) => `${path} -> ${target}`));

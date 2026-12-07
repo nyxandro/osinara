@@ -10,12 +10,13 @@
  */
 import type { ToolContext } from "../../runtime/tool.js";
 
+import { GOOGLE_WORKSPACE_COMMAND_TIMEOUT_MS } from "../../config.js";
 import {
-  GOOGLE_WORKSPACE_COMMAND_TIMEOUT_MS,
-  SANDBOX_RUNNER_BASE_URL,
-} from "../../config.js";
+  runConnectorCommand,
+  type ConnectorCommandResult,
+  type ConnectorExecutionRequest,
+} from "../../connectors/host/sandbox.js";
 import { ModelFacingError } from "../model-facing-error.js";
-import { SandboxRunnerClient } from "../sandbox-runner/runner-client.js";
 import type { GoogleIntegrationAuthorization } from "./google-integration-contract.js";
 
 export interface GoogleWorkspaceCommandResult {
@@ -24,7 +25,8 @@ export interface GoogleWorkspaceCommandResult {
   stdout: string;
 }
 
-const runner = new SandboxRunnerClient(SANDBOX_RUNNER_BASE_URL);
+// The sandbox runner keys a connector's profile by the connector's name.
+const RUNNER_PROFILE = "google";
 const MODEL_DIAGNOSTIC_MAX_CHARACTERS = 1_000;
 const REDACTED_DIAGNOSTIC_VALUE = "[СКРЫТО]";
 
@@ -32,9 +34,9 @@ type GoogleWorkspaceCommandKind = "mutation" | "read";
 
 interface GoogleWorkspaceCommandRunnerDependencies {
   run(
-    request: Parameters<SandboxRunnerClient["runGoogleWorkspace"]>[0],
+    request: Omit<ConnectorExecutionRequest, "profile">,
     signal?: AbortSignal,
-  ): ReturnType<SandboxRunnerClient["runGoogleWorkspace"]>;
+  ): Promise<ConnectorCommandResult>;
 }
 
 function redactDiagnosticSecrets(value: string, accessToken: string): string {
@@ -153,5 +155,5 @@ export function createGoogleWorkspaceCommandRunner(
 }
 
 export const runGoogleWorkspaceCommand = createGoogleWorkspaceCommandRunner({
-  run: (request, signal) => runner.runGoogleWorkspace(request, signal),
+  run: (request, signal) => runConnectorCommand({ ...request, profile: RUNNER_PROFILE }, signal),
 });

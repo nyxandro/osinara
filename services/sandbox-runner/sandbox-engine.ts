@@ -5,7 +5,7 @@
  * - `SandboxEngine`: operations the authenticated internal HTTP server may delegate to Docker.
  */
 import type {
-  GoogleWorkspaceExecutionRequest,
+  ConnectorExecutionRequest,
   SandboxRunnerCreateRequest,
   SandboxRunnerProcessRequest,
   SandboxRunnerProcessResponse,
@@ -20,8 +20,8 @@ export interface SandboxEngine {
   createSession(request: SandboxRunnerCreateRequest): Promise<SandboxRunnerSessionResponse>;
   deleteToolEnvironment(workspaceId: string): Promise<void>;
   health(): Promise<void>;
-  runGoogleWorkspace(
-    request: GoogleWorkspaceExecutionRequest,
+  runConnector(
+    request: ConnectorExecutionRequest,
     signal?: AbortSignal,
   ): Promise<SandboxRunnerProcessResponse>;
   readFile(sessionId: string, path: string): Promise<Uint8Array | null>;
