@@ -107,6 +107,8 @@ export type AnswerResendOutcome =
 
 interface OfferRow {
   attempts: number;
+  current_update_id: string | null;
+  delivery_id: string;
   delivery_input: unknown;
   diagnostic_code: string | null;
   expired: boolean;
@@ -143,11 +145,26 @@ async function recordPressIn(client: Pick<PoolClient, "query">, updateId: string
   return (recorded.rowCount ?? 0) > 0;
 }
 
+/** Whether the attempt of the offer's last press reached Telegram, by its own outbox barrier. */
+async function previousAttemptDelivered(client: PoolClient, offer: OfferRow): Promise<boolean> {
+  if (offer.current_update_id === null) return false;
+  const delivered = await client.query(
+    `SELECT 1
+       FROM telegram_final_deliveries original
+       JOIN telegram_final_deliveries attempt
+         ON attempt.agent_session_id = original.agent_session_id
+        AND attempt.agent_turn_id = original.agent_turn_id || '/resend/' || $2
+      WHERE original.id = $1 AND attempt.status = 'delivered'`,
+    [offer.delivery_id, offer.current_update_id],
+  );
+  return (delivered.rowCount ?? 0) > 0;
+}
+
 async function claimPress(client: PoolClient, press: AnswerResendPress): Promise<AnswerResendClaim> {
   if (!await recordPressIn(client, press.updateId, press.token)) return { status: "decided" };
   const found = await client.query<OfferRow>(
-    `SELECT id, status, telegram_chat_id::text, message_thread_id::text, notice_message_id::text,
-            attempts, format_version, delivery_input, diagnostic_code,
+    `SELECT id, delivery_id, status, telegram_chat_id::text, message_thread_id::text, notice_message_id::text,
+            current_update_id::text, attempts, format_version, delivery_input, diagnostic_code,
             expires_at <= now() AS expired, coalesce(lease_expires_at > now(), false) AS lease_live
        FROM telegram_answer_resend_offers WHERE token = $1 FOR UPDATE`,
     [press.token],
@@ -158,6 +175,18 @@ async function claimPress(client: PoolClient, press: AnswerResendPress): Promise
   if (offer.status === "failed") return { diagnosticCode: offer.diagnostic_code, status: "failed" };
   if (offer.status === "resent" || offer.status === "expired") return { status: offer.status };
   if (offer.status === "resending" && offer.lease_live) return { status: "in_progress" };
+  // A press whose process died after Telegram confirmed the answer, or whose "resent" was not stored:
+  // its attempt's barrier says delivered, and a new press must not send the answer again.
+  if (offer.status === "resending" && await previousAttemptDelivered(client, offer)) {
+    await client.query(
+      `UPDATE telegram_answer_resend_offers
+          SET status = 'resent', diagnostic_code = NULL, lease_token = NULL, lease_expires_at = NULL,
+              delivery_input = 'null'::json, updated_at = now()
+        WHERE id = $1`,
+      [offer.id],
+    );
+    return { status: "resent" };
+  }
   if (offer.status === "notice_pending" || offer.status === "notice_sending") return { status: "not_ready" };
   if (offer.expired) {
     await client.query(
@@ -208,7 +237,8 @@ export const answerResendRepository = {
               lease_expires_at = now() + make_interval(secs => $2), updated_at = now()
         WHERE offer.id IN (
           SELECT id FROM telegram_answer_resend_offers
-           WHERE status = 'notice_pending' AND (notice_not_before IS NULL OR notice_not_before <= now())
+           WHERE status = 'notice_pending' AND expires_at > now()
+             AND (notice_not_before IS NULL OR notice_not_before <= now())
            ORDER BY created_at LIMIT $1 FOR UPDATE SKIP LOCKED
         )
       RETURNING offer.id, offer.token, offer.telegram_chat_id::text, offer.message_thread_id::text,

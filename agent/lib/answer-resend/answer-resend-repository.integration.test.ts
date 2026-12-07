@@ -53,7 +53,7 @@ async function offer(): Promise<{ deliveryId: string; token: string }> {
   return { deliveryId, token };
 }
 
-async function offered(): Promise<{ token: string }> {
+async function offered(): Promise<{ deliveryId: string; token: string }> {
   const created = await offer();
   const [notice] = await answerResendRepository.claimNotices(10);
   await answerResendRepository.markOffered(notice!.id, notice!.leaseToken, "500");
@@ -183,6 +183,41 @@ suite("answer resend offers", () => {
     if (second.status !== "claimed") throw new Error("expected a claim");
     // The dead process's late outcome cannot overwrite the press that took over.
     expect(await answerResendRepository.finishResend(second.offer.id, second.offer.leaseToken, { status: "resent" })).toBe(false);
+  });
+
+  // The press's process died after Telegram confirmed the answer, or its "resent" was never stored:
+  // the attempt's own barrier says delivered, so the next press must not send the answer again.
+  it("finds a dead press's answer delivered instead of sending it again", async () => {
+    const { deliveryId, token } = await offered();
+    const claim = await answerResendRepository.claimResend({ messageId: "500", telegramChatId: CHAT, token, updateId: "41" });
+    if (claim.status !== "claimed") throw new Error("expected a claim");
+    await database().query(
+      `INSERT INTO telegram_final_deliveries
+         (agent_session_id, agent_turn_id, output_hash, expected_chunk_count, status, started_at, completed_at)
+       SELECT agent_session_id, agent_turn_id || '/resend/41', $2, 1, 'delivered', now(), now()
+         FROM telegram_final_deliveries WHERE id = $1`,
+      [deliveryId, "c".repeat(64)],
+    );
+    await database().query("UPDATE telegram_answer_resend_offers SET lease_expires_at = now() - interval '1 second'");
+
+    expect(await answerResendRepository.claimResend({ messageId: "500", telegramChatId: CHAT, token, updateId: "42" }))
+      .toEqual({ status: "resent" });
+    expect(await status(token)).toMatchObject({ delivery_input: "null", status: "resent" });
+  });
+
+  it("takes over a dead press whose answer never reached Telegram", async () => {
+    const { token } = await offered();
+    await answerResendRepository.claimResend({ messageId: "500", telegramChatId: CHAT, token, updateId: "51" });
+    await database().query("UPDATE telegram_answer_resend_offers SET lease_expires_at = now() - interval '1 second'");
+
+    expect(await answerResendRepository.claimResend({ messageId: "500", telegramChatId: CHAT, token, updateId: "52" }))
+      .toMatchObject({ offer: { attempts: 2 }, status: "claimed" });
+  });
+
+  it("sends no notice for an offer that expired before its turn came", async () => {
+    await offer();
+    await database().query("UPDATE telegram_answer_resend_offers SET expires_at = now() - interval '1 minute'");
+    expect(await answerResendRepository.claimNotices(10)).toEqual([]);
   });
 
   it("honours a press under a notice that arrived although its send looked broken", async () => {

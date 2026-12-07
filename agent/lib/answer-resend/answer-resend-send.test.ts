@@ -122,6 +122,7 @@ describe("answer resend", () => {
     ["unclear", new TypeError("fetch failed", { cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }) })],
     ["unclear", new AppError("AGENT_TELEGRAM_FINAL_DELIVERY_AMBIGUOUS", "Доставка ответа Telegram уже начиналась")],
     ["refused", new AppError("AGENT_TELEGRAM_MESSAGE_DELIVERY_FAILED", "Telegram не принял обычное сообщение", { details: { providerStatus: 403 } })],
+    ["refused", new AppError("AGENT_TELEGRAM_RICH_MESSAGE_DELIVERY_FAILED", "Боту запретили писать", { details: { providerStatus: 403 } })],
     ["failed", new AppError("AGENT_TELEGRAM_MESSAGE_DELIVERY_FAILED", "Telegram ограничил отправку", { details: { providerStatus: 429 } })],
     ["failed", new AppError("AGENT_TELEGRAM_RICH_MESSAGE_DELIVERY_FAILED", "Telegram ограничил отправку", { details: { providerStatus: 429 } })],
     ["failed", new Error("Telegram sendMessage failed with HTTP 500.")],

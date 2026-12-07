@@ -120,14 +120,21 @@ export function createAnswerResendCallbackHandler(dependencies: AnswerResendCall
     return () => clearInterval(timer);
   }
 
+  /** How far a claimed press got, so a failure after it is handled by what already happened. */
+  interface PressProgress {
+    answered: boolean;
+    /** Telegram confirmed the resent answer: the offer may never go back to waiting for a press. */
+    delivered: boolean;
+  }
+
   async function sendClaimed(
-    query: TelegramCallbackQuery, chat: TelegramChat, offer: ClaimedAnswerResend, updateId: string, answered: () => void,
+    query: TelegramCallbackQuery, chat: TelegramChat, offer: ClaimedAnswerResend, updateId: string, progress: PressProgress,
   ): Promise<void> {
     const plan = readAnswerResendPlan(offer.formatVersion, offer.deliveryInput);
     if (plan === null) {
       await repository.finishResend(offer.id, offer.leaseToken, { diagnosticCode: "AGENT_ANSWER_RESEND_STALE", status: "failed" });
       console.error(JSON.stringify({ code: "AGENT_ANSWER_RESEND_STALE", formatVersion: offer.formatVersion, offerId: offer.id }));
-      answered();
+      progress.answered = true;
       await answer(query, offer.id, TEXTS.stale, true);
       await removeButton(chat.id, offer.noticeMessageId, offer.id);
       return;
@@ -135,11 +142,11 @@ export function createAnswerResendCallbackHandler(dependencies: AnswerResendCall
     if (!await dependencies.hasAccess(plan, query.from, chat)) {
       await repository.finishResend(offer.id, offer.leaseToken, { diagnosticCode: "AGENT_ANSWER_RESEND_FORBIDDEN", status: "offered" });
       console.warn(JSON.stringify({ code: "AGENT_ANSWER_RESEND_FORBIDDEN", offerId: offer.id }));
-      answered();
+      progress.answered = true;
       await answer(query, offer.id, TEXTS.forbidden, true);
       return;
     }
-    answered();
+    progress.answered = true;
     await answer(query, offer.id, TEXTS.sending, false);
     const stopRenewing = keepLease(offer);
     let result: AnswerResendResult;
@@ -149,6 +156,7 @@ export function createAnswerResendCallbackHandler(dependencies: AnswerResendCall
       stopRenewing();
     }
     if (result.status === "resent") {
+      progress.delivered = true;
       await repository.finishResend(offer.id, offer.leaseToken, { status: "resent" });
       console.info(JSON.stringify({ attempts: offer.attempts, code: "AGENT_ANSWER_RESENT", offerId: offer.id }));
       await removeButton(chat.id, offer.noticeMessageId, offer.id);
@@ -171,30 +179,35 @@ export function createAnswerResendCallbackHandler(dependencies: AnswerResendCall
   }
 
   /**
-   * A claimed press that failed inside the application gives the offer back at once, so the next press
-   * is not told "already sending" while nothing is sent.
+   * A claimed press that failed inside the application before the answer went gives the offer back at
+   * once, so the next press is not told "already sending" while nothing is sent. Once Telegram confirmed
+   * the answer, the outcome is recorded again as resent and never given back: a next press would send it
+   * twice. Should that record fail too, the lease runs out and the next press finds the attempt delivered.
    */
   async function resendClaimed(query: TelegramCallbackQuery, chat: TelegramChat, offer: ClaimedAnswerResend, updateId: string): Promise<void> {
-    let wasAnswered = false;
+    const progress: PressProgress = { answered: false, delivered: false };
     try {
-      await sendClaimed(query, chat, offer, updateId, () => { wasAnswered = true; });
+      await sendClaimed(query, chat, offer, updateId, progress);
     } catch (error) {
       console.error(JSON.stringify({
         code: "AGENT_ANSWER_RESEND_FAILED",
+        delivered: progress.delivered,
         error: error instanceof Error ? error.message : String(error),
         offerId: offer.id,
       }));
+      const outcome = progress.delivered
+        ? { status: "resent" as const }
+        : { diagnosticCode: "AGENT_ANSWER_RESEND_FAILED", status: "offered" as const };
       try {
-        await repository.finishResend(offer.id, offer.leaseToken, { diagnosticCode: "AGENT_ANSWER_RESEND_FAILED", status: "offered" });
-      } catch (releaseError) {
-        // The lease then runs out within a minute, and the next press takes the offer.
+        await repository.finishResend(offer.id, offer.leaseToken, outcome);
+      } catch (recordError) {
         console.error(JSON.stringify({
           code: "AGENT_ANSWER_RESEND_RELEASE_FAILED",
-          error: releaseError instanceof Error ? releaseError.message : String(releaseError),
+          error: recordError instanceof Error ? recordError.message : String(recordError),
           offerId: offer.id,
         }));
       }
-      if (!wasAnswered) await answer(query, offer.id, TEXTS.failed, true);
+      if (!progress.answered) await answer(query, offer.id, TEXTS.failed, true);
     }
   }
 

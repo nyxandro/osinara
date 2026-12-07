@@ -186,14 +186,23 @@ describe("answer resend press", () => {
       "Не удалось отправить ответ повторно из-за сбоя. Попробуйте ещё раз. Код: AGENT_ANSWER_RESEND_FAILED", true);
   });
 
-  it("gives the offer back when recording the outcome failed, without a second pop-up", async () => {
+  it("records a confirmed resend again when its first record failed, and never offers it again", async () => {
     repository.finishResend.mockRejectedValueOnce(new Error("connection terminated")).mockResolvedValue(true);
 
     await handle(press(), "7001");
 
-    expect(repository.finishResend).toHaveBeenLastCalledWith("offer-1", "lease-1", { diagnosticCode: "AGENT_ANSWER_RESEND_FAILED", status: "offered" });
+    expect(repository.finishResend.mock.calls.map((call) => call[2])).toEqual([{ status: "resent" }, { status: "resent" }]);
     expect(telegram.answer).toHaveBeenCalledTimes(1);
     expect(telegram.answer).toHaveBeenCalledWith("cb-1", "Отправляю ответ ещё раз.", false);
+  });
+
+  it("gives the offer back when the resend itself failed before anything went", async () => {
+    resend.mockRejectedValue(new Error("unexpected"));
+
+    await handle(press(), "7001");
+
+    expect(repository.finishResend).toHaveBeenCalledWith("offer-1", "lease-1", { diagnosticCode: "AGENT_ANSWER_RESEND_FAILED", status: "offered" });
+    expect(telegram.answer).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the lease alive while a long resend runs, and stops after it", async () => {

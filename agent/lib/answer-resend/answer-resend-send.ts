@@ -40,8 +40,9 @@ import { answerResendBotToken, answerResendTelegram } from "./answer-resend-tele
 
 export type AnswerResendResult = { readonly status: "failed" | "refused" | "resent" | "unclear" };
 
-// A plain message Telegram refused for good: a bad request, or a chat the bot may not write to.
-const PLAIN_REFUSAL_STATUSES = new Set([400, 403]);
+// A message Telegram refused for good, plain or formatted: a bad request, or a chat the bot may not write to.
+const REFUSAL_CODES = new Set(["AGENT_TELEGRAM_MESSAGE_DELIVERY_FAILED", "AGENT_TELEGRAM_RICH_MESSAGE_DELIVERY_FAILED"]);
+const REFUSAL_STATUSES = new Set([400, 403]);
 
 interface ResenderDependencies {
   /** The conversation session's id while it still exists, else null. */
@@ -125,8 +126,7 @@ export function createAnswerResender(dependencies: ResenderDependencies) {
 /** Telegram refused the message itself, so the same answer would be refused again. */
 function isTelegramAnswerRefusal(error: unknown): boolean {
   if (isTelegramRichMessageRefusal(error)) return true;
-  return isAppError(error) && error.code === "AGENT_TELEGRAM_MESSAGE_DELIVERY_FAILED" &&
-    PLAIN_REFUSAL_STATUSES.has(Number(error.details?.providerStatus));
+  return isAppError(error) && REFUSAL_CODES.has(error.code) && REFUSAL_STATUSES.has(Number(error.details?.providerStatus));
 }
 
 /**

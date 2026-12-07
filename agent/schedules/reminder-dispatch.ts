@@ -5,9 +5,9 @@
  * - `reminderDispatchSchedule`: reminders, the bot's questions about a timezone a waiting reminder
  *   needs (#451), expired-session retention, workspace cleanup, physical cleanup of memory whose
  *   soft-delete recovery window has elapsed, and cancellation of Telegram approvals nobody
- *   confirmed in time, and erasure of background task records older than thirty days (#519); the
- *   notice with a "send again" button for an answer whose send broke, and erasure of such offers a
- *   day after they expire (#589).
+ *   confirmed in time, and erasure of background task records older than thirty days (#519); and
+ *   erasure of the resend offers of broken answers a day after they expire (#589). Their notices have
+ *   a schedule of their own (`answer-resend-notices.ts`).
  * - Records a completed cycle for external monitoring; a failed cycle records nothing. The approval
  *   sweep runs beside that cycle, admitted while a deploy drains, as before.
  */
@@ -22,7 +22,6 @@ import { deleteOrphanedWorkspaces } from "../lib/workspaces/workspace-deletion.j
 import { withRuntimeAdmission } from "../lib/runtime-maintenance.js";
 import { withScheduleHeartbeat } from "../lib/schedule-heartbeat.js";
 import { backgroundTaskRepository } from "../lib/background-tasks/background-task-repository.js";
-import { dispatchAnswerResendNotices } from "../lib/answer-resend/answer-resend-notices.js";
 import { answerResendRepository } from "../lib/answer-resend/answer-resend-repository.js";
 
 // Background task records erased per minute: a few tasks a day leave no backlog.
@@ -50,10 +49,6 @@ export function reminderDispatchSchedule(input: {
         const failed = results.find(result => result.status === "rejected");
         if (failed?.status === "rejected") throw failed.reason;
       })));
-      // A broken answer's chat learns it may not have arrived, with a button to send it again (#589). Apart
-      // from the cycle above: with Telegram unreachable its sends wait out their timeouts, and reminders
-      // must not wait with them. A notice is leased while it goes, so overlapping ticks never send it twice.
-      waitUntil(withRuntimeAdmission("ordinary", () => dispatchAnswerResendNotices()));
       // An unanswered approval freezes its chat; its cancellation is admitted while a deploy drains.
       waitUntil(withRuntimeAdmission("callback", () => input.resolveTimedOutApprovals(new Date())));
     },
