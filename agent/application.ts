@@ -74,6 +74,7 @@ import { calendarMirrorDispatchSchedule } from "./schedules/calendar-mirror-disp
 import { agentScheduleDispatchSchedule } from "./schedules/agent-schedule-dispatch.js";
 import { memoryReviewDispatchSchedule } from "./schedules/memory-review-dispatch.js";
 import { reminderDispatchSchedule } from "./schedules/reminder-dispatch.js";
+import { answerResendNoticesSchedule } from "./schedules/answer-resend-notices.js";
 import { softwareUpdateCheckSchedule } from "./schedules/software-update-check.js";
 import { turnResumeAccess } from "./lib/turn-resume-access.js";
 
@@ -257,6 +258,7 @@ export async function startApplication(options: ApplicationOptions): Promise<Run
       memoryReviewDispatchSchedule(createMemoryReviewStart({ database: db, dispatcher })),
       softwareUpdateCheckSchedule(),
       calendarMirrorDispatchSchedule(),
+      answerResendNoticesSchedule(),
       { cron: "* * * * *", name: "turn-recovery", run: ({ waitUntil }) => waitUntil(dispatcher.recover()) },
     ],
   });

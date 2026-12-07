@@ -94,6 +94,13 @@ export interface DurableIngressDependencies {
   handleSoftwareUpdateCallback(
     query: Extract<TelegramUpdate, { kind: "callback_query" }>["callbackQuery"],
   ): Promise<boolean>;
+  /** "Send again" under the notice of a broken answer (#589); false for any other button. */
+  handleAnswerResendCallback(
+    query: Extract<TelegramUpdate, { kind: "callback_query" }>["callbackQuery"],
+    updateId: string,
+  ): Promise<boolean>;
+  /** The same press decided at once, ahead of the chat queue; never rejects. */
+  answerResendOnArrival(update: TelegramUpdate, updateId: string): Promise<void>;
   handleReplyButtonPress(
     query: Extract<TelegramUpdate, { kind: "callback_query" }>["callbackQuery"],
     updateId: string,
@@ -384,6 +391,11 @@ export function createTelegramDurableIngress(dependencies: DurableIngressDepende
         update = { kind: "message", message: pressed.message };
         replyButtonMessageId = pressed.buttonMessageId;
       } else if (update.kind === "callback_query") {
+        // A resend press was normally decided on arrival; deciding it again here finds it done.
+        if (await dependencies.handleAnswerResendCallback(update.callbackQuery, claim.updateId)) {
+          stop.throwIfAborted();
+          return null;
+        }
         // Software updates are application-owned. Runtime buttons reach the application's guard,
         // which checks the exact pending request and current approver.
         const claimed = await dependencies.handleSoftwareUpdateCallback(update.callbackQuery);
@@ -575,6 +587,7 @@ export function createTelegramDurableIngress(dependencies: DurableIngressDepende
     });
     // A tapped button answers at once, while its message waits for the chat queue like any other.
     context.waitUntil(dependencies.replyButtonsOnArrival(update, incomingUpdateId));
+    context.waitUntil(dependencies.answerResendOnArrival(update, incomingUpdateId));
     scheduleDrain(context);
     return new Response("ok");
   };

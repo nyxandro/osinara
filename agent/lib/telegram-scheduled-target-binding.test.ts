@@ -65,7 +65,8 @@ vi.mock("./sessions/session-repository.js", () => ({
     recordTurnFailed: dependencies.recordTurnFailed,
   },
 }));
-vi.mock("./telegram-final-delivery.js", () => ({
+vi.mock("./telegram-final-delivery.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./telegram-final-delivery.js")>(),
   deliverTelegramFinalOutput: dependencies.deliverFinalOutput,
 }));
 vi.mock("./telegram-hitl/approval-repository.js", () => ({

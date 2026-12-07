@@ -16,7 +16,7 @@ import type { SessionAuth } from "../runtime/context.js";
 import type { TelegramEventContext } from "../runtime/telegram/channel-types.js";
 
 import { presentTelegramAnswer } from "./answer-files/answer-file-delivery.js";
-import { prepareTelegramAnswerFiles } from "./answer-files/telegram-answer-files.js";
+import { answerWorkspaceAuthorization, prepareTelegramAnswerFiles } from "./answer-files/telegram-answer-files.js";
 import { isAppError } from "./app-error.js";
 import { postTelegramPresentationChunk } from "./telegram-presentation-post.js";
 import { telegramProgressNoticeRepository } from "./telegram-progress-notice-repository.js";
@@ -44,7 +44,7 @@ export async function deliverTelegramProgressNotice(input: {
     const notice = await prepareTelegramAnswerFiles({
       agentTurnId: input.agentTurnId,
       markdown: input.message,
-      session: input.session,
+      workspace: () => answerWorkspaceAuthorization(input.session),
     });
     for (const chunk of presentTelegramAnswer(notice, { replyButtons: false })) {
       const sent = await postTelegramPresentationChunk(chunk, input.channel);

@@ -33,7 +33,7 @@ describe("Telegram channel draft policy", () => {
     const stop = completed.indexOf("await answerDrafts.beforeMessage(ctx.session.turn.id)");
     expect(stop).toBeGreaterThan(-1);
     expect(stop).toBeLessThan(completed.indexOf("setTelegramMessageReaction("));
-    expect(stop).toBeLessThan(completed.indexOf("await deliverTelegramFinalOutput("));
+    expect(stop).toBeLessThan(completed.indexOf("await deliverTelegramTurnAnswer("));
     expect(failed.indexOf("await answerDrafts.close(ctx.session.turn.id)")).toBeGreaterThan(-1);
     expect(failed.indexOf("await answerDrafts.close(ctx.session.turn.id)")).toBeLessThan(failed.indexOf("await recordTelegramFailure("));
     expect(source).not.toContain("tg-thinking");
@@ -44,16 +44,21 @@ describe("Telegram channel draft policy", () => {
   it("records scheduled delivery confirmation before the group timeline", async () => {
     const source = await readFile(TELEGRAM_CHANNEL_PATH, "utf8");
     const authorization = source.indexOf("await agentScheduleDispatchRepository.authorizeDelivery(");
-    const delivery = source.indexOf("await deliverTelegramFinalOutput(");
-    const confirmation = source.indexOf("await agentScheduleDispatchRepository.completeDeliveredRun(");
-    const timeline = source.indexOf("await telegramGroupJournalRepository.recordAgentResponse(");
+    const delivery = source.indexOf("await deliverTelegramTurnAnswer(");
+    // The delivery and its receipts live in one module, shared with the resend of a broken answer (#589).
+    const answer = await readFile(new URL("./telegram-answer-delivery.ts", import.meta.url), "utf8");
+    const recorded = answer.slice(answer.indexOf("export async function recordTelegramAnswerDelivered("));
+    const confirmation = recorded.indexOf("await input.recordScheduled(");
+    const timeline = recorded.indexOf("await telegramGroupJournalRepository.recordAgentResponse(");
+    const turn = answer.slice(answer.indexOf("export async function deliverTelegramTurnAnswer("));
 
     expect(authorization).toBeGreaterThan(-1);
     expect(delivery).toBeGreaterThan(authorization);
     expect(confirmation).toBeGreaterThan(-1);
     expect(timeline).toBeGreaterThan(confirmation);
-    expect(source).not.toContain("agentScheduleDispatchRepository.completeRun(");
-    expect(source).toContain("AGENT_SCHEDULE_DELIVERY_CONFIRMATION_MISSING");
+    expect(turn).toContain("await agentScheduleDispatchRepository.completeDeliveredRun(");
+    expect(source + answer).not.toContain("agentScheduleDispatchRepository.completeRun(");
+    expect(answer).toContain("AGENT_SCHEDULE_DELIVERY_CONFIRMATION_MISSING");
   });
 
   it("does not create background extraction work at turn start", async () => {
