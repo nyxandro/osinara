@@ -193,7 +193,10 @@ describeWithDatabase("reminders and the person's timezone", () => {
     );
     const row = await waitRow(outcome.kind === "awaiting" ? outcome.awaiting.id : "");
     expect(row.next_followup_at?.toISOString()).toBe("2026-11-03T07:01:00.000Z");
-    const set = await reminderRepository.configureNotifications(privateAuth(fixture), { basis: null, source: "person", timezone: "Europe/Moscow" });
+    // The zone arrives a minute later on the same timeline, not on the day the suite runs.
+    const set = await reminderRepository.configureNotifications(
+      privateAuth(fixture), { basis: null, source: "person", timezone: "Europe/Moscow" }, new Date("2026-11-03T07:01:00Z"),
+    );
     expect(await reminderRow(set.activated[0]!.id)).toMatchObject({ scope: "family", telegram_chat_id: "-100-tz" });
   });
 
@@ -281,14 +284,17 @@ describeWithDatabase("reminders and the person's timezone", () => {
   it("answers a replay of a wait that was set since with the reminder, and refuses a zone that disagrees", async () => {
     const fixture = await createFixture();
     const auth = privateAuth(fixture);
-    const first = await createReminderOrWait(auth, request("replay-set", { kind: "local", local: "2026-12-01T09:00:00" }));
+    // One fixed moment before the reminder's day: with the clock of the run, the day passed on 01.12.2026.
+    const now = new Date("2026-11-03T07:00:00Z");
+    const first = await createReminderOrWait(auth, request("replay-set", { kind: "local", local: "2026-12-01T09:00:00" }), now);
     expect(first.kind).toBe("awaiting");
-    await reminderRepository.configureNotifications(auth, { basis: null, source: "person", timezone: "Europe/Moscow" });
-    const again = await createReminderOrWait(auth, request("replay-set", { kind: "local", local: "2026-12-01T09:00:00" }));
+    await reminderRepository.configureNotifications(auth, { basis: null, source: "person", timezone: "Europe/Moscow" }, now);
+    const again = await createReminderOrWait(auth, request("replay-set", { kind: "local", local: "2026-12-01T09:00:00" }), now);
     expect(again).toMatchObject({ kind: "reminder", reminder: { nextRunAt: "2026-12-01T06:00:00.000Z" } });
     await expect(createReminderOrWait(
       auth,
       request("stated-zone", { kind: "local", local: "2026-12-02T12:00:00", statedTimezone: "Asia/Yerevan" }),
+      now,
     )).rejects.toThrowError(/AGENT_REMINDER_TIMEZONE_MISMATCH/);
   });
 
