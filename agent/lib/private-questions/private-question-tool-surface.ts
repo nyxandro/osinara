@@ -24,6 +24,7 @@ import manageMemoryThread, {
   MEMORY_THREAD_READING_ACTIONS,
 } from "../tools/manage_memory_thread.js";
 import { actionView } from "../tool-policy/action-view.js";
+import { CONNECTOR_TOOL_SLOTS } from "../tool-policy/connector-tool-surface.js";
 import { authorizeCurrentExternalGroupCapability } from "../tool-policy/external-group-live-policy.js";
 import { EXTERNAL_MEMORY_THREAD_ACTION_RIGHTS } from "../tool-policy/external-group-memory-tools.js";
 import { resolveExternalGroupPolicyIdentity } from "../tool-policy/external-group-policy.js";
@@ -156,5 +157,13 @@ export function privateQuestionToolSurface(groupSurface: Readonly<Record<string,
     }));
   }
   if (groupSurface.manage_reminder !== undefined) surface.manage_reminder = ownRemindersOnly(groupSurface.manage_reminder);
+  // A connector's tool comes only as the reading view it allows; one shown with a live link arrives cut to it.
+  for (const [name, view] of Object.entries(CONNECTOR_TOOL_SLOTS.privateQuestionViews)) {
+    if (groupSurface[name] !== undefined) surface[name] = wrapModelFacingTool(name, view);
+  }
+  for (const name of CONNECTOR_TOOL_SLOTS.dynamicNames) {
+    const tool = groupSurface[name];
+    if (tool !== undefined) surface[name] = tool;
+  }
   return surface;
 }

@@ -20,7 +20,7 @@
  * Nothing the connectors' code reaches may import this module back: the loading would wait for itself.
  */
 import { errorCauseFields } from "../lib/error-cause.js";
-import type { ConnectorDeclaration, ConnectorRuntime, InstalledConnector } from "./host/contract.js";
+import { type ConnectorDeclaration, type ConnectorRuntime, type InstalledConnector, missingReadingView } from "./host/contract.js";
 import { INSTALLED_CONNECTORS } from "./installed.js";
 
 export type ConnectorFailureReason = "invalid_runtime" | "load_error" | "name_conflict";
@@ -64,9 +64,8 @@ function checkRuntime(declaration: ConnectorDeclaration, runtime: ConnectorRunti
     if (tool.zones.size === 0) throw new ConnectorRejected("invalid_runtime", `tool "${tool.name}" shows in no zone`);
   }
   for (const tool of runtime.tools ?? []) {
-    const readsOnly = tool.child === "read" || tool.privateQuestion === "read";
-    if (readsOnly && (tool.readActions ?? []).length === 0) {
-      throw new ConnectorRejected("invalid_runtime", `tool "${tool.name}" has a reading view without readActions`);
+    if (missingReadingView(tool)) {
+      throw new ConnectorRejected("invalid_runtime", `tool "${tool.name}" is shown for reading without readActions and readView`);
     }
   }
   const own = new Set(toolNames);

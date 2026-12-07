@@ -19,6 +19,11 @@ export function setFixtureLinkedGroup(value: string | null | Error): void {
   linkedGroup = value;
 }
 
+const READ_VIEW = {
+  description: "Fixture tool, reading only.",
+  inputSchema: z.object({ action: z.enum(["read"]) }).strict(),
+};
+
 const echo = (name: string) => defineTool({
   description: `Fixture tool ${name}.`,
   execute: async (input: { action: string }) => ({ action: input.action, tool: name }),
@@ -41,7 +46,7 @@ export function load(): ConnectorRuntime {
       async build(caller: ConnectorCaller) {
         if (linkedGroup instanceof Error) throw linkedGroup;
         if (caller.zone !== "external" || caller.groupId !== linkedGroup) return [];
-        return [{ child: "read", definition: echo("fixture_linked"), name: "fixture_linked", privateQuestion: "read", readActions: ["read"], scenario: true }];
+        return [{ child: "read", definition: echo("fixture_linked"), name: "fixture_linked", privateQuestion: "read", readActions: ["read"], readView: READ_VIEW, scenario: true }];
       },
     },
     promptLines: {
@@ -53,7 +58,7 @@ export function load(): ConnectorRuntime {
     serviceSkills: [{ environments: new Set(["external"]), name: "fixture-procedure", tools: ["fixture_linked"] }],
     tools: [
       { child: "none", definition: echo("fixture_owner"), name: "fixture_owner", privateQuestion: "none", scenario: false, zones: new Set(["owner"]) },
-      { child: "read", definition: echo("fixture_member"), name: "fixture_member", privateQuestion: "none", readActions: ["read"], scenario: true, zones: new Set(["member", "owner"]) },
+      { child: "read", definition: echo("fixture_member"), name: "fixture_member", privateQuestion: "none", readActions: ["read"], readView: READ_VIEW, scenario: true, zones: new Set(["member", "owner"]) },
       { child: "full", definition: echo("fixture_family"), name: "fixture_family", privateQuestion: "none", scenario: true, zones: new Set(["family_group"]) },
     ],
   });

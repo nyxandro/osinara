@@ -10,6 +10,7 @@
  * - `ConnectorCaller`, `ConnectorPresence`: the verified caller a connector learns only from the core.
  * - `InstalledConnector`, `ConnectorModule`: one line of the installed list.
  * - `CONNECTOR_NAME_PATTERN`: what a connector's name may be.
+ * - `missingReadingView`: whether a tool shown for reading only lacks its reading actions or view.
  *
  * A connector's name is a permanent key: it enters the binding of sealed secrets, lock keys and logs, so
  * renaming a connector is a migration of live data. A connector never grants itself rights: the core
@@ -70,6 +71,8 @@ interface ConnectorToolBase {
   readonly privateQuestion: Exclude<ConnectorView, "full">;
   /** The `action` values that only read; required when a view is `read`. */
   readonly readActions?: readonly string[];
+  /** What the model reads of the tool cut to `readActions`; required when a view is `read`. */
+  readonly readView?: { readonly description: string; readonly inputSchema: AnyToolDefinition["inputSchema"] };
 }
 
 export interface ConnectorTool extends ConnectorToolBase {
@@ -136,6 +139,12 @@ export function defineConnector(declaration: ConnectorDeclaration): ConnectorDec
     throw new Error(`AGENT_CONNECTOR_DECLARATION_INVALID: connector "${declaration.name}" has no title`);
   }
   return declaration;
+}
+
+/** A tool shown somewhere for reading only must say which actions read and how the cut tool reads. */
+export function missingReadingView(tool: ConnectorToolBase): boolean {
+  const readsOnly = tool.child === "read" || tool.privateQuestion === "read";
+  return readsOnly && ((tool.readActions ?? []).length === 0 || tool.readView === undefined);
 }
 
 export function defineConnectorRuntime(runtime: ConnectorRuntime): ConnectorRuntime {

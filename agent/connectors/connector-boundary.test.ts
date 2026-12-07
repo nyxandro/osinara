@@ -112,6 +112,8 @@ describe("connector boundary", () => {
     const crossings = core.flatMap((path) => imports(path)
       .filter(({ target }) => inConnectors(target))
       .filter(({ target }) => target !== `${CONNECTORS}/loaded-connectors.ts` && !target.startsWith(`${CONNECTORS}/host/`))
+      // The core's tests exercise its slots with the test-only connectors; its code never reaches them.
+      .filter(({ target }) => !(isTest(path) && target.startsWith(`${CONNECTORS}/test-support/`)))
       .map(({ target }) => `${path} -> ${target}`));
     const installedReaders = walk(CONNECTORS, isCode).filter((path) => !isTest(path))
       .filter((path) => imports(path).some(({ target }) => target === `${CONNECTORS}/installed.ts`));

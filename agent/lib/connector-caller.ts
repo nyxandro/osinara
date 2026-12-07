@@ -3,7 +3,8 @@
  *
  * Exports:
  * - `ConnectorCaller`, `ConnectorRole`: who asks, where, and whether a person is there.
- * - `connectorCaller`: projects the turn's verified auth into a `ConnectorCaller`.
+ * - `connectorCaller`: projects the running turn's verified auth into a `ConnectorCaller`.
+ * - `callerFromAuth`: the same for verified auth and a presence decided elsewhere, such as before a step.
  *
  * Everything comes from auth the application built from verified Telegram updates and database records;
  * nothing comes from the model. The projection reads one live record — whether the session's family is a
@@ -66,10 +67,7 @@ async function roleOf(auth: SessionAuth, zone: ConversationEnvironment): Promise
   return isFamilyOwner(auth) ? "owner" : "member";
 }
 
-export async function connectorCaller(
-  ctx: { readonly session: Pick<SessionContext["session"], "auth" | "parent" | "turn"> },
-): Promise<ConnectorCaller> {
-  const auth = ctx.session.auth;
+export async function callerFromAuth(auth: SessionAuth, presence: TurnPresence): Promise<ConnectorCaller> {
   const zone = resolveConversationEnvironment(auth);
   const current = auth.current!;
   const familyId = text(current.attributes, "familyId")!;
@@ -83,10 +81,16 @@ export async function connectorCaller(
       : {}),
     familyId,
     ...(groupId === null ? {} : { groupId }),
-    presence: turnPresence(ctx.session),
+    presence,
     role: await roleOf(auth, zone),
     ...(scenario === undefined ? {} : { scenario }),
     ...(userId === null ? {} : { userId }),
     zone,
   };
+}
+
+export async function connectorCaller(
+  ctx: { readonly session: Pick<SessionContext["session"], "auth" | "parent" | "turn"> },
+): Promise<ConnectorCaller> {
+  return await callerFromAuth(ctx.session.auth, turnPresence(ctx.session));
 }

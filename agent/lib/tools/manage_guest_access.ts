@@ -167,7 +167,12 @@ export default withCallExamples(defineTool({
     }
     if (parsed.action === "configure") {
       const catalog = new Set(await guestToolCatalog());
-      const unknown = (parsed.lists.disabledTools ?? []).filter((name) => !catalog.has(name));
+      const outsideCatalog = (parsed.lists.disabledTools ?? []).filter((name) => !catalog.has(name));
+      // A name already stored for this guest stays valid after its connector is removed: the owner carries
+      // the list over as the description asks, and the name does no harm, since no tool carries it.
+      const stored = outsideCatalog.length === 0 ? new Set<string>() : new Set((await guestRepository.listGuests(scope)).guests
+        .find((guest) => guest.guestUserId === parsed.target.guestUserId)?.disabledTools ?? []);
+      const unknown = outsideCatalog.filter((name) => !stored.has(name));
       if (unknown.length > 0) {
         throw new AppError(
           "AGENT_GUEST_TOOL_UNKNOWN",
