@@ -29,5 +29,6 @@ export const FIXTURE_DECLARATION = defineConnector({
 
 export const FIXTURE_CONNECTOR: InstalledConnector = {
   declaration: FIXTURE_DECLARATION,
+  folder: "agent/connectors/test-support/fixture",
   runtime: () => import("./runtime.js"),
 };

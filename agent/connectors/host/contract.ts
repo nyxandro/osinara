@@ -145,6 +145,8 @@ export interface ConnectorModule {
 
 export interface InstalledConnector {
   readonly declaration: ConnectorDeclaration;
+  /** Its folder from the working directory, `agent/connectors/<name>`; its `skills/` and `service-skills/` live there. */
+  readonly folder: string;
   /** A literal `import()` of the connector's `runtime.ts`, so a failure of its code is caught at loading. */
   readonly runtime: () => Promise<ConnectorModule>;
 }

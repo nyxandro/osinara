@@ -4,9 +4,11 @@
  * Constructs covered:
  * - A connector whose module fails while it is evaluated, or whose `load()` throws, fails alone: the
  *   others load, and `AGENT_CONNECTOR_LOAD_FAILED` names it.
- * - A part named the same as another connector's fails the later connector (`name_conflict`).
- * - A runtime that does not match its declaration fails (`invalid_runtime`): routes, secret capture,
- *   a reading view without its reading actions, a tool in no zone.
+ * - A part named the same as another connector's fails the later connector (`name_conflict`), a skill of its
+ *   folder included.
+ * - A runtime that does not match its declaration or its folder fails (`invalid_runtime`): routes, secret
+ *   capture, a reading view without its reading actions, a tool in no zone, a card of a foreign tool, service
+ *   skills other than the folder's.
  * - One summary line per loading.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +20,17 @@ import { defineConnector } from "./host/contract.js";
 import { loadConnectors } from "./loaded-connectors.js";
 import { FIXTURE_CONNECTOR } from "./test-support/fixture/connector.js";
 
-function connector(name: string, runtime: () => ConnectorRuntime, declaration: Partial<Parameters<typeof defineConnector>[0]> = {}): InstalledConnector {
+// A folder without skills; the two others hold one skill or one service skill each.
+const BARE_FOLDER = "agent/connectors/test-support";
+const SKILL_FOLDER = "agent/connectors/test-support/core-skill-name";
+const PROCEDURE_FOLDER = "agent/connectors/test-support/core-service-skill-name";
+
+function connector(
+  name: string,
+  runtime: () => ConnectorRuntime,
+  declaration: Partial<Parameters<typeof defineConnector>[0]> = {},
+  folder = BARE_FOLDER,
+): InstalledConnector {
   return {
     declaration: defineConnector({
       approvalConsequences: [],
@@ -32,6 +44,7 @@ function connector(name: string, runtime: () => ConnectorRuntime, declaration: P
       title: name,
       ...declaration,
     }),
+    folder,
     runtime: async () => ({ load: runtime }),
   };
 }
@@ -55,6 +68,7 @@ describe("loadConnectors", () => {
     vi.spyOn(console, "info").mockImplementation(() => undefined);
     const broken: InstalledConnector = {
       declaration: connector("broken", () => ({})).declaration,
+      folder: BARE_FOLDER,
       runtime: () => import("./test-support/throwing-runtime.js"),
     };
     const result = await loadConnectors([broken, FIXTURE_CONNECTOR]);
@@ -85,10 +99,12 @@ describe("loadConnectors", () => {
       connector("third", schedule),
       connector("fourth", schedule),
       connector("first", () => ({})),
+      connector("fifth", () => ({}), {}, SKILL_FOLDER),
+      connector("sixth", () => ({}), {}, SKILL_FOLDER),
     ]);
-    expect(result.loaded.map(({ declaration }) => declaration.name)).toEqual(["first", "third"]);
+    expect(result.loaded.map(({ declaration }) => declaration.name)).toEqual(["first", "third", "fifth"]);
     expect(result.failed.map(({ declaration, reason }) => [declaration.name, reason])).toEqual([
-      ["second", "name_conflict"], ["fourth", "name_conflict"], ["first", "name_conflict"],
+      ["second", "name_conflict"], ["fourth", "name_conflict"], ["first", "name_conflict"], ["sixth", "name_conflict"],
     ]);
   });
 
@@ -103,9 +119,14 @@ describe("loadConnectors", () => {
       connector("noreads", () => ({ tools: [{ ...tool, child: "read", name: "reader", zones: new Set(["owner"]) }] })),
       connector("nozone", () => ({ tools: [{ ...tool, name: "nowhere", zones: new Set() }] })),
       connector("foreigncard", () => ({ approvalCards: { web_search: () => ({ actionLabel: "поиск", facts: [] }) } })),
+      connector("undeclaredprocedure", () => ({}), {}, PROCEDURE_FOLDER),
+      connector("missingprocedure", () => ({
+        serviceSkills: [{ environments: new Set(["private"]), name: "procedure", tools: ["own"] }],
+        tools: [{ ...tool, name: "own", zones: new Set(["owner"]) }],
+      })),
     ]);
     expect(result.loaded).toEqual([]);
-    expect(result.failed.map(({ reason }) => reason)).toEqual(Array(6).fill("invalid_runtime"));
+    expect(result.failed.map(({ reason }) => reason)).toEqual(Array(8).fill("invalid_runtime"));
   });
 
   it("writes one summary of what loaded and what failed", async () => {

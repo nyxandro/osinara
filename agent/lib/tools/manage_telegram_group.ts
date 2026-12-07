@@ -22,6 +22,7 @@ import type { RegisteredGroupType } from "../family-access.js";
 import { SKILL_NAME_PATTERN } from "../../runtime/skills/package-validation.js";
 import { familySkillRepository } from "../family-skills/family-skill-repository.js";
 import { grantableSkillNames, skillGrantCatalog, skillNeedsBash } from "../family-skills/skill-grants.js";
+import { skillNeedsConnection } from "../group-skills/group-skill-catalog.js";
 import { groupConnectionActions } from "../group-connection/group-connection-actions.js";
 import { telegramGroupAdministrationRepository } from "../telegram-group-administration-repository.js";
 import {
@@ -335,7 +336,7 @@ export default withCallExamples(defineTool({
         availableSafeSkills: skillNames,
         skillRequirements: Object.fromEntries(skillNames.map((name) => [name, {
           tools: skillNeedsBash(catalog, name) ? ["bash"] : [],
-          ...(name.startsWith("gws-") ? { connectionRequired: true, externalConnectionAvailable: false } : {}),
+          ...(name.startsWith("gws-") || skillNeedsConnection(name) ? { connectionRequired: true, externalConnectionAvailable: false } : {}),
         }])),
         groups: groups.map((group) => {
           if (group.type === "family_private") {

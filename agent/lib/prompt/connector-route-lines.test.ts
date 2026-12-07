@@ -26,6 +26,7 @@ vi.mock("../../connectors/installed.js", () => ({
       tables: [],
       title: BROKEN.title,
     }),
+    folder: "agent/connectors/test-support",
     runtime: () => import("../../connectors/test-support/throwing-runtime.js"),
   }],
 }));

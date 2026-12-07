@@ -10,9 +10,9 @@
  *    and are not checked.
  * 4. The core's code, the model's instructions and the service skills do not name a connector, except
  *    the listed texts about the outer world.
- * 5. The connector folders are exactly the installed list.
+ * 5. The connector folders are exactly the installed list, each at `agent/connectors/<name>`.
  * 6. No connector tool is a group right: an unknown name would spoil a whole stored list.
- * 7. Nothing the window loads reaches the loader or the modules that read it, so loading cannot wait
+ * 7. Nothing the window loads reaches the loader or a module that imports it, so loading cannot wait
  *    for itself; the window names everything it gives (no `export *`).
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -41,14 +41,6 @@ const PENDING = JSON.parse(readFileSync(join(ROOT, CONNECTORS, "pending-core-men
 // The modules of the connectors' folder the core may import: declarations as data, runtimes through the loader.
 const ENTRANCES = [`${CONNECTORS}/declarations.ts`, `${CONNECTORS}/loaded-connectors.ts`];
 
-// What reads the loaded connectors: reaching it from the window would make the loading wait for itself.
-const LOADER_READERS = [
-  "agent/connectors/loaded-connectors.ts",
-  "agent/lib/tool-policy/",
-  "agent/tools/capabilities.ts",
-  "agent/lib/telegram-hitl/approval-presentation.ts",
-  "agent/lib/prompt/",
-];
 
 function walk(directory: string, accept: (path: string) => boolean): string[] {
   const absolute = join(ROOT, directory);
@@ -194,6 +186,7 @@ describe("connector boundary", () => {
 
   it("5. has exactly one folder per installed connector", () => {
     expect(connectorFolders().sort()).toEqual(INSTALLED_CONNECTORS.map(({ declaration }) => declaration.name).sort());
+    expect(INSTALLED_CONNECTORS.filter(({ declaration, folder }) => folder !== `${CONNECTORS}/${declaration.name}`)).toEqual([]);
   });
 
   it("6. keeps connector tools out of the rights stored for groups and their scenarios", async () => {
@@ -208,6 +201,10 @@ describe("connector boundary", () => {
   });
 
   it("7. keeps the window from reaching what reads the loaded connectors", () => {
+    // Reaching the loader or a module that imports it from the window would make the loading wait for itself.
+    const loader = `${CONNECTORS}/loaded-connectors.ts`;
+    const readers = new Set([loader, ...core.filter((path) => !isTest(path))
+      .filter((path) => imports(path).some(({ target, typeOnly }) => !typeOnly && target === loader))]);
     const host = walk(`${CONNECTORS}/host`, isCode).filter((path) => !isTest(path));
     const seen = new Set<string>();
     const queue = [...host];
@@ -216,10 +213,11 @@ describe("connector boundary", () => {
       const path = queue.pop()!;
       if (seen.has(path) || !existsSync(join(ROOT, path))) continue;
       seen.add(path);
-      if (LOADER_READERS.some((reader) => path === reader || (reader.endsWith("/") && path.startsWith(reader)))) reached.push(path);
+      if (readers.has(path)) reached.push(path);
       for (const { target, typeOnly } of imports(path)) if (!typeOnly) queue.push(target);
     }
     const reexportAll = host.filter((path) => /^\s*export\s+\*/mu.test(readFileSync(join(ROOT, path), "utf8")));
+    expect(readers.size).toBeGreaterThan(1);
     expect(reached).toEqual([]);
     expect(reexportAll).toEqual([]);
   });

@@ -22,6 +22,7 @@ vi.mock("../../connectors/installed.js", () => ({
       tables: [],
       title: "Совпадение имён",
     }),
+    folder: "agent/connectors/test-support",
     runtime: () => import("../../connectors/test-support/core-name-runtime.js"),
   }],
 }));

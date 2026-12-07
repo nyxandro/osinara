@@ -3,8 +3,9 @@
  *
  * Export:
  * - `load`: a static tool per zone, a tool shown only to a linked group, a card, a route, a schedule,
- *   a capture and a service skill. Which group is linked is set by tests through `setFixtureLinkedGroup`.
- * - `setFixtureLinkedGroup`, `FIXTURE_CAPTURED`: test hooks.
+ *   a capture, a skill preamble and a service skill (its skills are in the folder). Which group is linked is set by tests through `setFixtureLinkedGroup`.
+ * - `setFixtureLinkedGroup`, `FIXTURE_CAPTURED`, `FIXTURE_SKILL_PREAMBLE`: test hooks and the text put before
+ *   its skills.
  */
 import { z } from "zod";
 
@@ -14,6 +15,7 @@ import { FIXTURE_CONSEQUENCE } from "./connector.js";
 
 let linkedGroup: string | null | Error = null;
 export const FIXTURE_CAPTURED: string[] = [];
+export const FIXTURE_SKILL_PREAMBLE = "Fixture preamble: every fixture tool answers in one line.";
 
 /** `null` — no group is linked; an `Error` — the live check fails. */
 export function setFixtureLinkedGroup(value: string | null | Error): void {
@@ -52,6 +54,7 @@ export function load(): ConnectorRuntime {
     },
     routes: [{ handle: async () => new Response("fixture"), method: "GET", path: "/v1/fixture/callback" }],
     schedules: [{ cron: "* * * * *", name: "fixture-poll", run: () => undefined }],
+    skillPreamble: FIXTURE_SKILL_PREAMBLE,
     serviceSkills: [{ environments: new Set(["external"]), name: "fixture-procedure", tools: ["fixture_linked"] }],
     tools: [
       { child: "none", definition: echo("fixture_owner"), name: "fixture_owner", privateQuestion: "none", scenario: false, zones: new Set(["owner"]) },
