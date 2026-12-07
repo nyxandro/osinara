@@ -7,11 +7,12 @@
  * - Recovery and owner-alert generations advance without erasing prior incident history.
  * - Recovery remains bounded after the operator-authorized third attempt.
  */
-import { readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
+import { migrationFiles } from "../../../scripts/migration-files.js";
 import { closeDatabase, database } from "../database.js";
 
 const describeWithDatabase = process.env.RUN_DATABASE_INTEGRATION_TESTS === "true"
@@ -35,17 +36,12 @@ function migrationOrdinal(name: string): number | null {
 }
 
 async function applyMigrationsBefore070(client: import("pg").PoolClient): Promise<void> {
-  const names = (await readdir(resolve("migrations")))
-    .filter((name) => {
-      const ordinal = migrationOrdinal(name);
-      return ordinal !== null && ordinal < MIGRATION_ORDINAL;
-    })
-    .sort((left, right) => {
-      const difference = migrationOrdinal(left)! - migrationOrdinal(right)!;
-      return difference || left.localeCompare(right);
-    });
-  for (const name of names) {
-    await client.query(await readFile(resolve("migrations", name), "utf8"));
+  const files = migrationFiles(process.cwd()).filter(({ name }) => {
+    const ordinal = migrationOrdinal(name);
+    return ordinal !== null && ordinal < MIGRATION_ORDINAL;
+  });
+  for (const { path } of files) {
+    await client.query(await readFile(path, "utf8"));
   }
 }
 

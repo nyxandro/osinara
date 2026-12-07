@@ -17,14 +17,15 @@
  * answer; the verdicts are defined in answer-score.ts.
  */
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, readdirSync, renameSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { appendFileSync, existsSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { z } from "zod";
 
 import { AppError, isAppError } from "../../../agent/lib/app-error.js";
 import { closeDatabase } from "../../../agent/lib/database.js";
 import { requireMemoryAuthorization } from "../../../agent/lib/memory-context.js";
+import { migrationFiles } from "../../migration-files.js";
 import { recordDetails, requireDisposableCopy, requireResumableCopy, rewindCopyTo } from "../golden/candidate-pool.js";
 import { loadGoldenSet, parseLines, PRIVATE_FILE_MODE, requirePrivateDirectory } from "../golden/golden-files.js";
 import { answerPlan, requireResumablePlan, scoreAnswers, type AnswerLine, type Judgment } from "./answer-score.js";
@@ -132,7 +133,7 @@ async function answers(): Promise<void> {
     requireResumablePlan(plan, done);
     await requireResumableCopy();
   } else {
-    await requireDisposableCopy(readdirSync(resolve("migrations")).filter((name) => name.endsWith(".sql")).sort());
+    await requireDisposableCopy(migrationFiles(process.cwd()).map(({ name }) => name));
     writeFileSync(partialPath, "", { mode: PRIVATE_FILE_MODE });
   }
   const total = plan.reduce((count, turn) => count + turn.conditions.length, 0);

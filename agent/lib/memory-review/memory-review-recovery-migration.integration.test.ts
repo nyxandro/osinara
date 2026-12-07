@@ -6,11 +6,12 @@
  * - Any matching durable memory operation prevents automatic recovery.
  * - The discarded application root remains retired and auditable but cannot be resumed.
  */
-import { readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
+import { migrationFiles } from "../../../scripts/migration-files.js";
 import { closeDatabase, database } from "../database.js";
 
 const describeWithDatabase = process.env.RUN_DATABASE_INTEGRATION_TESTS === "true"
@@ -20,11 +21,9 @@ const MIGRATION_NAME = "068_memory_review_recovery.sql";
 const TEST_SCHEMA = "test_memory_review_recovery_migration";
 
 async function applyMigrationsBefore068(client: import("pg").PoolClient): Promise<void> {
-  const names = (await readdir(resolve("migrations")))
-    .filter((name) => name.endsWith(".sql") && name < MIGRATION_NAME)
-    .sort();
-  for (const name of names) {
-    await client.query(await readFile(resolve("migrations", name), "utf8"));
+  const files = migrationFiles(process.cwd()).filter(({ name }) => name < MIGRATION_NAME);
+  for (const { path } of files) {
+    await client.query(await readFile(path, "utf8"));
   }
 }
 

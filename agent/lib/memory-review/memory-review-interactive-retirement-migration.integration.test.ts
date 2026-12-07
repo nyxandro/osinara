@@ -10,12 +10,13 @@
  *   conditions, even while its chat session lives, and kept when its turn may have written memory.
  * - A short background batch without an early release still fails to insert.
  */
-import { readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import type { PoolClient } from "pg";
 import { afterAll, describe, expect, it } from "vitest";
 
+import { migrationFiles } from "../../../scripts/migration-files.js";
 import { closeDatabase, database } from "../database.js";
 
 const integrationTestsEnabled = process.env.RUN_DATABASE_INTEGRATION_TESTS === "true";
@@ -46,17 +47,12 @@ function migrationOrdinal(name: string): number | null {
 }
 
 async function applyEarlierMigrations(client: PoolClient): Promise<void> {
-  const names = (await readdir(resolve("migrations")))
-    .filter((name) => {
-      const ordinal = migrationOrdinal(name);
-      return ordinal !== null && ordinal < MIGRATION_ORDINAL;
-    })
-    .sort((left, right) => {
-      const difference = migrationOrdinal(left)! - migrationOrdinal(right)!;
-      return difference || left.localeCompare(right);
-    });
-  for (const name of names) {
-    await client.query(await readFile(resolve("migrations", name), "utf8"));
+  const files = migrationFiles(process.cwd()).filter(({ name }) => {
+    const ordinal = migrationOrdinal(name);
+    return ordinal !== null && ordinal < MIGRATION_ORDINAL;
+  });
+  for (const { path } of files) {
+    await client.query(await readFile(path, "utf8"));
   }
 }
 
