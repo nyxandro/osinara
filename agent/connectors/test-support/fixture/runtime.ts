@@ -10,6 +10,7 @@ import { z } from "zod";
 
 import { defineConnectorRuntime, type ConnectorCaller, type ConnectorRuntime } from "../../host/contract.js";
 import { defineTool } from "../../host/tools.js";
+import { FIXTURE_CONSEQUENCE } from "./connector.js";
 
 let linkedGroup: string | null | Error = null;
 export const FIXTURE_CAPTURED: string[] = [];
@@ -34,7 +35,7 @@ const echo = (name: string) => defineTool({
 export function load(): ConnectorRuntime {
   return defineConnectorRuntime({
     approvalCards: {
-      fixture_owner: (input) => ({ actionLabel: "тестовое действие", facts: [`Действие: ${String(input.action)}`] }),
+      fixture_owner: (input) => ({ actionLabel: "тестовое действие", consequence: FIXTURE_CONSEQUENCE, facts: [`Действие: ${String(input.action)}`] }),
     },
     capture: {
       async take(message) {
@@ -48,10 +49,6 @@ export function load(): ConnectorRuntime {
         if (caller.zone !== "external" || caller.groupId !== linkedGroup) return [];
         return [{ child: "read", definition: echo("fixture_linked"), name: "fixture_linked", privateQuestion: "read", readActions: ["read"], readView: READ_VIEW, scenario: true }];
       },
-    },
-    promptLines: {
-      guest: "- Fixture service: `fixture_member`.",
-      whereToGo: { family: "- Fixture service: `fixture_family`.", private: "- Fixture service: `fixture_member`." },
     },
     routes: [{ handle: async () => new Response("fixture"), method: "GET", path: "/v1/fixture/callback" }],
     schedules: [{ cron: "* * * * *", name: "fixture-poll", run: () => undefined }],

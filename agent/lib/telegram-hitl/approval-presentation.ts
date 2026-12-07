@@ -4,7 +4,7 @@
  * Exports:
  * - `TelegramApprovalPresenter`: asynchronous trusted approval presentation contract.
  * - `createTelegramApprovalPresenter`: injectable presenter with verified subject resolution.
- * - `presentTelegramApproval`: production presenter backed by PostgreSQL repositories.
+ * - `presentTelegramApproval`: production presenter backed by PostgreSQL repositories and the loaded connectors.
  */
 import type { SessionContext } from "../../runtime/context.js";
 
@@ -43,8 +43,12 @@ import {
   type ExternalScheduleTarget,
 } from "./external-schedule-approval.js";
 import { externalAgentScheduleRepository } from "../agent-schedules/external-agent-schedule-repository.js";
+import { LOADED_CONNECTORS } from "../../connectors/loaded-connectors.js";
+import { connectorApprovalCards, connectorCardPrompt, type ConnectorApprovalCards } from "./connector-approval-cards.js";
 
 interface ApprovalPresentationDependencies {
+  /** Cards of the connectors' tools, drawn after the core's own (#596). */
+  connectorCards: ConnectorApprovalCards;
   findApiKey(name: string, ctx: Pick<SessionContext, "session">): Promise<(ApiKeySettings & { name: string }) | null>;
   /** A guest of the owner's own family, or null for anyone else (#479). */
   findGuest(guestUserId: string, ctx: Pick<SessionContext, "session">): Promise<GuestApprovalSubject | null>;
@@ -188,11 +192,14 @@ function cardPresenter(dependencies: ApprovalPresentationDependencies): Telegram
         }),
       };
     }
+    const connectorCard = dependencies.connectorCards.get(request.action.toolName);
+    if (connectorCard) return { ...localized, prompt: connectorCardPrompt(connectorCard, request.action.input) };
     return localized;
   };
 }
 
 export const presentTelegramApproval = createTelegramApprovalPresenter({
+  connectorCards: connectorApprovalCards(LOADED_CONNECTORS),
   async findApiKey(name, ctx) {
     const owner = requirePrivateTelegramOwner(ctx);
     return await apiKeyRepository.find({ familyId: owner.familyId, name });

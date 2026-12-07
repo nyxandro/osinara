@@ -115,7 +115,7 @@ async function guestToolCatalog(): Promise<readonly string[]> {
 }
 
 const TOOL_DESCRIPTION = [
-  "The owner's guests: people outside the family who use the agent in their own private chat, with their own separate memory, files, skills and Google, and nothing of the family's except what the owner gives them.",
+  "The owner's guests: people outside the family who use the agent in their own private chat, with their own separate memory, files, skills and connected services, and nothing of the family's except what the owner gives them.",
   "By default a guest has every tool and built-in skill a family member has in a private chat; the owner turns some off per guest, and may give a guest skills of the family library one by one.",
   "List: {\"action\":\"list\"} returns guests (guestUserId, displayName, status, disabledTools, disabledSkills, ownSkills, grantedSkills, apiKeys with their use, skillsNeedingKeys), unused links, toolCatalog, builtInSkills and hostSkills (the library skills that can be given).",
   "Invite: {\"action\":\"invite\"} sends the owner a one-time link valid for a day; whoever opens it first becomes a guest at once, and the owner is told who joined.",

@@ -4,12 +4,15 @@
  *
  * Exports:
  * - `ConnectorDeclaration`, `defineConnector`: the data the core reads without running the connector's
- *   code — its name, tables, addresses, notice kinds, secret patterns and infrastructure.
+ *   code — its name, tables, addresses, notice kinds, secret patterns, prompt lines, the closing sentences
+ *   of its cards and infrastructure.
  * - `ConnectorRuntime`, `defineConnectorRuntime`: the parts its `load()` returns.
  * - `ConnectorTool`, `DynamicConnectorTools`, `ConnectorToolZone`, `ConnectorView`: tools and where they show.
+ * - `ConnectorPromptReader`: who reads a connector's line of the model's instructions.
  * - `ConnectorCaller`, `ConnectorPresence`: the verified caller a connector learns only from the core.
  * - `InstalledConnector`, `ConnectorModule`: one line of the installed list.
  * - `CONNECTOR_NAME_PATTERN`: what a connector's name may be.
+ * - `BREAKS_A_CARD_LINE`: what a line of a confirmation card may not contain.
  * - `missingReadingView`: whether a tool shown for reading only lacks its reading actions or view.
  *
  * A connector's name is a permanent key: it enters the binding of sealed secrets, lock keys and logs, so
@@ -27,10 +30,18 @@ import type { TurnPresence } from "../../lib/turn-presence.js";
 
 export const CONNECTOR_NAME_PATTERN = /^[a-z0-9]+$/u;
 
+/** A character that would start a new line of a confirmation card or hide part of it. */
+export const BREAKS_A_CARD_LINE = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+
 // The connector's tools carry inputs of their own types; the core only routes them.
 type AnyToolDefinition = ToolDefinition<any, any>;
 
 export interface ConnectorDeclaration {
+  /**
+   * The closing sentences its confirmation cards may end with. Data, so a card shown before the connector
+   * failed still loses its promise of execution once it is settled.
+   */
+  readonly approvalConsequences: readonly string[];
   /** Permanent id, `[a-z0-9]+`. */
   readonly name: string;
   /** The name people read: «Google», «Битрикс24». */
@@ -41,6 +52,11 @@ export interface ConnectorDeclaration {
   readonly routePaths: readonly { readonly method: "GET" | "POST"; readonly path: string }[];
   /** Values of `proactive_delivery_source_kind` the connector writes. */
   readonly noticeKinds: readonly string[];
+  /**
+   * Its line of the model's "Where to go" block, by who reads it. Data, so while the connector is down the
+   * same readers get a line saying it is unavailable instead.
+   */
+  readonly promptLines: Readonly<Partial<Record<ConnectorPromptReader, string>>>;
   /** Patterns of the connector's secrets in the owner's private message; kept from the model even while the connector is down. */
   readonly secretPatterns: readonly RegExp[];
   /** What the connector needs outside the agent's code; a test checks it against the infrastructure files. */
@@ -57,6 +73,9 @@ export type { ConnectorCaller };
 
 /** `owner`: the owner's private chat; `member`: a family member's (a guest sees it minus what the owner turned off). */
 export type ConnectorToolZone = "family_group" | "member" | "owner";
+
+/** Who reads a trusted chat's "Where to go" block: a tool's zones and a guest, who sees a member's tools. */
+export type ConnectorPromptReader = ConnectorToolZone | "guest";
 
 /** What a delegated child or a private question (`/me`) sees of a tool: nothing, its reading actions, or all of it. */
 export type ConnectorView = "full" | "none" | "read";
@@ -97,13 +116,12 @@ export interface ConnectorServiceSkill {
 export interface ConnectorRuntime {
   readonly tools?: readonly ConnectorTool[];
   readonly dynamicTools?: DynamicConnectorTools;
-  /** The card of a confirmation, per tool; the core lays it out and keeps the button. */
+  /**
+   * The card of a confirmation, per tool; the core lays it out and keeps the button. Its lines carry no
+   * line breaks or control characters (a card that has one is refused, never altered), and its
+   * consequence is one of the declaration's `approvalConsequences`.
+   */
   readonly approvalCards?: Readonly<Record<string, (input: Record<string, unknown>) => ApprovalMessageInput>>;
-  /** Lines of the "Where to go" block per zone, and the guest's line. */
-  readonly promptLines?: {
-    readonly guest?: string;
-    readonly whereToGo?: Readonly<Partial<Record<ConversationEnvironment, string>>>;
-  };
   /** Text put before each of the connector's skills. */
   readonly skillPreamble?: string;
   /** Whether the connector's skills may be granted to an external group. */
@@ -137,6 +155,12 @@ export function defineConnector(declaration: ConnectorDeclaration): ConnectorDec
   }
   if (!declaration.title.trim()) {
     throw new Error(`AGENT_CONNECTOR_DECLARATION_INVALID: connector "${declaration.name}" has no title`);
+  }
+  if (Object.values(declaration.promptLines).some((line) => !line.trim() || /[\n\r\u2028\u2029]/u.test(line))) {
+    throw new Error(`AGENT_CONNECTOR_DECLARATION_INVALID: connector "${declaration.name}" has a blank or multi-line prompt line`);
+  }
+  if (declaration.approvalConsequences.some((sentence) => !sentence.trim() || BREAKS_A_CARD_LINE.test(sentence))) {
+    throw new Error(`AGENT_CONNECTOR_DECLARATION_INVALID: connector "${declaration.name}" has a blank or multi-line approval consequence`);
   }
   return declaration;
 }

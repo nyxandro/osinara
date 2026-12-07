@@ -21,9 +21,11 @@ import { FIXTURE_CONNECTOR } from "./test-support/fixture/connector.js";
 function connector(name: string, runtime: () => ConnectorRuntime, declaration: Partial<Parameters<typeof defineConnector>[0]> = {}): InstalledConnector {
   return {
     declaration: defineConnector({
+      approvalConsequences: [],
       infra: { environment: [], nginxLocations: [], programs: [], volumes: [] },
       name,
       noticeKinds: [],
+      promptLines: {},
       routePaths: [],
       secretPatterns: [],
       tables: [],

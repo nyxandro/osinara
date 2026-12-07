@@ -4,12 +4,16 @@
  * Exports:
  * - `DEFAULT_CONSEQUENCE`, `GOOGLE_WORKSPACE_CONSEQUENCE`, the group policy sentences and the API
  *   key grant sentence.
- * - `allApprovalConsequences`: every sentence a settled prompt may need stripped.
+ * - `allApprovalConsequences`: every sentence a settled prompt may need stripped, the installed connectors'
+ *   declared ones included.
  *
  * Key constructs:
  * - Pure text only. The settlement path — including the background timeout sweep — must not pull a
- *   PostgreSQL repository in just to learn how a sentence is worded.
+ *   PostgreSQL repository in just to learn how a sentence is worded; connectors' sentences are read from
+ *   their declarations, never from their loaded code.
  */
+import { CONNECTOR_DECLARATIONS } from "../../connectors/declarations.js";
+
 export const DEFAULT_CONSEQUENCE =
   "Действие будет выполнено один раз. Автоматического повтора при ошибке не будет.";
 
@@ -37,5 +41,6 @@ export function allApprovalConsequences(): string[] {
     GOOGLE_WORKSPACE_CONSEQUENCE,
     GROUP_TOOLS_BASH_CONSEQUENCE, GROUP_TOOLS_NO_BASH_CONSEQUENCE,
     API_KEY_GRANT_CONSEQUENCE,
+    ...CONNECTOR_DECLARATIONS.flatMap((declaration) => declaration.approvalConsequences),
   ];
 }

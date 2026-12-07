@@ -664,8 +664,8 @@
         "additionalProperties": false
       }
     },
-    "manage_agent_schedule#5eb55f481e11": {
-      "description": "List, create, change, pause, resume, run now or delete an agent schedule: at the set time the agent runs with a scenario and sends the result. Load the schedules skill before a change: it holds the scenario, wake-up and monitor rules. Not a reminder with ready-made text; that is manage_reminder. Take the id of an existing schedule from the list. List shows the current user's personal and family agent schedules page by page: {\"action\":\"list\"}; the result is {items,nextCursor}, and a not-null nextCursor goes back unchanged as cursor for the next page. Use the list to check the last run before explaining a failure. lastRun.executionStatus is the execution state, deliveredAt the fact of delivery; completed without deliveredAt means the scenario deliberately stayed silent; taskOutcome=not_verified does not confirm that the requirements were met. diagnostics holds only observed errors, which by themselves do not prove the whole task failed. Take times for the user from nextRunAtLocal and lastRun.scheduledForLocal. skip appears after the person pressed the scenario's read button (skip.pressedAt): its runs before skip.until pass without running. Create payload: {\"action\":\"create\",\"executionContext\":\"isolated\",\"title\":\"Дайджест: новые модели ИИ\",\"firstRunAt\":\"2026-07-15T23:33:00+03:00\",\"timezone\":\"Europe/Moscow\",\"recurrence\":{\"kind\":\"daily\",\"interval\":1},\"scope\":\"personal\",\"scenarioPrompt\":\"What to collect, the sources, filters, the format of the final message and when not to send an empty report\",\"userRequest\":\"ежедневно в 23:33 МСК получать сводку\"}. executionContext is required in create: isolated is a separate run with an empty context for independent reports; conversation is a wake-up that continues the current task in this conversation with its whole history, and then maxRuns is required. A scenario run only reads Google Workspace: before creating one that needs a Google change, tell the person it will only report what to do. Update passes id and only the fields that change, never firstRunAt, timezone, scope or executionContext; keep the id instead of deleting and re-creating. Pause, resume, run_now and delete pass only action and id. Pause during a run returns pauseRequested:true: the current run finishes, the following ones are disabled. To pause from the scenario itself, use schedule_id from scheduled_agent_run. Recurrence: once = {\"kind\":\"once\"}; a repeat = {\"kind\":\"hourly\",\"interval\":1} with kind minutely, hourly, daily, monthly or yearly and interval 1-365; weeks = {\"kind\":\"weekly\",\"interval\":1,\"daysOfWeek\":[1,2,3,4,5]}, ISO 1=Monday ... 7=Sunday. firstRunAt and nextRunAt are ISO datetimes with a UTC offset, timezone is IANA. scope: personal in a private chat, family in a registered family group.",
+    "manage_agent_schedule#ceadfc27acd9": {
+      "description": "List, create, change, pause, resume, run now or delete an agent schedule: at the set time the agent runs with a scenario and sends the result. Load the schedules skill before a change: it holds the scenario, wake-up and monitor rules. Not a reminder with ready-made text; that is manage_reminder. Take the id of an existing schedule from the list. List shows the current user's personal and family agent schedules page by page: {\"action\":\"list\"}; the result is {items,nextCursor}, and a not-null nextCursor goes back unchanged as cursor for the next page. Use the list to check the last run before explaining a failure. lastRun.executionStatus is the execution state, deliveredAt the fact of delivery; completed without deliveredAt means the scenario deliberately stayed silent; taskOutcome=not_verified does not confirm that the requirements were met. diagnostics holds only observed errors, which by themselves do not prove the whole task failed. Take times for the user from nextRunAtLocal and lastRun.scheduledForLocal. skip appears after the person pressed the scenario's read button (skip.pressedAt): its runs before skip.until pass without running. Create payload: {\"action\":\"create\",\"executionContext\":\"isolated\",\"title\":\"Дайджест: новые модели ИИ\",\"firstRunAt\":\"2026-07-15T23:33:00+03:00\",\"timezone\":\"Europe/Moscow\",\"recurrence\":{\"kind\":\"daily\",\"interval\":1},\"scope\":\"personal\",\"scenarioPrompt\":\"What to collect, the sources, filters, the format of the final message and when not to send an empty report\",\"userRequest\":\"ежедневно в 23:33 МСК получать сводку\"}. executionContext is required in create: isolated is a separate run with an empty context for independent reports; conversation is a wake-up that continues the current task in this conversation with its whole history, and then maxRuns is required. Update passes id and only the fields that change, never firstRunAt, timezone, scope or executionContext; keep the id instead of deleting and re-creating. Pause, resume, run_now and delete pass only action and id. Pause during a run returns pauseRequested:true: the current run finishes, the following ones are disabled. To pause from the scenario itself, use schedule_id from scheduled_agent_run. Recurrence: once = {\"kind\":\"once\"}; a repeat = {\"kind\":\"hourly\",\"interval\":1} with kind minutely, hourly, daily, monthly or yearly and interval 1-365; weeks = {\"kind\":\"weekly\",\"interval\":1,\"daysOfWeek\":[1,2,3,4,5]}, ISO 1=Monday ... 7=Sunday. firstRunAt and nextRunAt are ISO datetimes with a UTC offset, timezone is IANA. scope: personal in a private chat, family in a registered family group.",
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
@@ -1425,8 +1425,83 @@
         "additionalProperties": false
       }
     },
-    "manage_reminder#19c7fb7b3984": {
-      "description": "List, create, change, pause, resume or delete an ordinary reminder: ready-made text the bot sends at the set time without calling the model. Load the schedules skill before a change: it holds the text and time rules. List shows the person's upcoming and paused personal and family reminders page by page, nearest first: {\"action\":\"list\"}; the result is {items,nextCursor,awaiting}, and a not-null nextCursor goes back unchanged as cursor for the next page; awaiting, on the first page only, lists reminders that wait for the person's timezone and are set once notification_settings saves it. Delivered ones are not listed: look for them in list_proactive_deliveries with sourceKind:\"reminder\". content is read at the moment of delivery: no words like \"завтра\" or \"через час\", name the event time by the clock. Not an agent schedule: for future work with research or a report use manage_agent_schedule. The result's calendarCopy says whether the reminder appears in the person's Google Calendar by itself (will_appear) or why not; never create a separate calendar event for a reminder. content is laid out like your answers, Markdown, reply buttons and a workspace file on its own line as ![caption](/workspace/...) included; a file is checked now and read at delivery, so it must stay in place. Name the first run exactly one way: firstRunAt with timezone when the person's zone is set; localFirstRun, the clock time the person said as YYYY-MM-DDTHH:MM without a zone, when it is not; firstRunInMinutes for a countdown such as «через 20 минут». Without the person's zone a localFirstRun returns status awaiting_timezone: the reminder waits and is set by itself once the zone is saved; a countdown is set at once, alone or repeating by minutes or hours. Create payload: {\"action\":\"create\",\"content\":\"Позвонить врачу\",\"firstRunAt\":\"2026-08-01T10:00:00+03:00\",\"timezone\":\"Europe/Moscow\",\"scope\":\"personal\",\"recurrence\":null}. Recurrence: none is recurrence=null; a repeat is {\"unit\":\"daily\",\"interval\":1} with unit minutely, hourly, daily, weekly, monthly or yearly and interval 1-365. Update passes id and only the changed content, firstRunAt or recurrence (recurrence=null removes the repeat); a waiting reminder takes content or localFirstRun. Pause, resume and delete pass only action and id; a waiting reminder cannot be paused. Take the id from the list and do not delete and re-create a reminder to change it. firstRunAt is an ISO datetime with a UTC offset, timezone is IANA. A delivered one-time reminder cannot change: create a new one.",
+    "manage_reminder#a9b3e87a2217": {
+      "description": "List, create, change, pause, resume or delete a reminder of this chat: at the given time the bot itself posts its ready-made text here, without calling the model. Load the group-reminders skill before a change: it holds the text and time rules. List shows the active reminders of this chat page by page, nearest first, paused ones included and delivered ones not: {\"action\":\"list\"}. Any participant sees them. Use it before a change or deletion to find the record's id by the name the person said. The result is {items,nextCursor}; a not-null nextCursor goes back unchanged as cursor for the next page. content is read at the moment of delivery: no words like \"завтра\" or \"через час\", name the event time by the Moscow clock. <current_time> is UTC and Moscow is always UTC+03:00: count \"через час\" or \"завтра утром\" from it and add three hours for Moscow time. content is laid out like your answers: Markdown and a file of this chat's folder on its own line as ![caption](/workspace/group/...); a file is checked now and read at delivery, so it must stay in place. A group reminder carries no buttons: write a link or a text to copy into content itself. Limit: no more than 30 active reminders for the whole chat. The chat's timezone is always Europe/Moscow. Create payload: {\"action\":\"create\",\"content\":\"Созвон по проекту\",\"firstRunAt\":\"2026-09-04T18:00:00+03:00\",\"recurrence\":null}. Recurrence: none is recurrence=null; a repeat is {\"unit\":\"daily\",\"interval\":1} with unit minutely, hourly, daily, weekly, monthly or yearly and interval 1-365. Update passes id and only the changed content, firstRunAt or recurrence; pause, resume and delete pass only action and id. One call works with exactly one reminder; take its id from the list. firstRunAt is always an ISO datetime with the Moscow offset +03:00: another offset is rejected. A delivered one-time reminder cannot change: create a new one.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "create",
+              "update",
+              "pause",
+              "resume",
+              "delete"
+            ]
+          },
+          "content": {
+            "type": "string"
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1
+          },
+          "firstRunAt": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "recurrence": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "interval": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 365
+                  },
+                  "unit": {
+                    "type": "string",
+                    "enum": [
+                      "daily",
+                      "weekly",
+                      "monthly",
+                      "minutely",
+                      "hourly",
+                      "yearly"
+                    ]
+                  }
+                },
+                "required": [
+                  "interval",
+                  "unit"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "manage_reminder#f1cdabf2bad7": {
+      "description": "List, create, change, pause, resume or delete an ordinary reminder: ready-made text the bot sends at the set time without calling the model. Load the schedules skill before a change: it holds the text and time rules. List shows the person's upcoming and paused personal and family reminders page by page, nearest first: {\"action\":\"list\"}; the result is {items,nextCursor,awaiting}, and a not-null nextCursor goes back unchanged as cursor for the next page; awaiting, on the first page only, lists reminders that wait for the person's timezone and are set once notification_settings saves it. Delivered ones are not listed: look for them in list_proactive_deliveries with sourceKind:\"reminder\". content is read at the moment of delivery: no words like \"завтра\" or \"через час\", name the event time by the clock. Not an agent schedule: for future work with research or a report use manage_agent_schedule. When the result has calendarCopy, it says whether the reminder appears in the person's connected calendar by itself (will_appear) or why not; never create a separate calendar event for a reminder. content is laid out like your answers, Markdown, reply buttons and a workspace file on its own line as ![caption](/workspace/...) included; a file is checked now and read at delivery, so it must stay in place. Name the first run exactly one way: firstRunAt with timezone when the person's zone is set; localFirstRun, the clock time the person said as YYYY-MM-DDTHH:MM without a zone, when it is not; firstRunInMinutes for a countdown such as «через 20 минут». Without the person's zone a localFirstRun returns status awaiting_timezone: the reminder waits and is set by itself once the zone is saved; a countdown is set at once, alone or repeating by minutes or hours. Create payload: {\"action\":\"create\",\"content\":\"Позвонить врачу\",\"firstRunAt\":\"2026-08-01T10:00:00+03:00\",\"timezone\":\"Europe/Moscow\",\"scope\":\"personal\",\"recurrence\":null}. Recurrence: none is recurrence=null; a repeat is {\"unit\":\"daily\",\"interval\":1} with unit minutely, hourly, daily, weekly, monthly or yearly and interval 1-365. Update passes id and only the changed content, firstRunAt or recurrence (recurrence=null removes the repeat); a waiting reminder takes content or localFirstRun. Pause, resume and delete pass only action and id; a waiting reminder cannot be paused. Take the id from the list and do not delete and re-create a reminder to change it. firstRunAt is an ISO datetime with a UTC offset, timezone is IANA. A delivered one-time reminder cannot change: create a new one.",
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
@@ -1510,81 +1585,6 @@
           },
           "timezone": {
             "type": "string"
-          }
-        },
-        "required": [
-          "action"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "manage_reminder#a9b3e87a2217": {
-      "description": "List, create, change, pause, resume or delete a reminder of this chat: at the given time the bot itself posts its ready-made text here, without calling the model. Load the group-reminders skill before a change: it holds the text and time rules. List shows the active reminders of this chat page by page, nearest first, paused ones included and delivered ones not: {\"action\":\"list\"}. Any participant sees them. Use it before a change or deletion to find the record's id by the name the person said. The result is {items,nextCursor}; a not-null nextCursor goes back unchanged as cursor for the next page. content is read at the moment of delivery: no words like \"завтра\" or \"через час\", name the event time by the Moscow clock. <current_time> is UTC and Moscow is always UTC+03:00: count \"через час\" or \"завтра утром\" from it and add three hours for Moscow time. content is laid out like your answers: Markdown and a file of this chat's folder on its own line as ![caption](/workspace/group/...); a file is checked now and read at delivery, so it must stay in place. A group reminder carries no buttons: write a link or a text to copy into content itself. Limit: no more than 30 active reminders for the whole chat. The chat's timezone is always Europe/Moscow. Create payload: {\"action\":\"create\",\"content\":\"Созвон по проекту\",\"firstRunAt\":\"2026-09-04T18:00:00+03:00\",\"recurrence\":null}. Recurrence: none is recurrence=null; a repeat is {\"unit\":\"daily\",\"interval\":1} with unit minutely, hourly, daily, weekly, monthly or yearly and interval 1-365. Update passes id and only the changed content, firstRunAt or recurrence; pause, resume and delete pass only action and id. One call works with exactly one reminder; take its id from the list. firstRunAt is always an ISO datetime with the Moscow offset +03:00: another offset is rejected. A delivered one-time reminder cannot change: create a new one.",
-      "inputSchema": {
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "type": "object",
-        "properties": {
-          "action": {
-            "type": "string",
-            "enum": [
-              "list",
-              "create",
-              "update",
-              "pause",
-              "resume",
-              "delete"
-            ]
-          },
-          "content": {
-            "type": "string"
-          },
-          "cursor": {
-            "type": "string",
-            "minLength": 1
-          },
-          "firstRunAt": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "limit": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 100
-          },
-          "recurrence": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "interval": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 365
-                  },
-                  "unit": {
-                    "type": "string",
-                    "enum": [
-                      "daily",
-                      "weekly",
-                      "monthly",
-                      "minutely",
-                      "hourly",
-                      "yearly"
-                    ]
-                  }
-                },
-                "required": [
-                  "interval",
-                  "unit"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "null"
-              }
-            ]
           }
         },
         "required": [
@@ -3098,13 +3098,13 @@
       "list_proactive_deliveries#4e1d8fd123ea",
       "list_telegram_attachments#5c882a91eb63",
       "load_skill#9558faff3444",
-      "manage_agent_schedule#5eb55f481e11",
+      "manage_agent_schedule#ceadfc27acd9",
       "manage_behavior_preference#8420a7ba962c",
       "manage_gmail_message#17a01edb1aba",
       "manage_google_workspace_connection#27759252afd4",
       "manage_memory#68234e0f72f8",
       "manage_memory_thread#5e28204b5f71",
-      "manage_reminder#19c7fb7b3984",
+      "manage_reminder#f1cdabf2bad7",
       "read_file#8dcb0d587406",
       "read_profile_view#ff9436b0f770",
       "remember#a2ec97d33f62",
@@ -3131,12 +3131,12 @@
       "list_proactive_deliveries#4e1d8fd123ea",
       "list_telegram_attachments#5c882a91eb63",
       "load_skill#9558faff3444",
-      "manage_agent_schedule#5eb55f481e11",
+      "manage_agent_schedule#ceadfc27acd9",
       "manage_gmail_message#17a01edb1aba",
       "manage_google_workspace_connection#27759252afd4",
       "manage_memory#68234e0f72f8",
       "manage_memory_thread#5e28204b5f71",
-      "manage_reminder#19c7fb7b3984",
+      "manage_reminder#f1cdabf2bad7",
       "read_file#8dcb0d587406",
       "read_profile_view#ff9436b0f770",
       "search_memories#9c2d2f0f666a",
@@ -3164,13 +3164,13 @@
       "inspect_workspace_image#f8721d09c37e",
       "list_proactive_deliveries#4e1d8fd123ea",
       "load_skill#9558faff3444",
-      "manage_agent_schedule#5eb55f481e11",
+      "manage_agent_schedule#ceadfc27acd9",
       "manage_behavior_preference#8420a7ba962c",
       "manage_gmail_message#17a01edb1aba",
       "manage_google_workspace_connection#27759252afd4",
       "manage_memory#68234e0f72f8",
       "manage_memory_thread#5e28204b5f71",
-      "manage_reminder#19c7fb7b3984",
+      "manage_reminder#f1cdabf2bad7",
       "manage_skill#e0460879fe08",
       "notification_settings#422982aaf1b2",
       "read_file#8dcb0d587406",
@@ -3198,12 +3198,12 @@
       "inspect_workspace_image#f8721d09c37e",
       "list_proactive_deliveries#4e1d8fd123ea",
       "load_skill#9558faff3444",
-      "manage_agent_schedule#5eb55f481e11",
+      "manage_agent_schedule#ceadfc27acd9",
       "manage_gmail_message#17a01edb1aba",
       "manage_google_workspace_connection#27759252afd4",
       "manage_memory#68234e0f72f8",
       "manage_memory_thread#5e28204b5f71",
-      "manage_reminder#19c7fb7b3984",
+      "manage_reminder#f1cdabf2bad7",
       "notification_settings#422982aaf1b2",
       "read_file#8dcb0d587406",
       "read_profile_view#ff9436b0f770",
@@ -3232,13 +3232,13 @@
       "inspect_workspace_image#f8721d09c37e",
       "list_proactive_deliveries#4e1d8fd123ea",
       "load_skill#9558faff3444",
-      "manage_agent_schedule#5eb55f481e11",
+      "manage_agent_schedule#ceadfc27acd9",
       "manage_behavior_preference#8420a7ba962c",
       "manage_gmail_message#17a01edb1aba",
       "manage_google_workspace_connection#27759252afd4",
       "manage_memory#68234e0f72f8",
       "manage_memory_thread#5e28204b5f71",
-      "manage_reminder#19c7fb7b3984",
+      "manage_reminder#f1cdabf2bad7",
       "manage_skill#e0460879fe08",
       "notification_settings#422982aaf1b2",
       "owner_settings#554428d2ae94",
@@ -3267,12 +3267,12 @@
       "inspect_workspace_image#f8721d09c37e",
       "list_proactive_deliveries#4e1d8fd123ea",
       "load_skill#9558faff3444",
-      "manage_agent_schedule#5eb55f481e11",
+      "manage_agent_schedule#ceadfc27acd9",
       "manage_gmail_message#17a01edb1aba",
       "manage_google_workspace_connection#27759252afd4",
       "manage_memory#68234e0f72f8",
       "manage_memory_thread#5e28204b5f71",
-      "manage_reminder#19c7fb7b3984",
+      "manage_reminder#f1cdabf2bad7",
       "notification_settings#422982aaf1b2",
       "owner_settings#6d34d5e9970c",
       "read_file#8dcb0d587406",

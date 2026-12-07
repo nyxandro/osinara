@@ -12,9 +12,11 @@ import { defineConnector } from "../../connectors/host/contract.js";
 vi.mock("../../connectors/installed.js", () => ({
   INSTALLED_CONNECTORS: [{
     declaration: defineConnector({
+      approvalConsequences: [],
       infra: { environment: [], nginxLocations: [], programs: [], volumes: [] },
       name: "clash",
       noticeKinds: [],
+      promptLines: {},
       routePaths: [],
       secretPatterns: [],
       tables: [],

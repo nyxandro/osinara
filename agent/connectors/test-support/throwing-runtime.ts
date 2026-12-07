@@ -7,5 +7,5 @@ const settings = (globalThis as { fixtureMissingSettings?: { mode: string } }).f
 const mode = settings!.mode;
 
 export function load(): ConnectorRuntime {
-  return { promptLines: { guest: mode } };
+  return { skillPreamble: mode };
 }

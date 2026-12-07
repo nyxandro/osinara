@@ -3,15 +3,24 @@
  * with a connector other than Google. It is never installed in production.
  *
  * Exports:
- * - `FIXTURE_DECLARATION`: its declaration.
+ * - `FIXTURE_DECLARATION`, `FIXTURE_CONSEQUENCE`: its declaration and the closing sentence of its card.
  * - `FIXTURE_CONNECTOR`: its line for an installed list in tests.
  */
 import { defineConnector, type InstalledConnector } from "../../host/contract.js";
 
+export const FIXTURE_CONSEQUENCE = "Тестовое действие будет выполнено один раз.";
+
 export const FIXTURE_DECLARATION = defineConnector({
+  approvalConsequences: [FIXTURE_CONSEQUENCE],
   infra: { environment: [], nginxLocations: [], programs: [], volumes: [] },
   name: "fixture",
   noticeKinds: [],
+  promptLines: {
+    family_group: "- Fixture service: `fixture_family`.",
+    guest: "- Fixture service for a guest: `fixture_member`.",
+    member: "- Fixture service: `fixture_member`.",
+    owner: "- Fixture service: `fixture_owner`, `fixture_member`.",
+  },
   routePaths: [{ method: "GET", path: "/v1/fixture/callback" }],
   secretPatterns: [/\bfixture-secret-[a-z0-9]{8}\b/u],
   tables: ["fixture_links"],

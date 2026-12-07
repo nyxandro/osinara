@@ -18,6 +18,7 @@ import type { TelegramInputRequest } from "../telegram-interface.js";
 // No card here changes a group automation unless it sets its own lookup. Skill changes have no
 // cards at all: they need no confirmation.
 const SKILL_DEPENDENCIES = {
+  connectorCards: new Map(),
   findApiKey: vi.fn(),
   findExternalSchedule: vi.fn(),
   findGuest: vi.fn(),

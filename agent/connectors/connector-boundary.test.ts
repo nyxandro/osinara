@@ -2,8 +2,8 @@
  * The boundary between the core and the connectors (#596).
  *
  * Constructs covered:
- * 1. The core reaches the connectors only through `loaded-connectors.ts` and the window `host/`; only the
- *    loader imports the installed list.
+ * 1. The core reaches the connectors only through `loaded-connectors.ts`, `declarations.ts` and the window
+ *    `host/`; only these two modules import the installed list.
  * 2. A connector's code imports only its own folder, the window and packages; a sandbox-runner profile
  *    and what it imports stay inside its folder.
  * 3. A connector's SQL names only its declared tables (and the CTEs of the same file); migrations are history
@@ -37,6 +37,9 @@ const PERMANENT_MENTIONS: Readonly<Record<string, string>> = {
   "agent/lib/telegram-content/telegram-content-description.ts": "`google_place_type` is a field of Telegram's venue",
 };
 const PENDING = JSON.parse(readFileSync(join(ROOT, CONNECTORS, "pending-core-mentions.json"), "utf8")) as { paths: string[] };
+
+// The modules of the connectors' folder the core may import: declarations as data, runtimes through the loader.
+const ENTRANCES = [`${CONNECTORS}/declarations.ts`, `${CONNECTORS}/loaded-connectors.ts`];
 
 // What reads the loaded connectors: reaching it from the window would make the loading wait for itself.
 const LOADER_READERS = [
@@ -111,14 +114,14 @@ describe("connector boundary", () => {
   it("1. lets the core reach connectors only through the loader and the window", () => {
     const crossings = core.flatMap((path) => imports(path)
       .filter(({ target }) => inConnectors(target))
-      .filter(({ target }) => target !== `${CONNECTORS}/loaded-connectors.ts` && !target.startsWith(`${CONNECTORS}/host/`))
+      .filter(({ target }) => !ENTRANCES.includes(target) && !target.startsWith(`${CONNECTORS}/host/`))
       // The core's tests exercise its slots with the test-only connectors; its code never reaches them.
       .filter(({ target }) => !(isTest(path) && target.startsWith(`${CONNECTORS}/test-support/`)))
       .map(({ target }) => `${path} -> ${target}`));
     const installedReaders = walk(CONNECTORS, isCode).filter((path) => !isTest(path))
       .filter((path) => imports(path).some(({ target }) => target === `${CONNECTORS}/installed.ts`));
     expect(crossings).toEqual([]);
-    expect(installedReaders).toEqual([`${CONNECTORS}/loaded-connectors.ts`]);
+    expect(installedReaders.sort()).toEqual([...ENTRANCES].sort());
   });
 
   it("2. keeps a connector's code inside its folder, the window and packages", async () => {
