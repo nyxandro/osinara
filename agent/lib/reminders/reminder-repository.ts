@@ -40,7 +40,7 @@ import {
   recordReminderOperation,
   requireReminderNotLeased,
 } from "./reminder-mutation.js";
-import { instantToLocal } from "../calendar-mirror/calendar-mirror-local-time.js";
+import { instantToLocal } from "../scheduling/wall-clock.js";
 import { applyTimezoneToReminders, type TimezoneApplication } from "./reminder-timezone-activation.js";
 import { lockPersonReminders } from "./reminder-timezone-wait-repository.js";
 import {

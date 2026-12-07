@@ -20,7 +20,7 @@ import { callTelegramApi } from "../../runtime/telegram/api.js";
 import type { JsonObject } from "../../runtime/json.js";
 
 import { TELEGRAM_API_REQUEST_TIMEOUT_MS } from "../../config.js";
-import { localParts } from "../calendar-mirror/calendar-mirror-local-time.js";
+import { localParts } from "../scheduling/wall-clock.js";
 import { database } from "../database.js";
 import { type ProactiveDeliveryInput, proactiveDeliveryRepository } from "../proactive-deliveries/proactive-delivery-repository.js";
 import { newReplyButtonToken, type ReplyButtonRows } from "../reply-buttons/reply-button-contract.js";

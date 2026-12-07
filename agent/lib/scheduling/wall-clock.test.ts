@@ -1,14 +1,14 @@
 /**
- * Wall-clock helpers of the calendar mirror.
+ * Wall-clock arithmetic.
  *
  * Constructs covered:
  * - Instants become local time in the reminder's zone, across a daylight-saving change.
  * - A «last day» or leap-day series starting on a shorter month or year gets the anchor the bot
- *   repeats from, so the bot's runs match Google's.
+ *   repeats from, so the bot's runs match an external calendar's.
  */
 import { describe, expect, it } from "vitest";
 
-import { instantToLocal, recurrenceAnchor, shiftForQuietHours } from "./calendar-mirror-local-time.js";
+import { instantToLocal, recurrenceAnchor } from "./wall-clock.js";
 
 describe("instantToLocal", () => {
   it("reads an instant in the reminder's zone", () => {
@@ -29,14 +29,5 @@ describe("recurrenceAnchor", () => {
     ["2027-02-15T09:00:00", { day: 15, month: 2, unit: "weekly" }, "2027-02-15T09:00:00"],
   ])("anchors %s with %o at %s", (start, anchor, expected) => {
     expect(recurrenceAnchor(start, anchor)).toBe(expected);
-  });
-});
-
-describe("shiftForQuietHours", () => {
-  it("leaves moments outside quiet hours alone", () => {
-    expect(shiftForQuietHours("2027-02-05T12:00:00", { end: "08:00:00", start: "23:00:00" }))
-      .toEqual({ crossedMidnight: false, local: "2027-02-05T12:00:00" });
-    expect(shiftForQuietHours("2027-02-05T08:00:00", { end: "08:00:00", start: "23:00:00" }))
-      .toEqual({ crossedMidnight: false, local: "2027-02-05T08:00:00" });
   });
 });

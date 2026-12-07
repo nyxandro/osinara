@@ -10,7 +10,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-import { instantToLocal } from "../calendar-mirror/calendar-mirror-local-time.js";
+import { instantToLocal } from "../scheduling/wall-clock.js";
 import { followupSchedule, localToInstant } from "./reminder-timezone-followup-schedule.js";
 
 const MOSCOW = "Europe/Moscow";

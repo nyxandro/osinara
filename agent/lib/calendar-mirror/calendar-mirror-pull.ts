@@ -17,7 +17,7 @@ import { CalendarCallError, type GoogleCalendarEvent } from "../google-workspace
 import type { MirrorCopyRow, MirrorReminderSource, PushedCopy } from "./calendar-mirror-contract.js";
 import { CALENDAR_MIRROR_EVENT_MINUTES, CALENDAR_MIRROR_PRIVATE_REMINDER } from "./calendar-mirror-config.js";
 import { MirrorCalendarRemoved, type MirrorCycleContext, type UnsupportedEditReason } from "./calendar-mirror-cycle-context.js";
-import { instantToLocal } from "./calendar-mirror-local-time.js";
+import { instantToLocal } from "../scheduling/wall-clock.js";
 import { HIDDEN_COPY_FINGERPRINT, projectReminderCopy } from "./calendar-mirror-projection.js";
 import { storeCopy } from "./calendar-mirror-push.js";
 import { parseGoogleRecurrence } from "./calendar-mirror-recurrence.js";

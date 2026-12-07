@@ -2,13 +2,14 @@
  * Wall-clock arithmetic on local date-times `YYYY-MM-DDTHH:MM:SS`.
  *
  * Exports:
- * - `shiftForQuietHours`: the local moment a reminder really goes out, as the dispatcher delays it.
+ * - `instantToLocal`: the wall-clock time of an instant in an IANA zone.
  * - `addLocalMinutes`, `addLocalDays`, `localParts`, `localWeekday`, `daysInMonth`, `formatLocal`.
+ * - `recurrenceAnchor`: the date a reminder series repeats from.
+ * - `LocalParts`, `Weekday`.
  *
- * The values carry no time zone: Google receives them with the reminder's IANA zone, and the bot's
- * own calendar recurrence is wall-clock too, so plain calendar arithmetic in UTC fields is exact.
+ * The values carry no time zone: a reminder's recurrence is wall-clock, and an external calendar receives
+ * them with the reminder's IANA zone, so plain calendar arithmetic in UTC fields is exact.
  */
-import type { QuietHours } from "./calendar-mirror-contract.js";
 
 const LOCAL_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/u;
 const WEEKDAYS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"] as const;
@@ -26,7 +27,7 @@ export interface LocalParts {
 
 export function localParts(local: string): LocalParts {
   const match = LOCAL_PATTERN.exec(local);
-  if (!match) throw new Error(`AGENT_CALENDAR_MIRROR_LOCAL_TIME_INVALID: ${local}`);
+  if (!match) throw new Error(`AGENT_WALL_CLOCK_INVALID: ${local}`);
   const [, year, month, day, hour, minute, second] = match.map(Number) as number[];
   return { day: day!, hour: hour!, minute: minute!, month: month!, second: second!, year: year! };
 }
@@ -107,23 +108,4 @@ export function recurrenceAnchor(startLocal: string, anchor: { day: number; mont
     return formatLocal({ ...start, day: 29, month: 2, year });
   }
   return startLocal;
-}
-
-/**
- * Delivery moment under quiet hours, mirroring `reminder-dispatch-repository.ts`: inside the window
- * the message waits for its end, on the next day when a window crossing midnight began that evening.
- */
-export function shiftForQuietHours(local: string, quiet: QuietHours | null): { crossedMidnight: boolean; local: string } {
-  if (quiet === null) return { crossedMidnight: false, local };
-  const time = local.slice(11);
-  const date = local.slice(0, 10);
-  const atEnd = `${date}T${quiet.end}`;
-  if (quiet.start < quiet.end) {
-    return time >= quiet.start && time < quiet.end
-      ? { crossedMidnight: false, local: atEnd }
-      : { crossedMidnight: false, local };
-  }
-  if (time >= quiet.start) return { crossedMidnight: true, local: addLocalDays(atEnd, 1) };
-  if (time < quiet.end) return { crossedMidnight: false, local: atEnd };
-  return { crossedMidnight: false, local };
 }

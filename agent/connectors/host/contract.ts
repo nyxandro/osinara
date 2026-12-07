@@ -21,6 +21,8 @@ import type { RuntimeRoute } from "../../runtime/server.js";
 import type { RuntimeSchedule } from "../../runtime/scheduler.js";
 import type { ConversationEnvironment } from "../../lib/conversation-environment.js";
 import type { ApprovalMessageInput } from "../../lib/telegram-hitl/approval-message.js";
+import type { ConnectorCaller } from "../../lib/connector-caller.js";
+import type { TurnPresence } from "../../lib/turn-presence.js";
 
 export const CONNECTOR_NAME_PATTERN = /^[a-z0-9]+$/u;
 
@@ -49,25 +51,8 @@ export interface ConnectorDeclaration {
   };
 }
 
-export type ConnectorPresence = "delegated" | "live" | "scenario";
-
-export interface ConnectorCaller {
-  readonly zone: ConversationEnvironment;
-  readonly role: "group" | "guest" | "member" | "owner";
-  readonly familyId: string;
-  readonly userId?: string;
-  readonly groupId?: string;
-  readonly workspaceIds: readonly string[];
-  readonly presence: ConnectorPresence;
-  readonly scenario?: { readonly runId: string; readonly scheduleId: string; readonly title: string };
-  readonly author?: {
-    readonly displayName: string;
-    readonly isFamilyOwner: boolean;
-    readonly telegramUserId: string;
-    readonly userId?: string;
-    readonly username?: string;
-  };
-}
+export type ConnectorPresence = TurnPresence;
+export type { ConnectorCaller };
 
 /** `owner`: the owner's private chat; `member`: a family member's (a guest sees it minus what the owner turned off). */
 export type ConnectorToolZone = "family_group" | "member" | "owner";

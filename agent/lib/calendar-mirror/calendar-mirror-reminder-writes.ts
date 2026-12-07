@@ -18,7 +18,7 @@ import type { ReminderStatus } from "../reminders/reminder-record.js";
 import { nextAnchoredOccurrence } from "../scheduling/next-occurrence.js";
 import type { CalendarMirrorActor, CalendarMirrorProfile, MirrorRecurrence } from "./calendar-mirror-contract.js";
 import { CALENDAR_MIRROR_ALL_DAY_REMINDER_TIME } from "./calendar-mirror-config.js";
-import { instantToLocal, recurrenceAnchor } from "./calendar-mirror-local-time.js";
+import { instantToLocal, recurrenceAnchor } from "../scheduling/wall-clock.js";
 
 const AUDIT_SOURCE = "google_calendar";
 

@@ -9,7 +9,7 @@
  */
 import { REMINDER_RECURRENCE_INTERVAL_MAX } from "../reminders/reminder-config.js";
 import type { MirrorRecurrence } from "./calendar-mirror-contract.js";
-import { localParts, localWeekday } from "./calendar-mirror-local-time.js";
+import { localParts, localWeekday } from "../scheduling/wall-clock.js";
 
 const MONTH_END_DAYS: Readonly<Record<number, string>> = {
   29: "28,29",

@@ -22,7 +22,8 @@ import {
   CALENDAR_MIRROR_PRIVATE_MARK,
   CALENDAR_MIRROR_PRIVATE_REMINDER,
 } from "./calendar-mirror-config.js";
-import { addLocalMinutes, localParts, shiftForQuietHours } from "./calendar-mirror-local-time.js";
+import { shiftForQuietHours } from "./calendar-mirror-quiet-hours.js";
+import { addLocalMinutes, localParts } from "../scheduling/wall-clock.js";
 import { reminderRecurrenceRule } from "./calendar-mirror-recurrence.js";
 import { copyTitle, reminderPlainText } from "./calendar-mirror-text.js";
 

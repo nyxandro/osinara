@@ -24,6 +24,8 @@ export const SANDBOX_RUNNER_BASE_URL = "http://sandbox-runner:8080";
 export const SESSION_INACTIVITY_DAYS = 30;
 export const SESSION_GROUP_ROTATION_LOCK_HASH_SEED = 3;
 export const FAMILY_SKILLS_LOCK_HASH_SEED = 4;
+// A connector's locks: the key carries the connector's name, so two connectors never share one.
+export const CONNECTOR_LOCK_HASH_SEED = 5;
 export const SESSION_RETENTION_LEASE_MS = 15 * 60 * 1_000;
 export const SESSION_RETENTION_DAYS = 1;
 export const SESSION_TASK_ABANDONED_DAYS = 7;
