@@ -40,6 +40,7 @@ export interface NoticeRecipient {
 export interface ConnectorNotice {
   /** The connector's name, for the log. */
   readonly connector: string;
+  /** One of the connector's `noticeKinds`; its migration adds the value to `proactive_delivery_source_kind`. */
   readonly kind: ProactiveDeliverySourceKind;
   /** The sender's name in the chat's history. */
   readonly title: string;

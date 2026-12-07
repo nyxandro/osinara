@@ -3,9 +3,10 @@
  *
  * Export:
  * - `load`: a static tool per zone, a tool shown only to a linked group, a card, a route, a schedule,
- *   a capture, a skill preamble and a service skill (its skills are in the folder). Which group is linked is set by tests through `setFixtureLinkedGroup`.
- * - `setFixtureLinkedGroup`, `FIXTURE_CAPTURED`, `FIXTURE_SKILL_PREAMBLE`: test hooks and the text put before
- *   its skills.
+ *   a capture, a reminder copy, a skill preamble and a service skill (its skills are in the folder). Which group
+ *   is linked is set by tests through `setFixtureLinkedGroup`.
+ * - `setFixtureLinkedGroup`, `setFixtureReminderCopy`, `FIXTURE_CAPTURED`, `FIXTURE_SKILL_PREAMBLE`: test hooks
+ *   and the text put before its skills.
  */
 import { z } from "zod";
 
@@ -14,12 +15,18 @@ import { defineTool } from "../../host/tools.js";
 import { FIXTURE_CONSEQUENCE } from "./connector.js";
 
 let linkedGroup: string | null | Error = null;
+let reminderCopy: string | Error = "fixture_will_show";
 export const FIXTURE_CAPTURED: string[] = [];
 export const FIXTURE_SKILL_PREAMBLE = "Fixture preamble: every fixture tool answers in one line.";
 
 /** `null` — no group is linked; an `Error` — the live check fails. */
 export function setFixtureLinkedGroup(value: string | null | Error): void {
   linkedGroup = value;
+}
+
+/** What the reminder copy slot answers; an `Error` — it fails. */
+export function setFixtureReminderCopy(value: string | Error): void {
+  reminderCopy = value;
 }
 
 const READ_VIEW = {
@@ -51,6 +58,10 @@ export function load(): ConnectorRuntime {
         if (caller.zone !== "external" || caller.groupId !== linkedGroup) return [];
         return [{ child: "read", definition: echo("fixture_linked"), name: "fixture_linked", privateQuestion: "read", readActions: ["read"], readView: READ_VIEW, scenario: true }];
       },
+    },
+    async reminderCopy() {
+      if (reminderCopy instanceof Error) throw reminderCopy;
+      return reminderCopy;
     },
     routes: [{ handle: async () => new Response("fixture"), method: "GET", path: "/v1/fixture/callback" }],
     schedules: [{ cron: "* * * * *", name: "fixture-poll", run: () => undefined }],

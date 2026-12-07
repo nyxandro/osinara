@@ -7,7 +7,7 @@
  * - `CopyWrite`: what is recorded after a copy was written to Google.
  */
 import { database } from "../database.js";
-import type { ReminderRecurrenceUnit, ReminderStatus } from "../reminders/reminder-record.js";
+import { listRemindersForExternalCopies } from "../reminders/reminder-external-changes.js";
 import type {
   CalendarMirrorProfile,
   MirrorCopyRow,
@@ -29,20 +29,6 @@ interface CopyRow {
   reminder_id: string | null;
   series_start_local: string | null;
   shown: boolean;
-}
-
-interface ReminderSourceRow {
-  anchor_local: string;
-  content: string;
-  due_local: string;
-  id: string;
-  quiet_end: string | null;
-  quiet_start: string | null;
-  recurrence_interval: number | null;
-  recurrence_unit: ReminderRecurrenceUnit | null;
-  status: ReminderStatus;
-  timezone: string;
-  updated_at: Date;
 }
 
 function toCopy(row: CopyRow): MirrorCopyRow {
@@ -76,36 +62,7 @@ export interface CopyWrite {
 export const calendarMirrorCopyStore = {
   /** The live reminders a profile mirrors: personal ones of its owner, or the family's. */
   async mirrorReminders(profile: CalendarMirrorProfile): Promise<MirrorReminderSource[]> {
-    const result = await database().query<ReminderSourceRow>(
-      `SELECT reminder.id, reminder.content, reminder.timezone, reminder.status::text AS status,
-              reminder.recurrence_unit::text AS recurrence_unit, reminder.recurrence_interval,
-              reminder.updated_at,
-              to_char(reminder.recurrence_anchor_local, ${LOCAL_FORMAT}) AS anchor_local,
-              to_char(reminder.due_at AT TIME ZONE reminder.timezone, ${LOCAL_FORMAT}) AS due_local,
-              to_char(settings.quiet_start, 'HH24:MI:SS') AS quiet_start,
-              to_char(settings.quiet_end, 'HH24:MI:SS') AS quiet_end
-       FROM reminders AS reminder
-       LEFT JOIN user_notification_settings AS settings ON settings.user_id = reminder.author_user_id
-       WHERE reminder.family_id = $1
-         AND reminder.status IN ('active', 'leased', 'paused', 'failed')
-         AND ((reminder.scope = 'personal' AND $2 = 'personal' AND reminder.owner_user_id = $3)
-           OR (reminder.scope = 'family' AND $2 = 'family'))
-       ORDER BY reminder.due_at, reminder.id`,
-      [profile.familyId, profile.scope, profile.ownerUserId],
-    );
-    return result.rows.map((row) => ({
-      anchorLocal: row.anchor_local,
-      content: row.content,
-      dueLocal: row.due_local,
-      id: row.id,
-      quiet: row.quiet_start && row.quiet_end ? { end: row.quiet_end, start: row.quiet_start } : null,
-      recurrence: row.recurrence_unit && row.recurrence_interval
-        ? { interval: row.recurrence_interval, unit: row.recurrence_unit }
-        : null,
-      status: row.status,
-      timezone: row.timezone,
-      updatedAt: row.updated_at,
-    }));
+    return await listRemindersForExternalCopies({ familyId: profile.familyId, ownerUserId: profile.ownerUserId, scope: profile.scope });
   },
 
   async copies(workspaceId: string): Promise<MirrorCopyRow[]> {
@@ -215,23 +172,17 @@ export const calendarMirrorCopyStore = {
    * refused. Frequent, paused and failed reminders have no copy and are not waiting.
    */
   async copyCounts(profile: CalendarMirrorProfile): Promise<{ failed: number; pending: number }> {
-    const result = await database().query<{ failed: string; pending: string }>(
-      `SELECT
-         (SELECT count(*) FROM reminders AS reminder
-          WHERE reminder.family_id = $1
-            AND ((reminder.scope = 'personal' AND $2 = 'personal' AND reminder.owner_user_id = $3)
-              OR (reminder.scope = 'family' AND $2 = 'family'))
-            AND reminder.status IN ('active', 'leased')
-            AND (reminder.recurrence_unit IS NULL OR reminder.recurrence_unit::text NOT IN ('minutely', 'hourly'))
-            AND NOT EXISTS (
-              SELECT 1 FROM calendar_mirror_copies AS copy
-              WHERE copy.reminder_id = reminder.id
-                AND ((copy.shown AND copy.fingerprint IS NOT NULL) OR copy.rejected_fingerprint IS NOT NULL)
-            )) AS pending,
-         (SELECT count(*) FROM calendar_mirror_copies
-          WHERE workspace_id = $4 AND kind = 'copy' AND rejected_fingerprint IS NOT NULL) AS failed`,
-      [profile.familyId, profile.scope, profile.ownerUserId, profile.workspaceId],
-    );
-    return { failed: Number(result.rows[0]!.failed), pending: Number(result.rows[0]!.pending) };
+    const [reminders, copies] = await Promise.all([
+      calendarMirrorCopyStore.mirrorReminders(profile),
+      calendarMirrorCopyStore.copies(profile.workspaceId),
+    ]);
+    const settled = new Set(copies
+      .filter((copy) => copy.reminderId !== null && ((copy.shown && copy.fingerprint !== null) || copy.rejectedFingerprint !== null))
+      .map((copy) => copy.reminderId));
+    const pending = reminders.filter((reminder) => (reminder.status === "active" || reminder.status === "leased")
+      && reminder.recurrence?.unit !== "minutely" && reminder.recurrence?.unit !== "hourly"
+      && !settled.has(reminder.id)).length;
+    const failed = copies.filter((copy) => copy.kind === "copy" && copy.rejectedFingerprint !== null).length;
+    return { failed, pending };
   },
 };

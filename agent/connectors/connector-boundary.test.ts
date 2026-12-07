@@ -34,6 +34,9 @@ const CONNECTOR_NAMES = /google|gws|calendar[-_]mirror|bitrix/iu;
 // Texts that name a connector for a reason other than the connector itself.
 const PERMANENT_MENTIONS: Readonly<Record<string, string>> = {
   "agent/lib/model-proxy.ts": "names Google as one of the outer hosts behind the proxy",
+  "agent/lib/reminders/reminder-timezone-activation.ts":
+    "reminders created from calendar events before #596 carry only `source: google_calendar` in the stored journal",
+  "agent/lib/reminders/reminder-timezone-wait.integration.test.ts": "proves the stored `source: google_calendar` mark is still read",
   "agent/lib/telegram-content/telegram-content-description.ts": "`google_place_type` is a field of Telegram's venue",
 };
 const PENDING = JSON.parse(readFileSync(join(ROOT, CONNECTORS, "pending-core-mentions.json"), "utf8")) as { paths: string[] };

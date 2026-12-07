@@ -14,7 +14,7 @@ export const FIXTURE_DECLARATION = defineConnector({
   approvalConsequences: [FIXTURE_CONSEQUENCE],
   infra: { environment: [], nginxLocations: [], programs: [], volumes: [] },
   name: "fixture",
-  noticeKinds: [],
+  noticeKinds: ["fixture_notice"],
   promptLines: {
     family_group: "- Fixture service: `fixture_family`.",
     guest: "- Fixture service for a guest: `fixture_member`.",

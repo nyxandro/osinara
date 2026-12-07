@@ -93,6 +93,7 @@ describe("loadConnectors", () => {
     vi.spyOn(console, "info").mockImplementation(() => undefined);
     const runtime = (): ConnectorRuntime => ({ tools: [{ ...tool, name: "shared_tool", zones: new Set(["owner"]) }] });
     const schedule = (): ConnectorRuntime => ({ schedules: [{ cron: "* * * * *", name: "poll", run: () => undefined }] });
+    const reminderCopy = (): ConnectorRuntime => ({ reminderCopy: async () => "shown" });
     const result = await loadConnectors([
       connector("first", runtime),
       connector("second", runtime),
@@ -101,10 +102,13 @@ describe("loadConnectors", () => {
       connector("first", () => ({})),
       connector("fifth", () => ({}), {}, SKILL_FOLDER),
       connector("sixth", () => ({}), {}, SKILL_FOLDER),
+      connector("seventh", reminderCopy),
+      connector("eighth", reminderCopy),
     ]);
-    expect(result.loaded.map(({ declaration }) => declaration.name)).toEqual(["first", "third", "fifth"]);
+    expect(result.loaded.map(({ declaration }) => declaration.name)).toEqual(["first", "third", "fifth", "seventh"]);
     expect(result.failed.map(({ declaration, reason }) => [declaration.name, reason])).toEqual([
       ["second", "name_conflict"], ["fourth", "name_conflict"], ["first", "name_conflict"], ["sixth", "name_conflict"],
+      ["eighth", "name_conflict"],
     ]);
   });
 

@@ -11,7 +11,8 @@
  * Google takes them together with a time zone, so no instant arithmetic is needed for a copy.
  */
 import type { FamilyRole } from "../family-access.js";
-import type { ReminderRecurrenceUnit, ReminderStatus } from "../reminders/reminder-record.js";
+import type { ReminderForExternalCopy } from "../reminders/reminder-external-changes.js";
+import type { ReminderRecurrence } from "../reminders/reminder-record.js";
 
 export type CalendarMirrorState =
   | "active"
@@ -47,33 +48,12 @@ export interface CalendarMirrorActor {
   userId: string;
 }
 
-export interface QuietHours {
-  /** `HH:MM:SS`, exclusive. */
-  end: string;
-  /** `HH:MM:SS`, inclusive; a window with start > end crosses midnight. */
-  start: string;
-}
+export type { QuietHours } from "../reminders/reminder-external-changes.js";
 
-export interface MirrorRecurrence {
-  interval: number;
-  unit: ReminderRecurrenceUnit;
-}
+export type MirrorRecurrence = ReminderRecurrence;
 
-export interface MirrorReminderSource {
-  /** Local anchor of the recurrence; equals the first run for a one-time reminder. */
-  anchorLocal: string;
-  /** The reminder text without its reply-button markup. */
-  content: string;
-  /** Local wall-clock time of the current scheduled run, before quiet hours. */
-  dueLocal: string;
-  id: string;
-  /** Quiet hours of the reminder's author, which delay its delivery. */
-  quiet: QuietHours | null;
-  recurrence: MirrorRecurrence | null;
-  status: ReminderStatus;
-  timezone: string;
-  updatedAt: Date;
-}
+/** The reminder fields a copy is computed from, as the reminders module gives them. */
+export type MirrorReminderSource = ReminderForExternalCopy;
 
 /** The calendar copy as the bot last wrote it, kept to tell what a person changed in Google. */
 export interface PushedCopy {

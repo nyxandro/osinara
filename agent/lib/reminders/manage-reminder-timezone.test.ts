@@ -16,7 +16,6 @@ const waits = vi.hoisted(() => ({ delete: vi.fn(), operationRecorded: vi.fn(), s
 vi.mock("./reminder-repository.js", () => ({ reminderRepository: repository }));
 vi.mock("./reminder-create.js", () => creation);
 vi.mock("./reminder-timezone-wait-repository.js", () => ({ timezoneWaitRepository: waits }));
-vi.mock("../calendar-mirror/calendar-mirror-outlook.js", () => ({ calendarCopyOutlook: vi.fn(async () => "no_google") }));
 const authorization = vi.hoisted(() => ({ current: { familyId: "family-1", telegramChatType: "private" } }));
 vi.mock("./reminder-context.js", () => ({ requireReminderAuthorization: vi.fn(() => authorization.current) }));
 

@@ -11,8 +11,9 @@
  *   its next occurrence. A family wait whose group is gone is missed too.
  * - When the zone being replaced was the agent's guess, the person's own reminders created since
  *   that guess keep their clock time in the corrected zone. Family reminders follow the family's
- *   clock, reminders that came from Google events keep the moment of the event, and a countdown is an
- *   exact moment, so none of them moves. A one-time reminder that the correction puts in the past is
+ *   clock, reminders that came from a calendar's events keep the moment of the event, and a countdown is
+ *   an exact moment, so none of them moves. A calendar's reminder is known by `time: 'event'` in its
+ *   creation record; ones created before #596 carry only `source: google_calendar`, kept as stored. A one-time reminder that the correction puts in the past is
  *   paused, not delivered at once. One being delivered at that second is left and logged.
  * - A person's zone is theirs in every family, so their waits in each family are set.
  */
@@ -166,7 +167,7 @@ async function shiftGuessedReminders(
          SELECT 1 FROM audit_events AS event
          WHERE event.family_id = reminder.family_id AND event.subject_id = reminder.id
            AND event.event_type = 'reminder.created'
-           AND (event.metadata ->> 'source' = 'google_calendar' OR event.metadata ->> 'time' = 'countdown')
+           AND (event.metadata ->> 'source' = 'google_calendar' OR event.metadata ->> 'time' IN ('countdown', 'event'))
        )
      RETURNING reminder.id, reminder.content, reminder.due_at, reminder.recurrence_unit`,
     [auth.familyId, auth.userId, guess.timezone, guess.setAt, timezone, now],

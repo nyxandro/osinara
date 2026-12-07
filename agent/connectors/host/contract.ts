@@ -27,6 +27,7 @@ import type { ConversationEnvironment } from "../../lib/conversation-environment
 import type { ApprovalMessageInput } from "../../lib/telegram-hitl/approval-message.js";
 import type { ConnectorCaller } from "../../lib/connector-caller.js";
 import type { TurnPresence } from "../../lib/turn-presence.js";
+import type { ReminderRecord } from "../../lib/reminders/reminder-record.js";
 
 export const CONNECTOR_NAME_PATTERN = /^[a-z0-9]+$/u;
 
@@ -132,10 +133,13 @@ export interface ConnectorRuntime {
   /** Handlers of `routePaths`, by `METHOD path`. */
   readonly routes?: readonly RuntimeRoute[];
   readonly schedules?: readonly RuntimeSchedule[];
-  /** Whether a written reminder shows in the person's external calendar; at most one connector has it. */
+  /**
+   * Whether a written reminder shows in the person's external calendar, as the value of `calendarCopy` in
+   * `manage_reminder`'s answer; at most one connector has it.
+   */
   readonly reminderCopy?: (
     auth: { readonly familyId: string; readonly userId: string },
-    reminder: { readonly recurrence: unknown; readonly scope: string; readonly status: string },
+    reminder: Pick<ReminderRecord, "recurrence" | "scope" | "status">,
   ) => Promise<string>;
 }
 
