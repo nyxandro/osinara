@@ -182,9 +182,12 @@ describe("osinara alert rules", () => {
   it("holds the scheduler heartbeat alerts longer than a release takes to report", () => {
     const blocks = alertBlocks("OsinaraSchedulerHeartbeatMissing");
 
-    // One per minute dispatcher, the core's four and the Google calendar mirror's (#596); all of them
-    // fire together, because all of them wait on the same restart.
-    expect(blocks.length, "one rule per dispatcher").toBe(5);
+    // One per minute dispatcher, the core's and each connector task's; which tasks those are is checked
+    // both ways in `connector-infrastructure.test.ts`. All of them fire together, because all of them
+    // wait on the same restart.
+    const schedules = blocks.map((block) => /^ +schedule: (\S+)$/mu.exec(block)?.[1]);
+    expect(blocks.length).toBeGreaterThanOrEqual(4);
+    expect(new Set(schedules).size, "one rule per dispatcher").toBe(blocks.length);
     for (const block of blocks) {
       const hold = holdMinutes(block);
       expect(hold, `rule fires on a single evaluation:\n${block}`).not.toBeNull();

@@ -15,9 +15,11 @@
  *   volumes are named `osinara-production-<key>`, which the backup and the installer rely on.
  * - Exact nginx locations, and `/opt/osinara/*` programs of the image.
  * - A connector's variables reach the agent service of both compose files.
- * - Each connector minute task has its heartbeat alert on the hub.
+ * - Heartbeat alerts on the hub: each core minute dispatcher and each connector task has exactly one,
+ *   and none is left watching a task that is gone.
  * - A mismatch names the file and the element: an unowned volume, a backup line a cut-out connector
- *   left behind, a task with no heartbeat rule.
+ *   left behind, a task with no heartbeat rule, a rule whose task was cut out.
+ * - With no connector installed every check still holds: an empty kind is not a failure.
  */
 import { readFileSync } from "node:fs";
 
@@ -84,18 +86,34 @@ function infrastructureMismatches(
   return mismatches;
 }
 
-/** The connector tasks that have no heartbeat alert, by name. */
-function tasksWithoutHeartbeat(tasks: readonly string[], metricRules: string): string[] {
-  const watched = new Set(metricRules
+/** The core's minute dispatchers the hub watches, each with what stops when it does. */
+const CORE_HEARTBEATS: Readonly<Record<string, string>> = {
+  "agent-schedule-check-dispatch": "monitors are no longer checked",
+  "agent-schedule-dispatch": "scheduled scenarios no longer start",
+  "memory-review-dispatch": "group memory review and incident delivery stop",
+  "reminder-dispatch": "reminders are no longer delivered",
+};
+
+/**
+ * Heartbeat rules compared with the tasks both ways: a task with no rule or with two, and a rule
+ * watching a task that neither the core nor an installed connector has.
+ */
+function heartbeatMismatches(tasks: readonly string[], metricRules: string): string[] {
+  const watched = metricRules
     .split(/^ *- alert: /mu)
     .filter((block) => block.startsWith("OsinaraSchedulerHeartbeatMissing\n"))
-    .flatMap((block) => {
+    .map((block) => {
       const query = /osinara_schedule_tick_1m\{schedule="([^"]+)"\}/u.exec(block)?.[1];
       const label = /^ +schedule: (\S+)$/mu.exec(block)?.[1];
       // A rule whose query and label name different tasks watches neither reliably.
-      return query !== undefined && query === label ? [query] : [];
-    }));
-  return tasks.filter((task) => !watched.has(task));
+      return query !== undefined && query === label ? query : `unreadable rule (${query ?? "?"} / ${label ?? "?"})`;
+    });
+  const expected = [...Object.keys(CORE_HEARTBEATS), ...tasks];
+  const count = (task: string) => watched.filter((name) => name === task).length;
+  return [
+    ...expected.filter((task) => count(task) !== 1).map((task) => `task "${task}" has ${count(task)} heartbeat rules instead of 1`),
+    ...[...new Set(watched)].filter((name) => !expected.includes(name)).map((name) => `heartbeat rule "${name}" watches no task of the core or of an installed connector`),
+  ];
 }
 
 /** The block of one service, up to the next service at the same indentation. */
@@ -224,17 +242,27 @@ describe("comparing a set with its owners", () => {
     ]);
   });
 
-  it("names a connector task that has no heartbeat alert", () => {
-    const rules = [
-      "      - alert: OsinaraSchedulerHeartbeatMissing",
-      "        expr: >-",
-      '          absent_over_time(osinara_schedule_tick_1m{schedule="reminder-dispatch"}[5m])',
-      "        labels:",
-      "          schedule: reminder-dispatch",
-      "",
-    ].join("\n");
+  /** Heartbeat rules for the given task names, as the metric rules file writes them. */
+  const heartbeatRules = (tasks: readonly string[]) => tasks.map((task) => [
+    "      - alert: OsinaraSchedulerHeartbeatMissing",
+    "        expr: >-",
+    `          absent_over_time(osinara_schedule_tick_1m{schedule="${task}"}[5m])`,
+    "        labels:",
+    `          schedule: ${task}`,
+    "",
+  ].join("\n")).join("\n");
+  const CORE_TASKS = Object.keys(CORE_HEARTBEATS);
 
-    expect(tasksWithoutHeartbeat(["reminder-dispatch", "fixture-poll"], rules)).toEqual(["fixture-poll"]);
+  it("names a connector task that has no heartbeat alert", () => {
+    expect(heartbeatMismatches(["fixture-poll"], heartbeatRules(CORE_TASKS))).toEqual([
+      'task "fixture-poll" has 0 heartbeat rules instead of 1',
+    ]);
+  });
+
+  it("names a heartbeat rule left behind by a cut-out connector", () => {
+    expect(heartbeatMismatches([], heartbeatRules([...CORE_TASKS, "calendar-mirror"]))).toEqual([
+      'heartbeat rule "calendar-mirror" watches no task of the core or of an installed connector',
+    ]);
   });
 });
 
@@ -269,11 +297,11 @@ describe("the repository's infrastructure", () => {
     }
   });
 
-  it("watches each connector minute task with a heartbeat alert", () => {
+  it("watches each core dispatcher and each connector task with exactly one heartbeat alert", () => {
+    // A failed connector's tasks are unknown here, and its rule would read as left behind.
     expect(FAILED_CONNECTORS).toEqual([]);
     const tasks = LOADED_CONNECTORS.flatMap((connector) => (connector.runtime.schedules ?? []).map((schedule) => schedule.name));
 
-    expect(tasks.length).toBeGreaterThan(0);
-    expect(tasksWithoutHeartbeat(tasks, read("infra/monitoring/rules/metrics/osinara.yaml"))).toEqual([]);
+    expect(heartbeatMismatches(tasks, read("infra/monitoring/rules/metrics/osinara.yaml"))).toEqual([]);
   });
 });

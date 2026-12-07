@@ -28,7 +28,6 @@ describe("connector runner profiles", () => {
   const profiles = Object.entries(CONNECTOR_RUNNER_PROFILES);
 
   it("keeps every program inside the folder the sandbox hides", () => {
-    expect(profiles.length).toBeGreaterThan(0);
     expect(profiles.filter(([, profile]) => !profile.binary.startsWith(`${CONNECTOR_PROGRAM_FOLDER}/`)))
       .toEqual([]);
   });
