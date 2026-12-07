@@ -11,14 +11,14 @@
  * default: it could set up a daily scenario carrying a page's task, edit or delete memory, reset
  * the conversation. A list of what it may do keeps a new tool off it until someone decides
  * otherwise. Changes outside the sandbox stay with the root, which talks to the person and reads
- * the child's result first. Google Workspace stays for reading only, see `google-workspace-live-turn.ts`.
+ * the child's result first. A connector decides itself whether a child holds its tool (`child` in its
+ * runtime), and such a tool refuses changes outside a live turn.
  *
  * - `SUBAGENT_TOOL_ACTIONS`: tools a child holds only for reading (#457 folded their separate list
  *   tools into them): it sees them with these actions alone, and any other action is refused.
  */
 export const SUBAGENT_TOOL_NAMES: ReadonlySet<string> = new Set([
   "bash",
-  "execute_google_workspace",
   "get_current_time",
   "get_memory_source",
   "glob",

@@ -133,7 +133,7 @@ export const replyButtonRepository = {
 
   /**
    * A reminder's buttons for one delivery: its text is known before the message is sent. A service
-   * notice of the bot (the Google Calendar mirror) goes the same way without a reminder.
+   * notice of the bot (a connector's message, #596) goes the same way without a reminder.
    */
   async stageForReminder(input: ReplyButtonTarget & {
     buttons: ReplyButtonRows;

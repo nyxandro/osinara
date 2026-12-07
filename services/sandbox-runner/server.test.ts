@@ -4,7 +4,7 @@
  * Constructs covered:
  * - Health and validated session creation routes.
  * - Fail-closed rejection before the Docker engine boundary.
- * - Process, isolated GWS execution, and disposable session removal delegation.
+ * - Process, isolated connector execution, and disposable session removal delegation.
  */
 import type { AddressInfo } from "node:net";
 
@@ -218,7 +218,7 @@ describe("sandbox runner HTTP server", () => {
       body: JSON.stringify({
         accessToken: "access-secret",
         argv: ["list"],
-        profile: "../google",
+        profile: "../fixture",
         timeoutMs: 60_000,
         workspaceId: WORKSPACE_ID,
       }),

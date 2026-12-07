@@ -156,7 +156,7 @@ describe("owner_settings", () => {
     };
 
     expect(ownerSettingsCardAction(action)).toEqual({ ...action, input: { action: "update_policy" }, toolName: "manage_telegram_group" });
-    const other = { ...action, toolName: "execute_google_workspace" };
+    const other = { ...action, toolName: "manage_reminder" };
     expect(ownerSettingsCardAction(other)).toBe(other);
   });
 

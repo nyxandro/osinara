@@ -3,7 +3,7 @@
  *
  * Constructs covered:
  * - Scoped workspace mounts and exactly one active persistent tool environment.
- * - Native Bash never receives the Google credential profile or gws execution boundary.
+ * - Native Bash never receives a connector's token variable; connector containers are removed on shutdown.
  * - Public-only proxy egress for trusted sessions.
  * - Network-less, tool-less external-group containers.
  * - Resource, capability, and privilege restrictions.
@@ -23,6 +23,7 @@ import {
   createDockerSandboxEngine,
 } from "./docker-sandbox-engine.js";
 import { sandboxRequestHash } from "./docker-sandbox-lifecycle.js";
+import { CONNECTOR_RUNNER_PROFILES, connectorExecutionLabels } from "./connector-profiles.js";
 
 const PERSONAL_WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
 const FAMILY_WORKSPACE_ID = "22222222-2222-4222-8222-222222222222";
@@ -31,6 +32,13 @@ const AGENT_SESSION_ID = "wrun_01JZ8K4R0W6G73VTHX9NF2QABC";
 const SANDBOX_SESSION_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const EMPTY_SEED_DIGEST = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const temporaryRoots: string[] = [];
+const CONNECTOR_TOKEN_VARIABLES = Object.values(CONNECTOR_RUNNER_PROFILES).map(({ tokenVariable }) => tokenVariable);
+
+/** A connector's token belongs to its one-shot container only; model-controlled Bash never sees one. */
+function expectNoConnectorToken(environment: readonly string[] | undefined): void {
+  expect(CONNECTOR_TOKEN_VARIABLES.length).toBeGreaterThan(0);
+  for (const variable of CONNECTOR_TOKEN_VARIABLES) expect((environment ?? []).join("\n")).not.toContain(variable);
+}
 
 const runtime = {
   egressNetwork: "osinara_sandbox-egress",
@@ -47,7 +55,7 @@ afterEach(async () => {
 });
 
 describe("buildSandboxContainerOptions", () => {
-  it("keeps family files visible in private chat without exposing Google credentials", () => {
+  it("keeps family files visible in private chat without exposing a connector token", () => {
     const options = buildSandboxContainerOptions(runtime, {
       access: "trusted",
       ownNetwork: false,
@@ -109,13 +117,11 @@ describe("buildSandboxContainerOptions", () => {
       // The image's own packages, such as `docx` for the docx skill, resolve after the scope's.
       "NODE_PATH=/tools/personal/npm/lib/node_modules:/opt/sandbox-tools/node_modules",
     ]));
-    expect(options.Env).not.toEqual(expect.arrayContaining([
-      expect.stringContaining("GOOGLE_WORKSPACE_CLI_CREDENTIALS_FILE"),
-      expect.stringContaining("/tools/family"),
-    ]));
+    expect(options.Env).not.toEqual(expect.arrayContaining([expect.stringContaining("/tools/family")]));
+    expectNoConnectorToken(options.Env);
   });
 
-  it("mounts only the family tool environment without Google credentials", () => {
+  it("mounts only the family tool environment without a connector token", () => {
     const options = buildSandboxContainerOptions(runtime, {
       access: "trusted",
       ownNetwork: false,
@@ -141,9 +147,7 @@ describe("buildSandboxContainerOptions", () => {
       "HOME=/tools/family/home",
       "NPM_CONFIG_PREFIX=/tools/family/npm",
     ]));
-    expect(options.Env).not.toEqual(expect.arrayContaining([
-      expect.stringContaining("GOOGLE_WORKSPACE_CLI_CREDENTIALS_FILE"),
-    ]));
+    expectNoConnectorToken(options.Env);
   });
 
   it("gives an external group no tools volume and no network", () => {
@@ -166,7 +170,7 @@ describe("buildSandboxContainerOptions", () => {
     ]);
     // Each fragment is an independent trust-boundary violation; a combined subset check is weaker.
     for (const forbiddenEnvironmentFragment of [
-      "GOOGLE_WORKSPACE_CLI_CREDENTIALS_FILE",
+      ...CONNECTOR_TOKEN_VARIABLES,
       "NODE_EXTRA_CA_CERTS=",
       "NODE_USE_ENV_PROXY=",
       "PROXY=",
@@ -197,7 +201,8 @@ describe("buildSandboxContainerOptions", () => {
     ]);
     expect(options.Env).toContain("HOME=/tools/group/home");
     expect(options.Env).toContain("AGENT_BROWSER_PROXY=http://sandbox-egress-proxy:3128");
-    expect(options.Env?.join("\n")).not.toMatch(/\/tools\/(personal|family)|GOOGLE_WORKSPACE_CLI_TOKEN/u);
+    expect(options.Env?.join("\n")).not.toMatch(/\/tools\/(personal|family)/u);
+    expectNoConnectorToken(options.Env);
     expect(() => buildSandboxContainerOptions(runtime, request)).toThrow("AGENT_SANDBOX_GROUP_NETWORK_REQUIRED");
   });
 
@@ -437,7 +442,8 @@ describe("buildSandboxContainerOptions", () => {
   it("removes compute on session and runner shutdown", async () => {
     const removeSession = vi.fn(async () => undefined);
     const removeOrphan = vi.fn(async () => undefined);
-    const removeGoogleWorkspaceOrphan = vi.fn(async () => undefined);
+    const removeConnectorOrphan = vi.fn(async () => undefined);
+    const [connectorLabel] = connectorExecutionLabels();
     const sessionContainer = {
       inspect: vi.fn(async () => ({ Config: { Labels: {} }, State: { Running: true } })),
       remove: removeSession,
@@ -446,8 +452,8 @@ describe("buildSandboxContainerOptions", () => {
       getContainer: vi.fn((id: string) =>
         id === "shutdown-orphan"
           ? { remove: removeOrphan }
-          : id === "gws-orphan"
-          ? { remove: removeGoogleWorkspaceOrphan }
+          : id === "connector-orphan"
+          ? { remove: removeConnectorOrphan }
           : sessionContainer
       ),
       listNetworks: vi.fn(async () => []),
@@ -458,8 +464,8 @@ describe("buildSandboxContainerOptions", () => {
           State: "exited",
         },
         {
-          Id: "gws-orphan",
-          Labels: { "dev.osinara.google-workspace-execution": "true" },
+          Id: "connector-orphan",
+          Labels: { [connectorLabel!]: "true" },
           State: "exited",
         },
       ]),
@@ -478,7 +484,7 @@ describe("buildSandboxContainerOptions", () => {
 
     expect(removeSession).toHaveBeenCalledWith({ force: true, v: true });
     expect(removeOrphan).toHaveBeenCalledWith({ force: true, v: true });
-    expect(removeGoogleWorkspaceOrphan).toHaveBeenCalledWith({ force: true, v: true });
+    expect(removeConnectorOrphan).toHaveBeenCalledWith({ force: true, v: true });
   });
 
   it("keeps repeated shutdown idempotent when another handle removed the container", async () => {

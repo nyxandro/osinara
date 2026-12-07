@@ -8,7 +8,7 @@
  * - `connectorExecutionLabels`: the labels that mark connector containers, for cleanup.
  */
 import type { ConnectorRunnerProfile } from "../../agent/connectors/host/contract.js";
-import { runnerProfile as google } from "../../agent/lib/google-workspace/google-workspace-runner-profile.js";
+import { runnerProfile as google } from "../../agent/connectors/google/runner-profile.js";
 
 export const CONNECTOR_RUNNER_PROFILES: Readonly<Record<string, ConnectorRunnerProfile>> = {
   google,

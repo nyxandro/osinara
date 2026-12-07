@@ -109,7 +109,7 @@ describe("parseCreateSandboxRequest", () => {
 
   it("rejects seed files outside sandbox data roots", () => {
     const seedFiles = [
-      { contentBase64: "c2VjcmV0", path: "/credentials/google-workspace/credentials.json" },
+      { contentBase64: "c2VjcmV0", path: "/credentials/connector/credentials.json" },
     ];
     expect(() => parseCreateSandboxRequest({
       access: "restricted",

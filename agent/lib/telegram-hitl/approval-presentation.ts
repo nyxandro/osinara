@@ -28,15 +28,10 @@ import {
   type TelegramInputRequest,
 } from "../telegram-interface.js";
 import {
-  GOOGLE_WORKSPACE_CONSEQUENCE,
   PROFILE_PROJECTION_ENABLE_CONSEQUENCE, PROFILE_PROJECTION_DISABLE_CONSEQUENCE,
   GROUP_TOOLS_BASH_CONSEQUENCE, GROUP_TOOLS_NO_BASH_CONSEQUENCE,
 } from "./approval-consequences.js";
-import {
-  approvalFact,
-  buildApprovalMessage,
-  googleWorkspaceFacts,
-} from "./approval-message.js";
+import { approvalFact, buildApprovalMessage } from "./approval-message.js";
 import {
   EXTERNAL_SCHEDULE_ACTION_LABELS,
   externalScheduleFacts,
@@ -178,17 +173,6 @@ function cardPresenter(dependencies: ApprovalPresentationDependencies): Telegram
           key: await dependencies.findApiKey(String(input.name), ctx),
           target: input.target,
           telegramChatId: input.telegramChatId,
-        }),
-      };
-    }
-    if (request.action.toolName === "execute_google_workspace") {
-      // Only a command that opens the user's data to other people still asks for the button.
-      return {
-        ...localized,
-        prompt: buildApprovalMessage({
-          actionLabel: "открытие доступа к данным Google",
-          consequence: GOOGLE_WORKSPACE_CONSEQUENCE,
-          facts: googleWorkspaceFacts(request.action.input),
         }),
       };
     }

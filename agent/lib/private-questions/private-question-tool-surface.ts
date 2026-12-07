@@ -8,8 +8,9 @@
  * Key constructs:
  * - Built from the surface the group would get for an ordinary turn, so a right the group lacks is lacking
  *   here too, and a right revoked mid-turn leaves the next step.
- * - Memory and threads are offered as reading views only. No file, command, skill, delegation, Google,
- *   voice, place, poll, memory write or note change: what the shared chat holds is changed only aloud.
+ * - Memory and threads are offered as reading views only. No file, command, skill, delegation, voice,
+ *   place, poll, memory write or note change: what the shared chat holds is changed only aloud. A connector's
+ *   tool comes only as the reading view its connector offers for a private question.
  * - Reminders stay, because a reminder is meant to be public (owner's decision, 2026-11-06); a private turn
  *   changes, pauses or removes only reminders its asker set, so nobody can quietly cancel someone else's.
  */

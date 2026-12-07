@@ -33,14 +33,19 @@ const CONNECTOR_NAMES = /google|gws|calendar[-_]mirror|bitrix/iu;
 
 // Texts that name a connector for a reason other than the connector itself.
 const PERMANENT_MENTIONS: Readonly<Record<string, string>> = {
+  "agent/lib/memory-upgrade-ledger.integration.test.ts": "lists the migrations applied before the memory upgrade by their file names, which are history",
   "agent/lib/model-proxy.ts": "names Google as one of the outer hosts behind the proxy",
   "agent/lib/reminders/reminder-timezone-activation.ts":
     "reminders created from calendar events before #596 carry only `source: google_calendar` in the stored journal",
   "agent/lib/reminders/reminder-timezone-wait.integration.test.ts": "proves the stored `source: google_calendar` mark is still read",
   "agent/lib/telegram-content/telegram-content-description.ts": "`google_place_type` is a field of Telegram's venue",
+  "scripts/provider-installer/production-host-operations.ts":
+    "lists the production Docker volumes, a connector's among them; the infrastructure test checks them against the declarations",
+  "services/sandbox-egress-proxy/public-dns-resolver.test.ts": "uses a Google host as an example of an outer address",
+  "services/sandbox-egress-proxy/server-logging.test.ts": "uses a Google host as an example of an outer address",
+  "services/sandbox-egress-proxy/server-site-meter.test.ts": "uses a Google host as an example of an outer address",
   "services/sandbox-runner/connector-profiles.ts": "lists the connectors' runner profiles, one line each",
 };
-const PENDING = JSON.parse(readFileSync(join(ROOT, CONNECTORS, "pending-core-mentions.json"), "utf8")) as { paths: string[] };
 
 // The modules of the connectors' folder the core may import: declarations as data, runtimes through the loader.
 const ENTRANCES = [`${CONNECTORS}/declarations.ts`, `${CONNECTORS}/loaded-connectors.ts`];
@@ -179,15 +184,10 @@ describe("connector boundary", () => {
       ...walk("agent", (path) => path.endsWith(".md")).filter((path) => !inConnectors(path)),
       ...walk("config/service-skills", () => true),
     ];
-    const pendingPrefixes = PENDING.paths.filter((path) => path.endsWith("/"));
-    const pending = new Set(PENDING.paths.filter((path) => !path.endsWith("/")));
     const naming = scope.filter((path) => CONNECTOR_NAMES.test(readFileSync(join(ROOT, path), "utf8")));
-    const unexplained = naming.filter((path) => PERMANENT_MENTIONS[path] === undefined && !pending.has(path)
-      && !pendingPrefixes.some((prefix) => path.startsWith(prefix)));
-    // A pending entry that no longer names a connector must leave the list, so the list only shrinks.
-    const stale = PENDING.paths.filter((path) => path.endsWith("/")
-      ? !naming.some((named) => named.startsWith(path))
-      : !naming.includes(path));
+    const unexplained = naming.filter((path) => PERMANENT_MENTIONS[path] === undefined);
+    // An exception whose file no longer names a connector leaves the list, so it never hides a new mention.
+    const stale = Object.keys(PERMANENT_MENTIONS).filter((path) => !naming.includes(path));
     expect(unexplained).toEqual([]);
     expect(stale).toEqual([]);
   });

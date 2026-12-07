@@ -2,8 +2,7 @@
  * Consequence wording shared by approval composition and settlement.
  *
  * Exports:
- * - `DEFAULT_CONSEQUENCE`, `GOOGLE_WORKSPACE_CONSEQUENCE`, the group policy sentences and the API
- *   key grant sentence.
+ * - `DEFAULT_CONSEQUENCE`, the group policy sentences and the API key grant sentence.
  * - `allApprovalConsequences`: every sentence a settled prompt may need stripped, the installed connectors'
  *   declared ones included.
  *
@@ -22,9 +21,6 @@ export const PROFILE_PROJECTION_ENABLE_CONSEQUENCE =
 export const PROFILE_PROJECTION_DISABLE_CONSEQUENCE =
   "Перенос будет отключён до следующего включения владельцем. Групповые факты больше не будут подбираться в личные профили по этой настройке. Факты в памяти группы и ранее отправленные ответы не удаляются.";
 
-export const GOOGLE_WORKSPACE_CONSEQUENCE =
-  "Команда будет выполнена один раз в текущем профиле. Автоматического повтора при ошибке не будет.";
-
 export const GROUP_TOOLS_BASH_CONSEQUENCE =
   "Права группы будут заменены указанным списком. Bash позволяет выполнять команды и менять файлы группы; доступ к публичным сайтам идёт через защищённый шлюз. Личные файлы и авторизации не передаются. Текущие процессы группы будут остановлены.";
 export const GROUP_TOOLS_NO_BASH_CONSEQUENCE =
@@ -38,7 +34,6 @@ export function allApprovalConsequences(): string[] {
     DEFAULT_CONSEQUENCE,
     PROFILE_PROJECTION_ENABLE_CONSEQUENCE,
     PROFILE_PROJECTION_DISABLE_CONSEQUENCE,
-    GOOGLE_WORKSPACE_CONSEQUENCE,
     GROUP_TOOLS_BASH_CONSEQUENCE, GROUP_TOOLS_NO_BASH_CONSEQUENCE,
     API_KEY_GRANT_CONSEQUENCE,
     ...CONNECTOR_DECLARATIONS.flatMap((declaration) => declaration.approvalConsequences),

@@ -50,6 +50,8 @@ vi.mock("./memory-context.js", () => ({
 vi.mock("./memory-repository.js", () => ({
   memoryRepository: { delete: toolCalls.deleteMemory, update: toolCalls.updateMemory },
 }));
+// The core's tools alone: a connector's calendar copy of a reminder is covered by `reminders/reminder-copy.test.ts`.
+vi.mock("../connectors/installed.js", () => ({ INSTALLED_CONNECTORS: [] }));
 vi.mock("./reminders/reminder-context.js", () => ({
   requireReminderAuthorization: vi.fn(() => ({
     familyId: "family-1",

@@ -15,7 +15,6 @@ import { join } from "node:path";
 import { defineSkill, type SkillDefinition } from "../../runtime/skills/definition.js";
 import { isSkillServiceFile, validateSkillPackage, type SkillPackageFile } from "../../runtime/skills/package-validation.js";
 import { AppError } from "../app-error.js";
-import { GOOGLE_WORKSPACE_EXECUTION_GUIDE } from "../google-workspace/google-workspace-skill-instructions.js";
 import { BUILT_IN_SKILL_SOURCES, type BuiltInSkillSource, type GroupSafeSkillName } from "./group-skill-catalog.js";
 
 /** A packaged skill's files under `catalogRoot/name`, service files skipped, symbolic links refused. */
@@ -40,8 +39,7 @@ export function readSkillPackageFiles(catalogRoot: string, name: string): SkillP
 
 function loadSkill(name: string, source: BuiltInSkillSource): SkillDefinition {
   const validated = validateSkillPackage({ expectedName: name, files: readSkillPackageFiles(source.root, name), limits: null });
-  const preamble = name.startsWith("gws-") ? GOOGLE_WORKSPACE_EXECUTION_GUIDE : source.preamble;
-  const markdown = preamble === null ? validated.markdown : `${preamble}\n\n${validated.markdown}`;
+  const markdown = source.preamble === null ? validated.markdown : `${source.preamble}\n\n${validated.markdown}`;
   return defineSkill({
     description: validated.description,
     files: Object.fromEntries(validated.files.map((file) => [file.path, file.content])),

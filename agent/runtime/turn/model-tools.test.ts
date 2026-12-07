@@ -12,6 +12,7 @@ vi.mock("../../lib/widgets/widget-config.js", async (importOriginal) => ({
   TELEGRAM_WIDGETS_AVAILABLE: true,
 }));
 
+import { LOADED_CONNECTORS } from "../../connectors/loaded-connectors.js";
 import { buildModeToolSurface } from "../../lib/tool-policy/mode-tool-surface.js";
 import { defineTool, type ToolDefinition } from "../tool.js";
 import * as builtIns from "../tools/defaults.js";
@@ -69,9 +70,7 @@ describe("step tool order", () => {
 // Changed on purpose after the reference requests were recorded (stage 7, family skills): a new tool, and a
 // group skill list that also names the family's own skills. Owner-approved network access added its tool
 // on 20.10.2026; on 26.10.2026 monitors added the check of `manage_agent_schedule`, and reply buttons
-// written in a reminder's `content` changed `manage_reminder`. On 28.10.2026 Google Workspace changes
-// stopped waiting for the owner's button, except those that open data to others, and scenario runs
-// started only reading Google. On 29–31.10.2026 rare procedures moved into service skills: these
+// written in a reminder's `content` changed `manage_reminder`. On 29–31.10.2026 rare procedures moved into service skills: these
 // descriptions say which skill to load, keep the call contract and drop rules stated elsewhere. On
 // 01.11.2026 the agent learnt to send a place and a poll, and the owner got `manage_api_keys` for
 // API keys that skills in sandboxes use without seeing them. On 04.11.2026 it learnt to send a contact card,
@@ -80,8 +79,8 @@ describe("step tool order", () => {
 // reminder learnt to wait for the person's timezone (#451): `get_current_time` gives the UTC date without a zone.
 // On 06.11.2026 a private chat learnt to send and update Telegram widgets (#468).
 const CHANGED_AFTER_RECORDING = new Set([
-  "execute_google_workspace", "export_memory", "get_current_time", "manage_agent_schedule", "manage_behavior_preference",
-  "manage_gmail_message", "manage_google_workspace_connection", "manage_memory", "manage_memory_thread",
+  "export_memory", "get_current_time", "manage_agent_schedule", "manage_behavior_preference",
+  "manage_memory", "manage_memory_thread",
   "manage_reminder", "remember", "manage_skill", "notification_settings", "owner_settings", "search_memories",
   "send_contact", "send_location", "send_poll", "send_voice_message", "send_widget", "update_widget", "web_search",
   // Arrived after the recording: background tasks (#519, 17.11.2026).
@@ -96,13 +95,16 @@ const REMOVED_AFTER_RECORDING = new Set([
   "manage_family_invitation", "manage_network_access", "manage_profile_projection", "manage_telegram_group",
 ]);
 
+// A connector's tools (#596) are checked with the connector; the requests were recorded while one was in the core.
+const CONNECTOR_TOOLS = new Set(LOADED_CONNECTORS.flatMap(({ runtime }) => (runtime.tools ?? []).map(({ name }) => name)));
+
 describe("model-facing tool definitions", () => {
   it("reach the model exactly as the reference requests carry the application tools of a private chat", async () => {
     const surface = buildModeToolSurface({ environment: "private", owner: true, scheduledRun: false }) as Record<string, ToolDefinition>;
     const recorded = new Map((await recordedTools("private-first")).map((tool) => [tool.name, tool]));
     // Built-in tools move into the runtime in stage 4; their definitions are compared there.
     const application = Object.fromEntries(Object.entries(surface).filter(([name]) =>
-      !(BUILT_IN_TOOL_ORDER as readonly string[]).includes(name) && !["agent", "glob", "grep"].includes(name)));
+      !(BUILT_IN_TOOL_ORDER as readonly string[]).includes(name) && !["agent", "glob", "grep"].includes(name) && !CONNECTOR_TOOLS.has(name)));
 
     const sent = await providerTools(toModelToolSet(orderStepTools(application)));
 

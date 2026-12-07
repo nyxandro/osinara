@@ -24,6 +24,8 @@ vi.mock("./reminder-timezone-wait-repository.js", () => ({
   timezoneWaitRepository: { operationRecorded: vi.fn(async () => false), scopeOf: vi.fn(async () => null) },
 }));
 vi.mock("./reminder-context.js", () => ({ requireReminderAuthorization: vi.fn(() => ({ familyId: "family-1" })) }));
+// The reminder tool alone: the calendar copy a connector adds is covered by `reminder-copy.test.ts`.
+vi.mock("../../connectors/installed.js", () => ({ INSTALLED_CONNECTORS: [] }));
 
 const { default: manageReminder } = await import("../tools/manage_reminder.js");
 

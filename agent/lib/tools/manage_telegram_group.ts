@@ -336,7 +336,7 @@ export default withCallExamples(defineTool({
         availableSafeSkills: skillNames,
         skillRequirements: Object.fromEntries(skillNames.map((name) => [name, {
           tools: skillNeedsBash(catalog, name) ? ["bash"] : [],
-          ...(name.startsWith("gws-") || skillNeedsConnection(name) ? { connectionRequired: true, externalConnectionAvailable: false } : {}),
+          ...(skillNeedsConnection(name) ? { connectionRequired: true, externalConnectionAvailable: false } : {}),
         }])),
         groups: groups.map((group) => {
           if (group.type === "family_private") {

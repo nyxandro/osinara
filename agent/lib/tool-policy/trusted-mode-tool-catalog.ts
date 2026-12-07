@@ -14,7 +14,6 @@
 import type { ToolDefinition } from "../../runtime/tool.js";
 
 import backgroundTask from "../tools/background_task.js";
-import executeGoogleWorkspace from "../tools/execute_google_workspace.js";
 import exportMemory from "../tools/export_memory.js";
 import getCurrentTime from "../tools/get_current_time.js";
 import getMemorySource from "../tools/get_memory_source.js";
@@ -25,8 +24,6 @@ import listProactiveDeliveries from "../tools/list_proactive_deliveries.js";
 import listTelegramAttachments from "../tools/list_telegram_attachments.js";
 import manageAgentSchedule from "../tools/manage_agent_schedule.js";
 import manageBehaviorPreference from "../tools/manage_behavior_preference.js";
-import manageGoogleWorkspaceConnection from "../tools/manage_google_workspace_connection.js";
-import manageGmailMessage from "../tools/manage_gmail_message.js";
 import manageMemory from "../tools/manage_memory.js";
 import manageMemoryThread from "../tools/manage_memory_thread.js";
 import manageReminder from "../tools/manage_reminder.js";
@@ -58,7 +55,6 @@ export const TRUSTED_MODE_TOOLS: ToolMap = {
   web_search: conversationWebSearch as AnyToolDefinition,
   // Refuses outside a live turn of a private chat or a family group (#519); listed here for the cache.
   background_task: backgroundTask as unknown as AnyToolDefinition,
-  execute_google_workspace: executeGoogleWorkspace as unknown as AnyToolDefinition,
   get_current_time: getCurrentTime as unknown as AnyToolDefinition,
   // Without image input every call would fail, so the descriptor is not offered at all.
   ...(MODEL_VISION_AVAILABLE
@@ -67,8 +63,6 @@ export const TRUSTED_MODE_TOOLS: ToolMap = {
   list_proactive_deliveries: listProactiveDeliveries as unknown as AnyToolDefinition,
   manage_agent_schedule: manageAgentSchedule as unknown as AnyToolDefinition,
   manage_behavior_preference: manageBehaviorPreference as unknown as AnyToolDefinition,
-  manage_google_workspace_connection: manageGoogleWorkspaceConnection as unknown as AnyToolDefinition,
-  manage_gmail_message: manageGmailMessage as unknown as AnyToolDefinition,
   manage_memory: manageMemory as unknown as AnyToolDefinition,
   manage_memory_thread: manageMemoryThread as unknown as AnyToolDefinition,
   manage_reminder: manageReminder as unknown as AnyToolDefinition,

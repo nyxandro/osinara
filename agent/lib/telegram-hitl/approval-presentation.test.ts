@@ -4,7 +4,6 @@
  * Constructs covered:
  * - Group policy approvals name the exact proposed mode and the executable dependencies.
  * - The prompt explains the exact consequence before a decision is requested.
- * - A Google Workspace access grant exposes the complete exact argv.
  * - An API key grant names the stored key, its service and the live group title, not model words.
  * - A card about a guest names them from their record, with their @username or, without one, their
  *   Telegram ID, so two guests with one name stay apart; a call naming a guest otherwise gets no card (#479).
@@ -203,47 +202,6 @@ describe("Telegram approval presentation", () => {
       expect(result.prompt).toContain("-100123");
       expect(result.prompt).not.toContain("No permission changes");
     }
-  });
-
-  it("shows every material argument of a Google Workspace access grant", async () => {
-    const present = createTelegramApprovalPresenter({ ...SKILL_DEPENDENCIES,
-      findProfileProjectionGroup,
-      findGroupTitle,
-    });
-    const argv = [
-      "gmail",
-      "users",
-      "settings",
-      "updateAutoForwarding",
-      "--params",
-      '{"userId":"me"}',
-      "--json",
-      '{"enabled":true,"emailAddress":"someone@example.com","disposition":"leaveInInbox"}',
-    ];
-
-    const result = await present({
-      action: {
-        callId: "call-gws",
-        input: { argv },
-        kind: "tool-call",
-        toolName: "execute_google_workspace",
-      },
-      kind: "tool-approval" as const,
-      options: [
-        { id: "approve", label: "Yes", style: "primary" },
-        { id: "cancel", label: "No", style: "default" },
-      ],
-      prompt: "Approve tool call",
-      requestId: "request-gws",
-    }, context());
-
-    // Каждый материальный аргумент по-прежнему виден, но читаемыми строками, а не дампом массива.
-    expect(result.prompt).toContain("Подтверждение: открытие доступа к данным Google.");
-    expect(result.prompt).toContain("Сервис: Gmail");
-    expect(result.prompt).toContain("Команда: users settings updateAutoForwarding");
-    expect(result.prompt).toContain(`Точная команда: ${argv.join(" ")}`);
-    expect(result.prompt).not.toContain(JSON.stringify(argv, null, 2));
-    expect(result.prompt).toContain("будет выполнена один раз");
   });
 
 });

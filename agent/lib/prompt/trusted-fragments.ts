@@ -131,7 +131,6 @@ export function trustedRouteRules(
       "- Ready text at a time is a reminder, work at a time is a scenario, waiting for an outside event is a wake-up: load `schedules` before setting any of them.",
       "- An answer by voice, only on request: load `voice-replies`, then `send_voice_message`.",
       "- A PDF, DOCX or XLSX file: the `pdf`, `docx` or `xlsx` skill first; other files of the workspace: `glob`, `grep`, `read_file`.",
-      "- Mail, calendar, documents and contacts in Google: `execute_google_workspace`. Changes in Google Workspace (mail, calendar, documents, files, contacts), including sending and deleting, are carried out on an explicit request without additional confirmation. A scenario run only reads Google Workspace: before creating one that needs a Google change, tell the person it will only report what to do.",
       ...connectorRouteLines(reader),
       "- How to talk or work in this chat, or what it must keep in view: the chat notes, `manage_behavior_preference`.",
       ...routes,

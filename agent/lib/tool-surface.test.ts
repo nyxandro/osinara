@@ -19,7 +19,6 @@ const AGENT_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 const EXPECTED_TOOL_MODULES = [
   "background_task.ts",
-  "execute_google_workspace.ts",
   "export_memory.ts",
   "get_current_time.ts",
   "get_memory_source.ts",
@@ -33,8 +32,6 @@ const EXPECTED_TOOL_MODULES = [
   "manage_behavior_preference.ts",
   "manage_external_group_schedule.ts",
   "manage_family_invitation.ts",
-  "manage_gmail_message.ts",
-  "manage_google_workspace_connection.ts",
   "manage_guest_access.ts",
   "manage_memory.ts",
   "manage_memory_thread.ts",

@@ -6,8 +6,14 @@
  * - Profile labels are distinct and never a sandbox label, so cleanup tells the two kinds apart.
  * - A profile's token variable never overrides the runner's own environment.
  * - An unknown profile is named with a stable code.
+ * - The list holds exactly the installed connectors that have a `runner-profile.ts`, each under its own name.
  */
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { describe, expect, it } from "vitest";
+
+import { CONNECTOR_DECLARATIONS } from "../../agent/connectors/declarations.js";
 
 import {
   CONNECTOR_RUNNER_PROFILES,
@@ -35,6 +41,17 @@ describe("connector runner profiles", () => {
 
   it("never lets a token variable replace the runner's environment", () => {
     expect(profiles.filter(([, profile]) => RUNNER_ENVIRONMENT.includes(profile.tokenVariable))).toEqual([]);
+  });
+
+  it("lists exactly the installed connectors that bring a runner profile", async () => {
+    // A connector's folder is `agent/connectors/<name>`, as the boundary test holds.
+    const profileFile = (name: string) => resolve("agent/connectors", name, "runner-profile.ts");
+    const withProfile = CONNECTOR_DECLARATIONS.map(({ name }) => name).filter((name) => existsSync(profileFile(name)));
+    expect(Object.keys(CONNECTOR_RUNNER_PROFILES).sort()).toEqual(withProfile.sort());
+    for (const name of withProfile) {
+      const module = await import(profileFile(name)) as { runnerProfile: unknown };
+      expect(CONNECTOR_RUNNER_PROFILES[name]).toBe(module.runnerProfile);
+    }
   });
 
   it("names a profile the runner does not have", () => {
