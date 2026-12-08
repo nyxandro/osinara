@@ -2,8 +2,8 @@
  * A guest's tools (#471): a family member's private-chat set, less what the owner turned off for this guest.
  *
  * Exports:
- * - `guestToolCatalog`: every tool name a guest's chat can carry, live or in a scheduled run; the owner turns
- *   tools off by these names.
+ * - `guestToolCatalog`: every tool name a guest's chat can carry, live or in a scheduled run, connectors'
+ *   included; the owner turns tools off by these names.
  * - `guestToolSurface`: the surface cut by the policy, each tool re-checking the policy when it runs, so a tool
  *   the owner turned off while a confirmation button waited does not run after the press.
  *
@@ -11,6 +11,7 @@
  */
 import type { ToolDefinition } from "../../runtime/tool.js";
 import { ModelFacingError, normalizeModelFacingError } from "../model-facing-error.js";
+import { CONNECTOR_TOOL_SLOTS } from "../tool-policy/connector-tool-surface.js";
 import { buildModeToolSurface } from "../tool-policy/mode-tool-surface.js";
 import type { SessionGuest } from "./guest-policy.js";
 import { loadGuestAccessPolicy } from "./guest-repository.js";
@@ -22,6 +23,8 @@ export function guestToolCatalog(): readonly string[] {
   return [...new Set([
     ...Object.keys(buildModeToolSurface({ environment: "private", owner: false })),
     ...Object.keys(buildModeToolSurface({ environment: "private", owner: false, scheduledRun: true })),
+    // A connector's tools shown only with a live link may reach a guest's chat too.
+    ...CONNECTOR_TOOL_SLOTS.dynamicNames,
   ])].sort();
 }
 

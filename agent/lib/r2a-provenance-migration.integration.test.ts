@@ -9,11 +9,12 @@
  * - Timeline pruning nulls only the live FK while bounded provenance metadata survives.
  * - Telegram group erasure cascades conversations, participants, group claims, evidence, and batches.
  */
-import { readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
+import { migrationFiles } from "../../scripts/migration-files.js";
 import { closeDatabase, database } from "./database.js";
 
 const describeWithDatabase = process.env.RUN_DATABASE_INTEGRATION_TESTS === "true"
@@ -23,11 +24,9 @@ const TEST_SCHEMA = "test_r2a_provenance_migration";
 const MIGRATION_NAME = "051_r2a_provenance_extraction_foundation.sql";
 
 async function applyMigrationsBefore051(client: import("pg").PoolClient): Promise<void> {
-  const names = (await readdir(resolve("migrations")))
-    .filter((name) => name.endsWith(".sql") && name < MIGRATION_NAME)
-    .sort();
-  for (const name of names) {
-    await client.query(await readFile(resolve("migrations", name), "utf8"));
+  const files = migrationFiles(process.cwd()).filter(({ name }) => name < MIGRATION_NAME);
+  for (const { path } of files) {
+    await client.query(await readFile(path, "utf8"));
   }
 }
 

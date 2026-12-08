@@ -6,11 +6,12 @@
  * - Composite relation/conflict foreign keys reject cross-scope trust-zone links.
  * - Conflict refs are opaque and consolidation jobs have durable provider/terminal state.
  */
-import { readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
+import { migrationFiles } from "../../scripts/migration-files.js";
 import { closeDatabase, database } from "./database.js";
 
 const describeWithDatabase = process.env.RUN_DATABASE_INTEGRATION_TESTS === "true"
@@ -20,11 +21,9 @@ const TEST_SCHEMA = "test_r4_r5_consolidation_migration";
 const MIGRATION_NAME = "053_r4_r5_claim_consolidation.sql";
 
 async function applyEarlierMigrations(client: import("pg").PoolClient): Promise<void> {
-  const names = (await readdir(resolve("migrations")))
-    .filter((name) => name.endsWith(".sql") && name < MIGRATION_NAME)
-    .sort();
-  for (const name of names) {
-    await client.query(await readFile(resolve("migrations", name), "utf8"));
+  const files = migrationFiles(process.cwd()).filter(({ name }) => name < MIGRATION_NAME);
+  for (const { path } of files) {
+    await client.query(await readFile(path, "utf8"));
   }
 }
 

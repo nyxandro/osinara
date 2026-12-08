@@ -4,7 +4,8 @@
  * Exports:
  * - `TrustedScope`: the closed set of trusted write scopes a fragment may be built for.
  * - `trustedWorkspaceRules`, `trustedCredentialRules`: sandbox and secret-handling rules.
- * - `trustedRouteRules`: which tool or skill a kind of request goes to, first in the mode block.
+ * - `trustedRouteRules`: which tool or skill a kind of request goes to, first in the mode block; the
+ *   connectors' lines for this reader stand among the core's.
  * - `trustedScheduleRules`: telling reminders, scenarios and wake-ups apart and when to reach for
  *   each; how to set them up lives in the service skill `schedules`.
  * - `officeDocumentRules`: office document handling, with the PDF page route only under vision.
@@ -14,7 +15,9 @@
  * Every scope-dependent phrase comes from a fixed table keyed by the closed union, so the two
  * trusted zones share one source of truth instead of two drifting profile literals.
  */
+import type { ConnectorPromptReader } from "../../connectors/host/contract.js";
 import { SANDBOX_API_KEY_USAGE } from "./api-key-fragments.js";
+import { connectorRouteLines } from "./connector-route-lines.js";
 import { SANDBOX_PACKAGE_RULES } from "./sandbox-package-fragments.js";
 
 export type TrustedScope = "family" | "personal";
@@ -95,8 +98,8 @@ If the user asks about a previously delivered notification that is not in the cu
 
 // The owner's private chat carries the owner's administration; another member's private chat does not,
 // so its route names only where that lives.
-const ROUTE_LINES: Readonly<Record<"family" | "guest" | "member" | "owner", readonly string[]>> = {
-  family: [
+const ROUTE_LINES: Readonly<Record<ConnectorPromptReader, readonly string[]>> = {
+  family_group: [
     "- Earlier messages of this group: `list_group_history`.",
   ],
   // A guest (#471) has no family, no groups and none of the owner's settings.
@@ -116,9 +119,10 @@ const ROUTE_LINES: Readonly<Record<"family" | "guest" | "member" | "owner", read
 export function trustedRouteRules(
   chat: { readonly scope: "family" } | { readonly guest: boolean; readonly owner: boolean; readonly scope: "personal" },
 ): string {
-  const routes = chat.scope === "family"
-    ? ROUTE_LINES.family
-    : ROUTE_LINES[chat.owner ? "owner" : chat.guest ? "guest" : "member"];
+  const reader: ConnectorPromptReader = chat.scope === "family"
+    ? "family_group"
+    : chat.owner ? "owner" : chat.guest ? "guest" : "member";
+  const routes = ROUTE_LINES[reader];
   return [
     "## Where to go",
     [
@@ -127,7 +131,7 @@ export function trustedRouteRules(
       "- Ready text at a time is a reminder, work at a time is a scenario, waiting for an outside event is a wake-up: load `schedules` before setting any of them.",
       "- An answer by voice, only on request: load `voice-replies`, then `send_voice_message`.",
       "- A PDF, DOCX or XLSX file: the `pdf`, `docx` or `xlsx` skill first; other files of the workspace: `glob`, `grep`, `read_file`.",
-      "- Mail, calendar, documents and contacts in Google: `execute_google_workspace`.",
+      ...connectorRouteLines(reader),
       "- How to talk or work in this chat, or what it must keep in view: the chat notes, `manage_behavior_preference`.",
       ...routes,
       "- Work of several tool steps (research, several pages, a site or service to try, files to generate or convert): `agent`, as the delegation rules say.",

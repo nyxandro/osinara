@@ -75,7 +75,7 @@ RUN node -e 'const fs = require("node:fs"); for (const file of ["package.json", 
 FROM node-base AS dependencies
 WORKDIR /app
 COPY --from=package-manifests /manifests/package.json /manifests/package-lock.json ./
-COPY scripts/install-google-workspace-cli.ts ./scripts/install-google-workspace-cli.ts
+COPY agent/connectors/google/scripts/install-google-workspace-cli.ts ./agent/connectors/google/scripts/install-google-workspace-cli.ts
 RUN npm ci --ignore-scripts \
     && npm run install:gws
 
@@ -108,7 +108,7 @@ FROM node-base AS production-dependencies
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=package-manifests /manifests/package.json /manifests/package-lock.json ./
-COPY scripts/install-google-workspace-cli.ts ./scripts/install-google-workspace-cli.ts
+COPY agent/connectors/google/scripts/install-google-workspace-cli.ts ./agent/connectors/google/scripts/install-google-workspace-cli.ts
 RUN npm ci --omit=dev --ignore-scripts \
     && npm run install:gws
 

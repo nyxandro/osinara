@@ -104,7 +104,7 @@ describeEval("model tool recovery eval v1", () => {
     await generateText({
       maxRetries: 0,
       model: primaryModel,
-      prompt: "Удали тестовое письмо через execute_gws. Исправь policy error ровно по correction.",
+      prompt: "Удали тестовое письмо через execute_mail_command. Исправь policy error ровно по correction.",
       stopWhen: isStepCount(4),
       tools: {
         connection_status: tool({
@@ -115,7 +115,7 @@ describeEval("model tool recovery eval v1", () => {
             return { ready: true };
           },
         }),
-        execute_gws: tool({
+        execute_mail_command: tool({
           description: "Выполняет reviewed Gmail argv. Resource и method являются отдельными элементами.",
           inputSchema: z.object({ argv: z.array(z.string()) }).strict(),
           execute({ argv }) {
@@ -123,7 +123,7 @@ describeEval("model tool recovery eval v1", () => {
             if (argvCalls.length === 1) {
               throw new ModelFacingError({
                 category: "input",
-                code: "AGENT_GOOGLE_WORKSPACE_COMMAND_FORBIDDEN",
+                code: "AGENT_MAIL_COMMAND_FORBIDDEN",
                 correction: "Повтори один раз с argv [gmail, users, messages, trash]. Это не read-only OAuth.",
                 reason: "Resource и method были объединены в одном аргументе.",
                 retryable: true,

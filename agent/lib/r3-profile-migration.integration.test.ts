@@ -6,11 +6,12 @@
  * - Group, subject, profile-view, notice, and approval references are opaque and constrained.
  * - Chat-local participant subjects cannot cross conversations and group deletion cascades R3 state.
  */
-import { readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
+import { migrationFiles } from "../../scripts/migration-files.js";
 import { closeDatabase, database } from "./database.js";
 
 const describeWithDatabase = process.env.RUN_DATABASE_INTEGRATION_TESTS === "true"
@@ -20,11 +21,9 @@ const TEST_SCHEMA = "test_r3_profile_migration";
 const MIGRATION_NAME = "052_r3_verified_profiles.sql";
 
 async function applyMigrationsBefore052(client: import("pg").PoolClient): Promise<void> {
-  const names = (await readdir(resolve("migrations")))
-    .filter((name) => name.endsWith(".sql") && name < MIGRATION_NAME)
-    .sort();
-  for (const name of names) {
-    await client.query(await readFile(resolve("migrations", name), "utf8"));
+  const files = migrationFiles(process.cwd()).filter(({ name }) => name < MIGRATION_NAME);
+  for (const { path } of files) {
+    await client.query(await readFile(path, "utf8"));
   }
 }
 

@@ -2,13 +2,31 @@
  * Safe model context for prior proactive Telegram deliveries.
  *
  * Exports:
- * - `ProactiveDeliveryRecord`: normalized delivery projection used by context and tools.
+ * - `ProactiveDeliverySourceKind`, `ProactiveDeliveryRecord`: what wrote a delivery, and the normalized
+ *   delivery projection used by context and tools.
+ * - `deliverySourceKindOf`: a stored kind as the model sees it.
  * - `formatProactiveDeliveryContext`: bounded JSON serialization with non-instruction semantics.
+ *
+ * Kinds are the core's and those installed connectors declare in `noticeKinds` (#596). A stored kind nobody
+ * declares now, written by a connector since removed, stays in the database and reads as an ordinary bot
+ * message, without a kind.
  */
+import { CONNECTOR_DECLARATIONS } from "../../connectors/declarations.js";
 import { escapeUntrustedContextJson } from "../untrusted-context-json.js";
 
-/** `calendar_mirror_notice`: a message about the reminders' Google Calendar, e.g. lost access. */
-export type ProactiveDeliverySourceKind = "agent_schedule" | "calendar_mirror_notice" | "reminder" | "reminder_timezone_followup";
+const CORE_SOURCE_KINDS = ["agent_schedule", "reminder", "reminder_timezone_followup"] as const;
+
+/** One of the core's kinds, or one a connector's declaration names (`noticeKinds`). */
+export type ProactiveDeliverySourceKind = (typeof CORE_SOURCE_KINDS)[number] | (string & {});
+
+const KNOWN_SOURCE_KINDS: ReadonlySet<string> = new Set([
+  ...CORE_SOURCE_KINDS,
+  ...CONNECTOR_DECLARATIONS.flatMap((declaration) => declaration.noticeKinds),
+]);
+
+export function deliverySourceKindOf(stored: string): ProactiveDeliverySourceKind | null {
+  return KNOWN_SOURCE_KINDS.has(stored) ? stored : null;
+}
 
 export interface ProactiveDeliveryRecord {
   content: string;
@@ -16,7 +34,8 @@ export interface ProactiveDeliveryRecord {
   deliveryId: string;
   scheduledFor: string;
   sourceId: string;
-  sourceKind: ProactiveDeliverySourceKind;
+  /** Null for an ordinary bot message: a kind nobody installed declares now. */
+  sourceKind: ProactiveDeliverySourceKind | null;
   title: string | null;
 }
 
@@ -24,7 +43,7 @@ interface ModelDelivery {
   content: string;
   deliveredAt: string;
   scheduledFor: string;
-  sourceKind: ProactiveDeliverySourceKind;
+  sourceKind?: ProactiveDeliverySourceKind;
   title: string | null;
   truncated?: true;
 }
@@ -77,7 +96,7 @@ export function formatProactiveDeliveryContext(
     content: entry.content,
     deliveredAt: entry.deliveredAt,
     scheduledFor: entry.scheduledFor,
-    sourceKind: entry.sourceKind,
+    ...(entry.sourceKind === null ? {} : { sourceKind: entry.sourceKind }),
     title: entry.title,
   }));
 

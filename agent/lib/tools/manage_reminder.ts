@@ -11,8 +11,8 @@
  *   the reminder keeps its text and its buttons apart, and new content brings its own buttons.
  * - Files shown in `content` are checked when it is written, against the chat the reminder reaches:
  *   it goes out later without the model, which could no longer fix them.
- * - A written reminder reports `calendarCopy`: whether it appears in the person's Google Calendar by
- *   itself, or why not, so the model never creates a second event for it.
+ * - With a connected calendar (a connector's `reminderCopy` slot), a written reminder reports `calendarCopy`:
+ *   whether it appears there by itself, or why not, so the model never creates a second event for it.
  * - The first run is named exactly one way (#451): an exact moment with the zone, the clock time the
  *   person said, or a countdown. A clock time without the person's zone becomes a wait that is set
  *   by itself once the zone is saved; changing or cancelling it goes through the same actions.
@@ -21,13 +21,13 @@ import { defineTool } from "../../runtime/tool.js";
 import { z } from "zod";
 
 import { AppError } from "../app-error.js";
-import { calendarCopyOutlook } from "../calendar-mirror/calendar-mirror-outlook.js";
 import {
   REMINDER_CONTENT_MAX_LENGTH,
   REMINDER_LIST_DEFAULT_LIMIT,
   REMINDER_LIST_MAX_LIMIT,
   REMINDER_RECURRENCE_INTERVAL_MAX,
 } from "../reminders/reminder-config.js";
+import { reminderCopyField } from "../reminders/reminder-copy.js";
 import { requireReminderAuthorization } from "../reminders/reminder-context.js";
 import { reminderWriterRights, requireReminderContent } from "../reminders/reminder-files.js";
 import { REMINDER_RECURRENCE_UNITS, type ReminderRecurrence } from "../reminders/reminder-record.js";
@@ -265,7 +265,7 @@ const TOOL_DESCRIPTION = [
   "List shows the person's upcoming and paused personal and family reminders page by page, nearest first: {\"action\":\"list\"}; the result is {items,nextCursor,awaiting}, and a not-null nextCursor goes back unchanged as cursor for the next page; awaiting, on the first page only, lists reminders that wait for the person's timezone and are set once notification_settings saves it. Delivered ones are not listed: look for them in list_proactive_deliveries with sourceKind:\"reminder\".",
   "content is read at the moment of delivery: no words like \"завтра\" or \"через час\", name the event time by the clock.",
   "Not an agent schedule: for future work with research or a report use manage_agent_schedule.",
-  "The result's calendarCopy says whether the reminder appears in the person's Google Calendar by itself (will_appear) or why not; never create a separate calendar event for a reminder.",
+  "When the result has calendarCopy, it says whether the reminder appears in the person's connected calendar by itself (will_appear) or why not; never create a separate calendar event for a reminder.",
   "content is laid out like your answers, Markdown, reply buttons and a workspace file on its own line as ![caption](/workspace/...) included; a file is checked now and read at delivery, so it must stay in place.",
   "Name the first run exactly one way: firstRunAt with timezone when the person's zone is set; localFirstRun, the clock time the person said as YYYY-MM-DDTHH:MM without a zone, when it is not; firstRunInMinutes for a countdown such as «через 20 минут».",
   "Without the person's zone a localFirstRun returns status awaiting_timezone: the reminder waits and is set by itself once the zone is saved; a countdown is set at once, alone or repeating by minutes or hours.",
@@ -321,7 +321,7 @@ export default withCallExamples(defineTool({
           : AWAITING_NEXT_STEP_IN_GROUP;
         return { ...outcome.awaiting, nextStep };
       }
-      return { ...outcome.reminder, calendarCopy: await calendarCopyOutlook(authorization, outcome.reminder) };
+      return { ...outcome.reminder, ...await reminderCopyField(authorization, outcome.reminder) };
     }
     const targetId = parsed.action === "update" ? parsed.values.id : parsed.id;
     const waitScope = await timezoneWaitRepository.scopeOf(authorization, targetId);
@@ -365,14 +365,14 @@ export default withCallExamples(defineTool({
         ...values,
         operationKey: ctx.callId,
       });
-      return { ...updated, calendarCopy: await calendarCopyOutlook(authorization, updated) };
+      return { ...updated, ...await reminderCopyField(authorization, updated) };
     }
     if (parsed.action === "pause" || parsed.action === "resume") {
       const switched = await reminderRepository.update(authorization, parsed.id, {
         enabled: parsed.action === "resume",
         operationKey: ctx.callId,
       });
-      return { ...switched, calendarCopy: await calendarCopyOutlook(authorization, switched) };
+      return { ...switched, ...await reminderCopyField(authorization, switched) };
     }
 
     return {

@@ -15,16 +15,20 @@
  *    channel (Telegram delivers, the memory review only records how its turn ended).
  * 3. Recovery: turns an earlier process left running continue from the journal, and what it left
  *    unreported (a card not shown, an end not reported) is reported.
- * 4. The HTTP server: the Telegram webhook, the internal drain the ingress worker calls, the Google
- *    OAuth callback, the internal API key usage route the egress proxy calls and the health check.
+ * 4. The HTTP server: the Telegram webhook, the internal drain the ingress worker calls, the internal
+ *    API key usage route the egress proxy calls and the health check; then connectors' addresses, and a
+ *    page saying the service is down on those of a failed one.
  * 5. Background tasks (#519): their own dispatcher, outside the deploy admission; their questions and
  *    outcomes reach the chat on the wake-up slot.
  * 6. The minute scheduler: reminders and approval timeouts, scheduled runs, memory review, the
- *    software update check, the reminders' Google Calendar, and recovery again for turns whose
- *    start a deploy held back.
+ *    software update check, and recovery again for turns whose start a deploy held back; then
+ *    connectors' schedules.
+ *
+ * The addresses and schedules are put together before step 3, so a connector's one named like the
+ * core's stops the start before any work (`AGENT_CONNECTOR_CORE_NAME_CONFLICT`).
  */
 import { createTelegramIngress, telegramChannelHooks, telegramTurnEvents } from "./channels/telegram.js";
-import { googleOAuthRoutes } from "./channels/google-oauth.js";
+import { FAILED_CONNECTORS, LOADED_CONNECTORS } from "./connectors/loaded-connectors.js";
 import { createMemoryReviewStart, MEMORY_REVIEW_CHANNEL_KIND, memoryReviewTurnEvents } from "./channels/memory-review.js";
 import { privateQuestionObserver } from "./channels/private-question.js";
 import { syncPrivateQuestionCommands } from "./lib/private-questions/private-question-commands.js";
@@ -46,6 +50,7 @@ import { database, openDedicatedConnection } from "./lib/database.js";
 import { networkAccessPublisher } from "./lib/network-access/network-access-projection.js";
 import { apiKeyPublisher } from "./lib/api-keys/api-key-projection.js";
 import { apiKeyUsageRoute } from "./lib/api-keys/api-key-usage-route.js";
+import { withConnectorRoutes, withConnectorSchedules } from "./lib/connector-routes-schedules.js";
 import { handleBotMembershipUpdate } from "./lib/group-connection/group-connection-membership.js";
 import { isTelegramGroupDisconnected } from "./lib/group-connection/group-connection-repository.js";
 import { withRuntimeAdmission } from "./lib/runtime-maintenance.js";
@@ -70,7 +75,6 @@ import { callStepModel } from "./runtime/turn/model-call.js";
 import { routeTurnObservers } from "./runtime/turn/observer-routing.js";
 import { createSessionSandboxes } from "./sandbox.js";
 import { agentScheduleCheckDispatchSchedule } from "./schedules/agent-schedule-check-dispatch.js";
-import { calendarMirrorDispatchSchedule } from "./schedules/calendar-mirror-dispatch.js";
 import { agentScheduleDispatchSchedule } from "./schedules/agent-schedule-dispatch.js";
 import { memoryReviewDispatchSchedule } from "./schedules/memory-review-dispatch.js";
 import { reminderDispatchSchedule } from "./schedules/reminder-dispatch.js";
@@ -214,54 +218,50 @@ export async function startApplication(options: ApplicationOptions): Promise<Run
     return { sessionId: started.sessionId };
   };
 
+  // Built before anything runs: a connector address or schedule named like the core's stops the start here.
+  const routes = withConnectorRoutes([
+    ...telegramWebhookRoutes({
+      drainRoute: TELEGRAM_DRAIN_ROUTE,
+      onBotMembership: (membership, context) => handleBotMembershipUpdate(membership, (work) => context.waitUntil(work)),
+      onDrain: (context) => ingress.drain(context),
+      onVerifiedUpdate: (context) => ingress(context),
+      onWidgetQuery: async (raw, context) => {
+        // A press is decided and written like a reply button's arrival: never while the application is
+        // frozen for a backup. The error answers the webhook with 500, so Telegram delivers it again.
+        const handled = await withRuntimeAdmission("callback", async () => { await handleWidgetQuery(raw); return true; });
+        if (handled === null) throw new AppError("AGENT_WIDGET_QUERY_DEFERRED", "Нажатие в виджете отложено до конца обслуживания");
+        await ingress.drain(context);
+      },
+      route: TELEGRAM_WEBHOOK_ROUTE,
+      webhookSecretToken: options.webhookSecretToken,
+      widgetSecretToken: widgetWebhookSecret(options.webhookSecretToken),
+    }),
+    apiKeyUsageRoute,
+  ], { failed: FAILED_CONNECTORS, loaded: LOADED_CONNECTORS });
+  const schedules = withConnectorSchedules([
+    reminderDispatchSchedule({
+      resolveTimedOutApprovals: createApprovalTimeoutResolver({
+        finalizePrompt: finalizeTimedOutPrompt,
+        repository: approvalTimeoutRepository,
+        respond: (input) => respondInSession({ database: db, dispatcher }, input),
+      }),
+    }),
+    agentScheduleDispatchSchedule(startInChat),
+    agentScheduleCheckDispatchSchedule(createScheduleCheckRunner({ openSandbox: sessionSandboxes })),
+    memoryReviewDispatchSchedule(createMemoryReviewStart({ database: db, dispatcher })),
+    softwareUpdateCheckSchedule(),
+    answerResendNoticesSchedule(),
+    { cron: "* * * * *", name: "turn-recovery", run: ({ waitUntil }) => waitUntil(dispatcher.recover()) },
+  ], { failed: FAILED_CONNECTORS, loaded: LOADED_CONNECTORS });
+
   await dispatcher.recover();
   backgroundTasks.start();
   // The `/me` menu follows the groups; a change made while the bot was down is caught up here. It never
   // rejects and must not hold the server back while Telegram is slow.
   void syncPrivateQuestionCommands("startup");
   await reportsBeforeRequests(dispatcher);
-  const server = await startRuntimeServer({
-    host: options.host,
-    port: options.port,
-    routes: [
-      ...telegramWebhookRoutes({
-        drainRoute: TELEGRAM_DRAIN_ROUTE,
-        onBotMembership: (membership, context) => handleBotMembershipUpdate(membership, (work) => context.waitUntil(work)),
-        onDrain: (context) => ingress.drain(context),
-        onVerifiedUpdate: (context) => ingress(context),
-        onWidgetQuery: async (raw, context) => {
-          // A press is decided and written like a reply button's arrival: never while the application is
-          // frozen for a backup. The error answers the webhook with 500, so Telegram delivers it again.
-          const handled = await withRuntimeAdmission("callback", async () => { await handleWidgetQuery(raw); return true; });
-          if (handled === null) throw new AppError("AGENT_WIDGET_QUERY_DEFERRED", "Нажатие в виджете отложено до конца обслуживания");
-          await ingress.drain(context);
-        },
-        route: TELEGRAM_WEBHOOK_ROUTE,
-        webhookSecretToken: options.webhookSecretToken,
-        widgetSecretToken: widgetWebhookSecret(options.webhookSecretToken),
-      }),
-      ...googleOAuthRoutes(),
-      apiKeyUsageRoute,
-    ],
-  });
-  const scheduler = startScheduler({
-    schedules: [
-      reminderDispatchSchedule({
-        resolveTimedOutApprovals: createApprovalTimeoutResolver({
-          finalizePrompt: finalizeTimedOutPrompt,
-          repository: approvalTimeoutRepository,
-          respond: (input) => respondInSession({ database: db, dispatcher }, input),
-        }),
-      }),
-      agentScheduleDispatchSchedule(startInChat),
-      agentScheduleCheckDispatchSchedule(createScheduleCheckRunner({ openSandbox: sessionSandboxes })),
-      memoryReviewDispatchSchedule(createMemoryReviewStart({ database: db, dispatcher })),
-      softwareUpdateCheckSchedule(),
-      calendarMirrorDispatchSchedule(),
-      answerResendNoticesSchedule(),
-      { cron: "* * * * *", name: "turn-recovery", run: ({ waitUntil }) => waitUntil(dispatcher.recover()) },
-    ],
-  });
+  const server = await startRuntimeServer({ host: options.host, port: options.port, routes });
+  const scheduler = startScheduler({ schedules });
   console.info(JSON.stringify({ code: "AGENT_RUNTIME_STARTED", port: server.port }));
   return {
     port: server.port,

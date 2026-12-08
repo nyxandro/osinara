@@ -46,9 +46,9 @@ function fakeEngine(): SandboxEngine {
     health: vi.fn(async () => undefined),
     readFile: vi.fn(async () => new TextEncoder().encode("content")),
     removePath: vi.fn(async () => undefined),
-    runGoogleWorkspace: vi.fn(async () => ({
+    runConnector: vi.fn(async () => ({
       exitCode: 0,
-      processId: "gws-process-1",
+      processId: "connector-process-1",
       stderr: "",
       stdout: "{}",
     })),

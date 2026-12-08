@@ -5,7 +5,8 @@
  * - `buildApprovalMessage`: fixed order of header, verified facts, agent purpose and consequence.
  * - `genericApprovalFacts`: bounded readable fields for a tool without a reviewed description.
  * - `approvalFact`, `sanitizeApprovalLine`: sanitized application-derived lines, never shortened.
- * - `googleWorkspaceFacts`: decoded service, command, flags and parameters plus the exact command.
+ * - `escapeApprovalText`: a value kept character for character, its control characters made visible.
+ * - `readableApprovalValue`: a scalar of the model's input as one bounded line, or null.
  * - `HITL_PROMPT_CHUNK_CHARACTERS`: the longest prompt Telegram delivery sends as one message.
  *
  * Key constructs:
@@ -14,7 +15,6 @@
  * - Everything is plain text: introducing Telegram markup here would add an escaping failure mode
  *   to the one message the owner's authorization depends on.
  */
-import { AppError } from "../app-error.js";
 import { DEFAULT_CONSEQUENCE } from "./approval-consequences.js";
 
 // Longer prompts are delivered as numbered parts, and only the last part carries the buttons.
@@ -37,7 +37,7 @@ export interface ApprovalMessageInput {
  * Encodes control characters as visible escapes. Unlike `flatten` this preserves the exact
  * characters, which the command line must keep, while making them unable to start a new line.
  */
-function visibleEscape(value: string): string {
+export function escapeApprovalText(value: string): string {
   return value
     .replace(/\\/gu, "\\\\")
     .replace(/\n/gu, "\\n")
@@ -81,7 +81,7 @@ export function buildApprovalMessage(input: ApprovalMessageInput): string {
   ].join("\n\n");
 }
 
-function readableScalar(value: unknown): string | null {
+export function readableApprovalValue(value: unknown): string | null {
   if (typeof value === "boolean") return value ? "да" : "нет";
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   if (typeof value !== "string") return null;
@@ -113,90 +113,12 @@ export function genericApprovalFacts(input: Record<string, unknown>): string[] {
   const facts: string[] = [];
   for (const [key, value] of Object.entries(input)) {
     if (facts.length === GENERIC_FACT_LIMIT) break;
-    const readable = readableScalar(value);
+    const readable = readableApprovalValue(value);
     // The key is model-authored too: unflattened, a newline inside it forges an application line.
     const label = flatten(key);
     if (readable !== null && label) facts.push(`${label}: ${readable}`);
   }
   return facts;
-}
-
-function requireArgv(input: Record<string, unknown>): string[] {
-  const argv = input.argv;
-  if (!Array.isArray(argv) || argv.length === 0 || !argv.every((item) => typeof item === "string")) {
-    throw new AppError(
-      "AGENT_APPROVAL_INPUT_INVALID",
-      "Не удалось показать параметры команды Google Workspace",
-    );
-  }
-  return argv;
-}
-
-function serviceLabel(service: string): string {
-  const escaped = visibleEscape(service);
-  return escaped.charAt(0).toUpperCase() + escaped.slice(1);
-}
-
-/** Renders `--flag value` pairs as readable lines; `--params` is decoded separately. */
-function flagFacts(argv: readonly string[]): string[] {
-  const facts: string[] = [];
-  for (let index = 0; index < argv.length; index += 1) {
-    const item = argv[index]!;
-    if (!item.startsWith("--") || item === "--params" || item.startsWith("--params=")) continue;
-    const value = argv[index + 1];
-    // A value-arity flag whose value is missing must not be reported as an enabled switch.
-    const readable = value === undefined || value.startsWith("--")
-      ? "указан"
-      : readableScalar(value);
-    if (readable !== null) facts.push(`${flatten(item.slice(2))}: ${readable}`);
-  }
-  return facts;
-}
-
-/** Every `--params` payload, in both the separate and the inline `--params=` form. */
-function parameterPayloads(argv: readonly string[]): string[] {
-  const payloads: string[] = [];
-  for (let index = 0; index < argv.length; index += 1) {
-    const item = argv[index]!;
-    if (item === "--params") {
-      const value = argv[index + 1];
-      if (value !== undefined && !value.startsWith("--")) payloads.push(value);
-      continue;
-    }
-    if (item.startsWith("--params=")) payloads.push(item.slice("--params=".length));
-  }
-  return payloads;
-}
-
-function decodedParameterFacts(argv: readonly string[]): string[] {
-  // Every payload is rendered: showing only the first would describe one action while another runs.
-  return parameterPayloads(argv).flatMap((raw) => {
-    let decoded: unknown;
-    try {
-      decoded = JSON.parse(raw);
-    } catch {
-      // An undecodable payload is not an error: the exact command below still shows it verbatim.
-      return [];
-    }
-    if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) return [];
-    return genericApprovalFacts(decoded as Record<string, unknown>);
-  });
-}
-
-export function googleWorkspaceFacts(input: Record<string, unknown>): string[] {
-  const argv = requireArgv(input);
-  const [service, ...rest] = argv;
-  const flagIndex = rest.findIndex((item) => item.startsWith("-"));
-  const command = (flagIndex === -1 ? rest : rest.slice(0, flagIndex)).map(visibleEscape).join(" ");
-  return [
-    `Сервис: ${serviceLabel(service!)}`,
-    ...(command ? [`Команда: ${command}`] : []),
-    ...flagFacts(argv),
-    ...decodedParameterFacts(argv),
-    // The exact argv stays visible so an approval can always be checked against what will run.
-    // A multi-line argument (an email body, for example) is escaped, never allowed to add a line.
-    `Точная команда: ${argv.map(visibleEscape).join(" ")}`,
-  ];
 }
 
 /**

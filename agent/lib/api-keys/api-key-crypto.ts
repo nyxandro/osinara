@@ -8,7 +8,7 @@
  *   both fail with the missing-key code when the key is not configured.
  * - `apiKeyUsageToken`: the token the proxy shows when it reports usage to the agent.
  *
- * The key is its own, not the integration key that protects the Google tokens: the proxy, the
+ * The key is its own, not the integration key that protects the connectors' tokens: the proxy, the
  * component most exposed to sandbox traffic, holds no other secret of the application. Both
  * purposes use their own key derived from it (HKDF), so the usage token reveals neither the key
  * nor the value key.

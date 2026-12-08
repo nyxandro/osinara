@@ -78,7 +78,7 @@ function ingress(
     acceptChatUpdate: vi.fn().mockResolvedValue(true),
     answerCallbackQuietly: vi.fn(async () => undefined),
     authorizeVoice: vi.fn().mockResolvedValue(true),
-    captureApiKey: vi.fn().mockResolvedValue({ kind: "forwarded" }),
+    captureMessage: vi.fn().mockResolvedValue({ kind: "forwarded" }),
     botUsername: "osinara_bot",
     dispatch: vi.fn().mockResolvedValue(DISPATCHED),
     dismissReplyButtons: vi.fn(async () => undefined), handleReplyButtonPress: vi.fn(), handleSoftwareUpdateCallback: vi.fn().mockResolvedValue(false),
@@ -692,8 +692,8 @@ describe("createTelegramDurableIngress", () => {
   it("stores nothing and dispatches nothing for a message the API key intake consumed", async () => {
     const storage = repository();
     storage.value.claimNext.mockReset().mockResolvedValue(null);
-    const captureApiKey = vi.fn().mockResolvedValue({ kind: "consumed" });
-    const { dependencies, handle } = ingress(storage, { captureApiKey });
+    const captureMessage = vi.fn().mockResolvedValue({ kind: "consumed" });
+    const { dependencies, handle } = ingress(storage, { captureMessage });
     const raw = {
       message: { chat: { id: 101, type: "private" }, date: 1_700_000_000, from: { first_name: "Owner", id: 101, is_bot: false },
         message_id: 80, text: "sk-live-1234567890abcdefghij" },
@@ -703,7 +703,7 @@ describe("createTelegramDurableIngress", () => {
     const { background, response, update } = await deliver(handle, raw);
 
     expect(response.status).toBe(200);
-    expect(captureApiKey).toHaveBeenCalledWith(update, "1003", expect.any(Function));
+    expect(captureMessage).toHaveBeenCalledWith(update, "1003", expect.any(Function));
     expect(storage.value.enqueue).not.toHaveBeenCalled();
     expect(dependencies.dispatch).not.toHaveBeenCalled();
     expect(dependencies.replyButtonsOnArrival).not.toHaveBeenCalled();
@@ -720,8 +720,8 @@ describe("createTelegramDurableIngress", () => {
       update_id: 1003,
     };
     const noticeUpdate = parseTelegramUpdate(notice)!;
-    const captureApiKey = vi.fn().mockResolvedValue({ kind: "replaced", raw: notice, update: noticeUpdate });
-    const { dependencies, handle } = ingress(storage, { captureApiKey });
+    const captureMessage = vi.fn().mockResolvedValue({ kind: "replaced", raw: notice, update: noticeUpdate });
+    const { dependencies, handle } = ingress(storage, { captureMessage });
     const raw = {
       message: { chat: { id: 101, type: "private" }, date: 1_700_000_000, from: { first_name: "Owner", id: 101, is_bot: false },
         message_id: 80, text: key },

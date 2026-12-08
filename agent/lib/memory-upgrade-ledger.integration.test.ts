@@ -10,11 +10,12 @@
  */
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
+import { migrationFiles } from "../../scripts/migration-files.js";
 import { closeDatabase, database } from "./database.js";
 
 const describeWithDatabase = process.env.RUN_DATABASE_INTEGRATION_TESTS === "true"
@@ -251,8 +252,12 @@ describeWithDatabase("v0.10.1 production ledger upgrade to current memory migrat
       await client.query(`SET search_path TO ${TEST_SCHEMA}, public`);
 
       // Reconstruct the exact shipped schema and ledger rather than approximating it with fixtures.
+      // Shipped files are found by name: a connector's migrations live in its own folder.
+      const files = new Map(migrationFiles(process.cwd()).map(({ name, path }) => [name, path]));
       for (const name of V0101_LEDGER) {
-        await client.query(await readFile(resolve("migrations", name), "utf8"));
+        const path = files.get(name);
+        if (path === undefined) throw new Error(`AGENT_TEST_MIGRATION_MISSING: ${name} is not among the migrations`);
+        await client.query(await readFile(path, "utf8"));
       }
       await client.query(`
         CREATE TABLE schema_migrations (
@@ -266,9 +271,7 @@ describeWithDatabase("v0.10.1 production ledger upgrade to current memory migrat
       );
 
       // Filesystem identity is part of the upgrade contract: an old and renamed memory file must not coexist.
-      const migrationNames = (await readdir(resolve("migrations")))
-        .filter((name) => MIGRATION_FILE_PATTERN.test(name))
-        .sort();
+      const migrationNames = [...files.keys()].filter((name) => MIGRATION_FILE_PATTERN.test(name));
       const migrationPurposes = migrationNames.map((name) => name.replace(/^\d{3}_/u, ""));
       expect(new Set(migrationPurposes).size).toBe(migrationPurposes.length);
       expect(migrationNames.filter((name) => name >= "049_" && name < "062_"))

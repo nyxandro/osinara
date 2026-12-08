@@ -41,7 +41,7 @@ import {
   TELEGRAM_INGRESS_MESSAGE_CONCURRENCY,
   TELEGRAM_PRIVATE_QUESTION_CONCURRENCY,
 } from "../config.js";
-import type { ApiKeyCapture } from "./api-keys/api-key-intake.js";
+import type { MessageCapture } from "./message-capture.js";
 import type { PrivateQuestionIngress } from "./private-questions/private-question-ingress.js";
 import { AppError, isAppError } from "./app-error.js";
 import { type TelegramIngressRepository, type TelegramIngressVoice, type TelegramPrivateBurstPolicy } from "./telegram-ingress-contract.js";
@@ -84,10 +84,10 @@ export interface DurableIngressDependencies {
   answerCallbackQuietly(callbackQueryId: string): Promise<void>;
   authorizeVoice(message: Pick<TelegramMessage, "chat" | "from">, options: { readonly addressed: boolean }): Promise<boolean>;
   /**
-   * Takes the owner's awaited API key out before storage, so it never reaches the queue or the model;
-   * a stored key's message goes on with the application's notice in its place.
+   * Takes a secret out before storage — the owner's awaited API key, a connector's secret — so it never reaches
+   * the queue or the model; a stored key's message goes on with the application's notice in its place.
    */
-  captureApiKey(update: TelegramUpdate, updateId: string, waitUntil: RouteContext["waitUntil"]): Promise<ApiKeyCapture>;
+  captureMessage: MessageCapture;
   botUsername: string;
   /** The runtime's Telegram dispatch: the update's turn, created with the update's binding. */
   dispatch(update: TelegramUpdate, control: TelegramDispatchControl): Promise<TelegramDispatchResult>;
@@ -554,7 +554,7 @@ export function createTelegramDurableIngress(dependencies: DurableIngressDepende
     context: RouteContext & { readonly raw: JsonObject; readonly update: TelegramUpdate },
   ): Promise<Response> {
     const incomingUpdateId = updateId(context.raw);
-    const captured = await dependencies.captureApiKey(context.update, incomingUpdateId, (work) => context.waitUntil(work));
+    const captured = await dependencies.captureMessage(context.update, incomingUpdateId, (work) => context.waitUntil(work));
     if (captured.kind === "consumed") return new Response("ok");
     // From here on only the application's notice stands for a message that carried a stored key.
     const { raw, update } = captured.kind === "replaced" ? captured : context;

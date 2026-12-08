@@ -4,7 +4,7 @@
  * Constructs covered:
  * - Health and validated session creation routes.
  * - Fail-closed rejection before the Docker engine boundary.
- * - Process, isolated GWS execution, and disposable session removal delegation.
+ * - Process, isolated connector execution, and disposable session removal delegation.
  */
 import type { AddressInfo } from "node:net";
 
@@ -30,9 +30,9 @@ function fakeEngine(): SandboxEngine {
     health: vi.fn(async () => undefined),
     readFile: vi.fn(async () => null),
     removePath: vi.fn(async () => undefined),
-    runGoogleWorkspace: vi.fn(async () => ({
+    runConnector: vi.fn(async () => ({
       exitCode: 0,
-      processId: "gws-process-1",
+      processId: "connector-process-1",
       stderr: "",
       stdout: "{}",
     })),
@@ -163,24 +163,72 @@ describe("sandbox runner HTTP server", () => {
     expect(engine.runProcess).toHaveBeenCalledWith(SANDBOX_SESSION_ID,
       { command: "agent-browser session list --json", ifRunning: true }, expect.anything());
   });
-  it("validates and delegates exact credentialed GWS argv", async () => {
+  it("validates and delegates an exact credentialed connector command", async () => {
     const engine = fakeEngine();
     const baseUrl = await start(engine);
     const body = {
       accessToken: "access-secret",
       argv: ["calendar", "events", "list", "--params", "{}"],
+      profile: "fixture",
       timeoutMs: 60_000,
       workspaceId: WORKSPACE_ID,
     };
 
-    const response = await fetch(`${baseUrl}/v1/google-workspace/executions`, {
+    const response = await fetch(`${baseUrl}/v1/connector-executions`, {
       body: JSON.stringify(body),
       headers: { "content-type": "application/json" },
       method: "POST",
     });
 
     expect(response.status).toBe(200);
-    expect(engine.runGoogleWorkspace).toHaveBeenCalledWith(body, expect.any(AbortSignal));
+    expect(engine.runConnector).toHaveBeenCalledWith(body, expect.any(AbortSignal));
+  });
+
+  it("answers an unknown connector profile as a request error", async () => {
+    const engine = fakeEngine();
+    vi.mocked(engine.runConnector).mockRejectedValueOnce(
+      new Error('AGENT_SANDBOX_RUNNER_CONNECTOR_PROFILE_UNKNOWN: the runner has no profile "missing"'),
+    );
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const baseUrl = await start(engine);
+
+    const response = await fetch(`${baseUrl}/v1/connector-executions`, {
+      body: JSON.stringify({
+        accessToken: "access-secret",
+        argv: ["list"],
+        profile: "missing",
+        timeoutMs: 60_000,
+        workspaceId: WORKSPACE_ID,
+      }),
+      headers: { "content-type": "application/json" },
+      method: "POST",
+    });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: "AGENT_SANDBOX_RUNNER_REQUEST_INVALID" });
+    logged.mockRestore();
+  });
+
+  it("rejects a connector profile name that is not a connector name", async () => {
+    const engine = fakeEngine();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const baseUrl = await start(engine);
+
+    const response = await fetch(`${baseUrl}/v1/connector-executions`, {
+      body: JSON.stringify({
+        accessToken: "access-secret",
+        argv: ["list"],
+        profile: "../fixture",
+        timeoutMs: 60_000,
+        workspaceId: WORKSPACE_ID,
+      }),
+      headers: { "content-type": "application/json" },
+      method: "POST",
+    });
+
+    expect(response.status).toBe(400);
+    expect(engine.runConnector).not.toHaveBeenCalled();
+    logged.mockRestore();
   });
 
   it("creates a validated trusted session and delegates commands", async () => {

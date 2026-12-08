@@ -5,12 +5,12 @@
  * - `createSandboxRunnerServer`: creates a dependency-injected internal HTTP server.
  *
  * Routes:
- * - Health, sessions, binary files, and isolated credentialed GWS execution.
+ * - Health, sessions, binary files, and isolated credentialed connector commands.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
 import {
-  parseGoogleWorkspaceExecutionRequest,
+  parseConnectorExecutionRequest,
   parseCreateSandboxRequest,
   parseSandboxProcessRequest,
   parseSandboxRemovePathRequest,
@@ -87,7 +87,7 @@ function requiredPath(url: URL): string {
 const PROCESS_LIMIT_LINE = new RegExp(`(?:^|\\n)${SANDBOX_PROCESS_LIMIT_CODE}:`, "u");
 
 function requestError(error: unknown): boolean {
-  return error instanceof Error && /^AGENT_SANDBOX_RUNNER_(?:CONTENT|GOOGLE|INSTANCE|JSON|PATH|PROCESS|REQUEST|SCOPE|SESSION|SKILLS_INVALID)/u
+  return error instanceof Error && /^AGENT_SANDBOX_RUNNER_(?:CONNECTOR_(?:PROFILE_UNKNOWN|REQUEST_INVALID)|CONTENT|INSTANCE|JSON|PATH|PROCESS|REQUEST|SCOPE|SESSION|SKILLS_INVALID)/u
     .test(error.message);
 }
 
@@ -113,15 +113,15 @@ async function route(
 
   if (
     request.method === "POST" &&
-    url.pathname === `${SANDBOX_RUNNER_API_PREFIX}/google-workspace/executions`
+    url.pathname === `${SANDBOX_RUNNER_API_PREFIX}/connector-executions`
   ) {
     const controller = new AbortController();
     request.once("aborted", () => controller.abort());
     response.once("close", () => {
       if (!response.writableEnded) controller.abort();
     });
-    const result = await dependencies.engine.runGoogleWorkspace(
-      parseGoogleWorkspaceExecutionRequest(await readJson(request)),
+    const result = await dependencies.engine.runConnector(
+      parseConnectorExecutionRequest(await readJson(request)),
       controller.signal,
     );
     sendJson(response, 200, result);

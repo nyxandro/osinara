@@ -2,18 +2,23 @@
  * Database migration runner.
  *
  * Constructs:
- * - Applies ordered SQL files once inside a PostgreSQL transaction.
+ * - Applies the core's and the connectors' SQL files (`migration-files.ts`) in one order, each once inside
+ *   a PostgreSQL transaction.
+ * - The list is read before the database is reached, so a repeated file name stops the run with nothing
+ *   applied.
  */
-import { readdir, readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { readFile } from "node:fs/promises";
 
 import pg from "pg";
+
+import { migrationFiles } from "./migration-files.ts";
 
 const { Client } = pg;
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
   throw new Error("AGENT_DATABASE_CONFIG_MISSING: Не задано подключение к базе данных");
 }
+const migrations = migrationFiles(process.cwd());
 
 const client = new Client({ connectionString: databaseUrl });
 await client.connect();
@@ -30,10 +35,7 @@ try {
   // Serialize replicas before they inspect the ledger, avoiding concurrent DDL application.
   await client.query("SELECT pg_advisory_lock(hashtextextended('osinara-schema-migrations', 0))");
 
-  const directory = resolve("migrations");
-  const migrations = (await readdir(directory)).filter((name) => name.endsWith(".sql")).sort();
-
-  for (const name of migrations) {
+  for (const { name, path } of migrations) {
     const applied = await client.query<{ exists: boolean }>(
       "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE name = $1) AS exists",
       [name],
@@ -41,7 +43,7 @@ try {
     if (applied.rows[0]?.exists) continue;
 
     // Each file is atomic; a failed statement leaves both schema and ledger unchanged.
-    const sql = await readFile(resolve(directory, name), "utf8");
+    const sql = await readFile(path, "utf8");
     await client.query("BEGIN");
     try {
       await client.query(sql);

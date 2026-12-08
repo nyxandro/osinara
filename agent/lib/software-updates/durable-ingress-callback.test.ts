@@ -59,7 +59,7 @@ describe("software update callback durable ingress", () => {
       reportFailure: vi.fn(),
       acceptChatUpdate: vi.fn(async () => true), answerCallbackQuietly: vi.fn(async () => undefined),
       authorizeVoice: vi.fn(),
-      captureApiKey: vi.fn(async () => ({ kind: "forwarded" as const })),
+      captureMessage: vi.fn(async () => ({ kind: "forwarded" as const })),
       botUsername: "osinara_bot",
       dispatch,
       dismissReplyButtons: vi.fn(async () => undefined),

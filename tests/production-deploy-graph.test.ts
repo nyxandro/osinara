@@ -18,6 +18,7 @@ import { spawnSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  CONNECTOR_VOLUMES,
   executeComposeSecurityPredicate,
   resolvedComposeSecurityFixture,
 } from "./production-release-contract-fixtures.js";
@@ -58,11 +59,11 @@ function temporaryDirectory(prefix: string): string {
 function resolvedCompose(): Record<string, unknown> {
   const services = resolvedComposeSecurityFixture();
   const volumes: Record<string, unknown> = {
-    "google-workspace-credentials": { name: "osinara-production-google-workspace-credentials" },
     "memory-embedding-model-e5": { name: "osinara-production-memory-embedding-model-e5" },
     "postgres-data": { name: "osinara-production-postgres-data" },
     "tool-environments": { name: "osinara-production-tool-environments" },
     "workspace-data": { name: "osinara-production-workspace-data" },
+    ...Object.fromEntries(CONNECTOR_VOLUMES.map((name) => [name, { name: `osinara-production-${name}` }])),
   };
   return { name: "osinara-production", ...services, volumes };
 }

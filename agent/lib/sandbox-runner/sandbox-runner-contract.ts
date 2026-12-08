@@ -2,7 +2,7 @@
  * Versioned contract shared by the agent and the isolated sandbox runner.
  *
  * Exports:
- * - Runner request/response types for sessions, atomic seed bundles, processes, files, and GWS.
+ * - Runner request/response types for sessions, atomic seed bundles, processes, files, and connector commands.
  * - `sandboxSeedDigest`: canonical content identity used by both agent and runner policy checks.
  * - `parseCreateSandboxRequest`: enforces the trusted/restricted scope boundary.
  * - `parseWorkspaceSandboxUseOptions`: validates mounted or explicitly disabled session state.
@@ -14,6 +14,8 @@ import { posix } from "node:path";
 import type { SandboxSpawnOptions } from "../../runtime/sandbox/types.js";
 
 import { z } from "zod";
+
+import { CONNECTOR_NAME_PATTERN } from "../../connectors/host/contract.js";
 
 /** Authored Bash adds this requirement; native file helpers remain available without Bash. */
 export interface GroupSandboxCommandOptions extends SandboxSpawnOptions {
@@ -152,9 +154,11 @@ const processRequestSchema = z.strictObject({
   workingDirectory: z.string().min(1).max(4_096).optional(),
 });
 
-const googleWorkspaceExecutionRequestSchema = z.strictObject({
+// A connector's command with a live token; `profile` is the connector's name (`CONNECTOR_NAME_PATTERN`).
+const connectorExecutionRequestSchema = z.strictObject({
   accessToken: z.string().min(1).max(16 * 1024),
   argv: z.array(z.string().min(1).max(64 * 1024)).min(1).max(128),
+  profile: z.string().max(64).regex(CONNECTOR_NAME_PATTERN),
   timeoutMs: z.number().int().positive().max(SANDBOX_RUNNER_TIMEOUT_MAX_MS),
   workspaceId: workspaceIdSchema,
 });
@@ -166,7 +170,7 @@ const removePathRequestSchema = z.strictObject({
 });
 
 export type SandboxAccess = "restricted" | "group-tools" | "trusted";
-export type GoogleWorkspaceExecutionRequest = z.infer<typeof googleWorkspaceExecutionRequestSchema>;
+export type ConnectorExecutionRequest = z.infer<typeof connectorExecutionRequestSchema>;
 export type SandboxMountPoint = z.infer<typeof mountPointSchema>;
 export type SandboxRunnerCreateRequest = z.infer<typeof createSandboxRequestSchema>;
 export type SandboxRunnerMount = z.infer<typeof workspaceMountSchema>;
@@ -216,13 +220,11 @@ export function parseWorkspaceSandboxUseOptions(value: unknown): WorkspaceSandbo
   );
 }
 
-export function parseGoogleWorkspaceExecutionRequest(
-  value: unknown,
-): GoogleWorkspaceExecutionRequest {
+export function parseConnectorExecutionRequest(value: unknown): ConnectorExecutionRequest {
   return parseOrThrow(
-    googleWorkspaceExecutionRequestSchema,
+    connectorExecutionRequestSchema,
     value,
-    "AGENT_SANDBOX_RUNNER_GOOGLE_WORKSPACE_REQUEST_INVALID",
+    "AGENT_SANDBOX_RUNNER_CONNECTOR_REQUEST_INVALID",
   );
 }
 

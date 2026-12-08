@@ -6,11 +6,12 @@
  * - Existing owner-alert history remains durable across an operator-authorized recovery.
  * - A later terminal outcome receives a distinct alert generation instead of being suppressed.
  */
-import { readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
+import { migrationFiles } from "../../../scripts/migration-files.js";
 import { closeDatabase, database } from "../database.js";
 import { enqueueMemoryReviewOwnerAlert } from "./memory-review-owner-alert-repository.js";
 
@@ -33,17 +34,12 @@ function migrationOrdinal(name: string): number | null {
 }
 
 async function applyMigrationsBefore069(client: import("pg").PoolClient): Promise<void> {
-  const names = (await readdir(resolve("migrations")))
-    .filter((name) => {
-      const ordinal = migrationOrdinal(name);
-      return ordinal !== null && ordinal < MIGRATION_ORDINAL;
-    })
-    .sort((left, right) => {
-      const difference = migrationOrdinal(left)! - migrationOrdinal(right)!;
-      return difference || left.localeCompare(right);
-    });
-  for (const name of names) {
-    await client.query(await readFile(resolve("migrations", name), "utf8"));
+  const files = migrationFiles(process.cwd()).filter(({ name }) => {
+    const ordinal = migrationOrdinal(name);
+    return ordinal !== null && ordinal < MIGRATION_ORDINAL;
+  });
+  for (const { path } of files) {
+    await client.query(await readFile(path, "utf8"));
   }
 }
 
