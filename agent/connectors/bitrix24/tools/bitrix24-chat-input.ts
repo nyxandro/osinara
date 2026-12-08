@@ -9,7 +9,7 @@
  */
 import { z } from "zod";
 
-import { flatActionInput } from "../../../runtime/tools/flat-action-input.js";
+import { flatActionInput } from "../../host/tools.js";
 
 export const BITRIX24_TEXT_MAX_LENGTH = 20_000;
 // getContext returns at most 50 messages on each side of the one it is given.

@@ -15,7 +15,7 @@
  * Every scope-dependent phrase comes from a fixed table keyed by the closed union, so the two
  * trusted zones share one source of truth instead of two drifting profile literals.
  */
-import type { ConnectorPromptReader } from "../../connectors/host/contract.js";
+import type { ConnectorTrustedReader } from "../../connectors/host/contract.js";
 import { SANDBOX_API_KEY_USAGE } from "./api-key-fragments.js";
 import { connectorRouteLines } from "./connector-route-lines.js";
 import { SANDBOX_PACKAGE_RULES } from "./sandbox-package-fragments.js";
@@ -98,7 +98,7 @@ If the user asks about a previously delivered notification that is not in the cu
 
 // The owner's private chat carries the owner's administration; another member's private chat does not,
 // so its route names only where that lives.
-const ROUTE_LINES: Readonly<Record<ConnectorPromptReader, readonly string[]>> = {
+const ROUTE_LINES: Readonly<Record<ConnectorTrustedReader, readonly string[]>> = {
   family_group: [
     "- Earlier messages of this group: `list_group_history`.",
   ],
@@ -119,7 +119,7 @@ const ROUTE_LINES: Readonly<Record<ConnectorPromptReader, readonly string[]>> = 
 export function trustedRouteRules(
   chat: { readonly scope: "family" } | { readonly guest: boolean; readonly owner: boolean; readonly scope: "personal" },
 ): string {
-  const reader: ConnectorPromptReader = chat.scope === "family"
+  const reader: ConnectorTrustedReader = chat.scope === "family"
     ? "family_group"
     : chat.owner ? "owner" : chat.guest ? "guest" : "member";
   const routes = ROUTE_LINES[reader];

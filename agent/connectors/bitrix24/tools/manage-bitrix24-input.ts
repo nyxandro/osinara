@@ -11,7 +11,7 @@
  */
 import { z } from "zod";
 
-import { flatActionInput } from "../../../runtime/tools/flat-action-input.js";
+import { flatActionInput } from "../../host/tools.js";
 
 const TITLE_MAX_LENGTH = 1000;
 const QUERY_MAX_LENGTH = 200;
