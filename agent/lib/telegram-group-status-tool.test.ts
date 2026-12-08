@@ -6,11 +6,14 @@
  * - Destructive/policy actions retain approval while context rotation remains non-destructive.
  * - External status distinguishes configured grants from always-available workspace tools.
  * - Private-mode guidance requires reading status before an uncertain policy replacement.
+ * - Status lists the groups the bot was added to that wait to be connected, with Telegram's id and title.
  */
 import type { ToolContext } from "../runtime/tool.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { listStatuses } = vi.hoisted(() => ({ listStatuses: vi.fn() }));
+const { listStatuses, listWaiting } = vi.hoisted(() => ({ listStatuses: vi.fn(), listWaiting: vi.fn() }));
+
+vi.mock("./group-connection/group-candidates.js", () => ({ groupCandidateRepository: { listWaiting } }));
 
 vi.mock("./telegram-group-administration-repository.js", () => ({
   telegramGroupAdministrationRepository: {
@@ -66,6 +69,8 @@ function approvalFor(input: Record<string, unknown>) {
 
 describe("manage_telegram_group.status", () => {
   beforeEach(() => {
+    listWaiting.mockReset();
+    listWaiting.mockResolvedValue([]);
     listStatuses.mockReset();
     listStatuses.mockResolvedValue([
       {
@@ -124,8 +129,19 @@ describe("manage_telegram_group.status", () => {
         }),
       ],
       total: 2,
+      waitingGroups: [],
     });
     expect(listStatuses).toHaveBeenCalledWith({ familyId: "family-1", requestedBy: "owner-1" });
+  });
+
+  it("lists the groups that wait to be connected, as Telegram named them", async () => {
+    const addedAt = new Date("2026-12-08T13:00:00Z");
+    listWaiting.mockResolvedValue([{ addedAt, addedBy: "Мария", telegramChatId: "-1005", telegramChatType: "supergroup", title: "Новая" }]);
+
+    const status = await manageTelegramGroup.execute({ action: "status" }, context()) as { waitingGroups: unknown };
+
+    expect(status.waitingGroups).toEqual([{ addedAt, addedBy: "Мария", telegramChatId: "-1005", telegramChatType: "supergroup", title: "Новая" }]);
+    expect(listWaiting).toHaveBeenCalledWith("family-1");
   });
 
   it("ignores known fields that MiniMax materializes for another action", async () => {

@@ -48,6 +48,14 @@ export function createSoftwareUpdateChecker(dependencies: SoftwareUpdateCheckerD
       release,
     });
     if (prepared.status === "duplicate") return "duplicate";
+    if (prepared.undeliveredBefore > 0) {
+      console.info(JSON.stringify({
+        code: "AGENT_SOFTWARE_UPDATE_REDELIVERY",
+        proposalId: prepared.proposalId,
+        targetVersion: release.version,
+        undeliveredBefore: prepared.undeliveredBefore,
+      }));
+    }
     await dependencies.deliverProposal({
       callbackToken,
       owner,

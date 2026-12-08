@@ -16,6 +16,7 @@ export const FIXTURE_DECLARATION = defineConnector({
   name: "fixture",
   noticeKinds: ["fixture_notice"],
   promptLines: {
+    external_group: "- Fixture service: `fixture_group`.",
     family_group: "- Fixture service: `fixture_family`.",
     guest: "- Fixture service for a guest: `fixture_member`.",
     member: "- Fixture service: `fixture_member`.",

@@ -3,6 +3,7 @@
  *
  * Constructs covered:
  * - Target-version deduplication, supersession, and durable exact Telegram binding.
+ * - A version whose proposal did not reach the owner is offered again with new buttons; the old ones stay dead (#604).
  * - Atomic current-owner and installed-version authorization for callback decisions.
  * - One-shot decisions with unique callback-query and decision identifiers.
  * - Deployment lease invariants required by the host-side controller.
@@ -116,6 +117,59 @@ describeWithDatabase("softwareUpdateRepository", () => {
          FROM software_update_proposals`,
     );
     expect(rows.rows[0]).toEqual({ count: "1", expected_owner_user_id: current.owner.userId });
+  });
+
+  it("offers a version again after its proposal did not reach the owner, and keeps the old buttons dead", async () => {
+    const owner = await fixture();
+    const ambiguousId = await preparePendingProposal(owner, "0.2.0", TOKEN, "77");
+    await softwareUpdateRepository.markDeliveryFailure({
+      code: "AGENT_SOFTWARE_UPDATE_DELIVERY_AMBIGUOUS",
+      message: "Сетевая ошибка",
+      proposalId: ambiguousId,
+      status: "delivery_ambiguous",
+    });
+    const failed = await softwareUpdateRepository.prepareProposal({
+      callbackTokenHash: createHash("sha256").update("failed-token").digest("hex"),
+      owner,
+      release: release("0.2.0"),
+    });
+    expect(failed).toMatchObject({ status: "created", undeliveredBefore: 1 });
+    await softwareUpdateRepository.markDeliveryFailure({
+      code: "AGENT_SOFTWARE_UPDATE_DELIVERY_FAILED",
+      message: "Telegram отклонил",
+      proposalId: failed.status === "created" ? failed.proposalId : "",
+      status: "delivery_failed",
+    });
+
+    const againId = await preparePendingProposal(owner, "0.2.0", "again-token", "79");
+
+    await expect(softwareUpdateRepository.prepareProposal({
+      callbackTokenHash: createHash("sha256").update("one-more-token").digest("hex"),
+      owner,
+      release: release("0.2.0"),
+    })).resolves.toEqual({ status: "duplicate" });
+    await expect(softwareUpdateRepository.claimDecision({
+      action: "approve",
+      callbackQueryId: "query-old-button",
+      callbackToken: TOKEN,
+      telegramChatId: "101",
+      telegramChatType: "private",
+      telegramMessageId: "77",
+      telegramUserId: "101",
+    })).resolves.toEqual({ status: "expired" });
+    await expect(softwareUpdateRepository.claimDecision({
+      action: "approve",
+      callbackQueryId: "query-new-button",
+      callbackToken: "again-token",
+      telegramChatId: "101",
+      telegramChatType: "private",
+      telegramMessageId: "79",
+      telegramUserId: "101",
+    })).resolves.toMatchObject({ proposalId: againId, status: "approved" });
+    const statuses = await database().query<{ status: string }>(
+      "SELECT status FROM software_update_proposals WHERE target_version = '0.2.0' ORDER BY created_at",
+    );
+    expect(statuses.rows.map((row) => row.status)).toEqual(["delivery_ambiguous", "delivery_failed", "approved"]);
   });
 
   it("rejects a JSON null compose hash at the database boundary", async () => {

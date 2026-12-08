@@ -11,7 +11,9 @@
  *   schedule can. Only a group that may write is told its members may ask for it.
  * - The signature keeps no markup of Bitrix from names and titles.
  * - Only a group may delete a folder after a message, and only in the group's own folder.
+ * - Every variant shows the model one flat object, so numbers and true/false come through typed.
  */
+import { asSchema } from "ai";
 import { describe, expect, it, vi } from "vitest";
 import type { z } from "zod";
 
@@ -124,6 +126,17 @@ describe("which bitrix24_chat a caller gets", () => {
     const reader = await setup({ link: { ...LINK, canRead: true, canWrite: false } }).built();
     expect(reader!.definition.description).not.toContain("may ask you to write");
     expect((await setup().built())!.definition.description).toContain("may ask you to write");
+  });
+
+  it("shows the model one flat object in every variant, with numbers and true/false typed", async () => {
+    const owner = await setup({ caller: OWNER }).built();
+    const group = await setup().built();
+
+    for (const schema of [owner!.definition.inputSchema, group!.definition.inputSchema]) {
+      const shown = await asSchema(schema as z.ZodType).jsonSchema;
+      expect(shown).toMatchObject({ properties: { removeAfterUpload: { type: "boolean" }, replyTo: { type: "integer" } }, type: "object" });
+      expect(shown).not.toHaveProperty("oneOf");
+    }
   });
 
   it("gives nothing without a link, to a member or a guest, or without an active connection", async () => {

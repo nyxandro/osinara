@@ -194,6 +194,8 @@ const POST_V0101_MIGRATIONS = [
   "159_telegram_answer_resend_offers.sql",
   "160_bitrix24_connector.sql",
   "161_schedule_history_ceiling.sql",
+  "162_software_update_redelivery.sql",
+  "163_telegram_group_candidates.sql",
 ] as const;
 
 const EXPECTED_R0_R7_TABLES = [

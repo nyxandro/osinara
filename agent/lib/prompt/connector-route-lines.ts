@@ -1,8 +1,8 @@
 /**
- * The connectors' lines of the model's "Where to go" block (#596).
+ * The connectors' lines of the model's "Where to go" block (#596), and of an external group's connected services.
  *
  * Export:
- * - `connectorRouteLines`: the lines one reader of a trusted chat gets, loaded connectors first.
+ * - `connectorRouteLines`: the lines one reader gets, loaded connectors first.
  *
  * A connector that failed to load gets, for the readers it declared a line for, a line naming it as
  * unavailable, so the model says so plainly instead of claiming there is no such service; a reader it never

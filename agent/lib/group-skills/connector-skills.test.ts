@@ -14,6 +14,7 @@ import type { ToolContext } from "../../runtime/tool.js";
 import { FIXTURE_CONNECTOR } from "../../connectors/test-support/fixture/connector.js";
 
 vi.mock("../../connectors/installed.js", () => ({ INSTALLED_CONNECTORS: [FIXTURE_CONNECTOR] }));
+vi.mock("../group-connection/group-candidates.js", () => ({ groupCandidateRepository: { listWaiting: async () => [] } }));
 vi.mock("../telegram-group-administration-repository.js", () => ({
   telegramGroupAdministrationRepository: { listStatuses: vi.fn().mockResolvedValue([]) },
 }));

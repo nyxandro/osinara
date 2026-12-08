@@ -24,6 +24,7 @@ import { familySkillRepository } from "../family-skills/family-skill-repository.
 import { grantableSkillNames, skillGrantCatalog, skillNeedsBash } from "../family-skills/skill-grants.js";
 import { skillNeedsConnection } from "../group-skills/group-skill-catalog.js";
 import { groupConnectionActions } from "../group-connection/group-connection-actions.js";
+import { groupCandidateRepository } from "../group-connection/group-candidates.js";
 import { telegramGroupAdministrationRepository } from "../telegram-group-administration-repository.js";
 import {
   GROUP_TITLE_MAX_LENGTH,
@@ -280,7 +281,7 @@ function connectionChangeOutsideConversation(): AppError {
 
 const TOOL_DESCRIPTION = [
   "Show and change the family's Telegram groups: status, a new context for a group, registration, the tool or skill policy, disconnection and reconnection, removal. Load the group-admin skill before any action other than status.",
-  "On the /status command or a request to show group settings call exactly {\"action\":\"status\"}: it needs no confirmation and returns type, messageMode, the full toolAllowlist and skillAllowlist, availableSafeSkills, the base workspace tools and a ready startNewContextInput for each group.",
+  "On the /status command or a request to show group settings call exactly {\"action\":\"status\"}: it needs no confirmation and returns type, messageMode, the full toolAllowlist and skillAllowlist, availableSafeSkills, the base workspace tools and a ready startNewContextInput for each group, and waitingGroups: groups the bot was added to that are not connected yet.",
   "Choose one action and fill only its fields; never guess telegramChatId, take it from status. Register passes a nested registration object, other actions only flat fields.",
   "Update_policy passes exactly action, telegramChatId, messageMode and the full toolAllowlist; do not pass type and title. To turn one permission on or off, first call status and carry the unchanged current permissions into the full toolAllowlist, then add or remove only the chosen capability; update_skills likewise replaces the whole skill list.",
   "A repeated register with another type irreversibly deletes the group's history, workspace, memory and sessions; remove deletes the registration and its data. Update_policy and start_new_context delete nothing: the group, its history, workspace, memory and files are kept.",
@@ -386,6 +387,8 @@ export default withCallExamples(defineTool({
           };
         }),
         total: groups.length,
+        // Groups the bot was added to that are not connected: the only source of a new group's id and title.
+        waitingGroups: await groupCandidateRepository.listWaiting(owner.familyId),
       };
     }
     if (parsed.action === "start_new_context") {

@@ -18,6 +18,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("./model-vision-availability.js", () => ({
   MODEL_VISION_AVAILABLE: false,
 }));
+vi.mock("./group-connection/group-candidates.js", () => ({ groupCandidateRepository: { listWaiting: async () => [] } }));
 vi.mock("./telegram-group-administration-repository.js", () => ({
   telegramGroupAdministrationRepository: {
     listStatuses: vi.fn().mockResolvedValue([{

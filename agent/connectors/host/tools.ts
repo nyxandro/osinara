@@ -2,10 +2,12 @@
  * The core's tool building blocks a connector may use (#596).
  *
  * Exports, the core's own and unchanged: `defineTool`, `ToolContext`, `ToolDefinition`, `SessionContext`,
- * `AppError`, `isAppError`, `ModelFacingError`, `groupApprovalDenial`, `withConfirmedCall`, `ConfirmedCall`.
+ * `AppError`, `isAppError`, `ModelFacingError`, `groupApprovalDenial`, `withConfirmedCall`, `ConfirmedCall`,
+ * `flatActionInput` — the input of a tool whose actions take different fields.
  * A tool that may safely run again after a crash says so with `replaySafe` in `defineTool`.
  */
 export { defineTool, type ToolContext, type ToolDefinition } from "../../runtime/tool.js";
+export { flatActionInput } from "../../runtime/tools/flat-action-input.js";
 export type { SessionContext } from "../../runtime/context.js";
 export { AppError, isAppError } from "../../lib/app-error.js";
 export { ModelFacingError } from "../../lib/model-facing-error.js";
