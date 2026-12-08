@@ -7,6 +7,8 @@
  * - A repeated or older event, a private chat and a malformed event change nothing and tell no one.
  * - The bot added to a group that is not connected keeps it waiting for the owner and tells the owner once,
  *   naming who added it unless it was the owner; a stranger's group, old news and a group the bot left tell no one.
+ * - Only the bot coming into a chat counts as added: its rights changing later tell no one.
+ * - The bot leaving any group, connected or not, ends its waiting.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -68,6 +70,8 @@ describe("bot membership", () => {
     expect(dependencies.sendToOwner.mock.calls[0]![1]).toContain("Меня удалили из группы «Внешняя группа»");
     // The /me menu of a chat the bot left is taken down (#467).
     expect(dependencies.syncCommands).toHaveBeenCalledWith("bot_membership");
+    // Removing the registration later must not list a chat the bot is no longer in as waiting.
+    expect(dependencies.forgetWaitingGroup).toHaveBeenCalledWith({ changedAt: new Date(1_762_300_000_000), telegramChatId: "-1001" });
   });
 
   it("only tells the owner when the bot is added back to a disconnected group", async () => {
@@ -95,6 +99,7 @@ describe("bot membership", () => {
     ["a private chat", event("kicked", { chat: { id: 101, type: "private" } })],
     ["an event without a status", event("kicked", { new_chat_member: {} })],
     ["an event without a date", event("kicked", { date: "yesterday" })],
+    ["an event without the bot's previous status", event("kicked", { old_chat_member: undefined })],
   ])("ignores %s", async (_case, update) => {
     const { dependencies, handle } = setup();
 
@@ -139,7 +144,7 @@ describe("bot membership", () => {
       dependencies.recordBotMembership.mockResolvedValue({ change: "not_registered" });
       dependencies.recordWaitingGroup.mockResolvedValue({ addedBy: "Мария", familyId: "family-1", status: "waiting", title: "Внешняя группа" });
 
-      await handle(event("member"));
+      await handle(event("member", { old_chat_member: { status: "left", user: { id: 900, is_bot: true } } }));
 
       expect(dependencies.sendToOwner.mock.calls).toEqual([["101", groupWaitingNotice("Внешняя группа", "Мария")]]);
     });
@@ -150,7 +155,7 @@ describe("bot membership", () => {
       dependencies.recordBotMembership.mockResolvedValue({ change: "not_registered" });
       dependencies.recordWaitingGroup.mockResolvedValue({ status });
 
-      await handle(event("member"));
+      await handle(event("member", { old_chat_member: { status: "left", user: { id: 900, is_bot: true } } }));
 
       expect(dependencies.sendToOwner).not.toHaveBeenCalled();
     });
@@ -166,15 +171,40 @@ describe("bot membership", () => {
       expect(dependencies.sendToOwner).not.toHaveBeenCalled();
     });
 
-    it("keeps nothing when Telegram names no one who added the bot", async () => {
+    it("keeps nothing when Telegram names no one who added the bot, only the time of the news", async () => {
       vi.spyOn(console, "info").mockImplementation(() => undefined);
       const { dependencies, handle } = setup();
       dependencies.recordBotMembership.mockResolvedValue({ change: "not_registered" });
 
-      await handle(event("member", { from: undefined }));
+      await handle(event("member", { from: undefined, old_chat_member: { status: "kicked", user: { id: 900, is_bot: true } } }));
 
       expect(dependencies.recordWaitingGroup).not.toHaveBeenCalled();
+      expect(dependencies.forgetWaitingGroup).toHaveBeenCalledWith({ changedAt: new Date(1_762_300_000_000), telegramChatId: "-1001" });
       expect(dependencies.sendToOwner).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["made an administrator", "member", "administrator"],
+      ["stripped of its administrator rights", "administrator", "member"],
+    ])("tells no one when the bot already in the group is %s", async (_case, before, after) => {
+      const { dependencies, handle } = setup();
+      dependencies.recordBotMembership.mockResolvedValue({ change: "not_registered" });
+
+      await handle(event(after, { old_chat_member: { status: before, user: { id: 900, is_bot: true } } }));
+
+      expect(dependencies.recordWaitingGroup).not.toHaveBeenCalled();
+      expect(dependencies.forgetWaitingGroup).not.toHaveBeenCalled();
+      expect(dependencies.sendToOwner).not.toHaveBeenCalled();
+    });
+
+    it("counts the bot let back into the group from restrictions as added", async () => {
+      vi.spyOn(console, "info").mockImplementation(() => undefined);
+      const { dependencies, handle } = setup();
+      dependencies.recordBotMembership.mockResolvedValue({ change: "not_registered" });
+
+      await handle(event("member", { old_chat_member: { is_member: false, status: "restricted", user: { id: 900, is_bot: true } } }));
+
+      expect(dependencies.recordWaitingGroup).toHaveBeenCalledTimes(1);
     });
   });
 });

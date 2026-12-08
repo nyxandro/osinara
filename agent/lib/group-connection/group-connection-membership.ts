@@ -14,7 +14,8 @@
  *   tells no one twice. It is recorded before Telegram gets its answer; keys, sandboxes and the owner's
  *   message follow in the background, and a failure there never undoes the change.
  * - The bot added to a group that is not connected keeps it waiting for the owner, who is told once and connects
- *   it in the private chat (`group-candidates.ts`); the bot leaving such a group forgets it.
+ *   it in the private chat (`group-candidates.ts`). Only the bot coming into the chat counts: its rights changed
+ *   later are news of the same membership. The bot leaving any group, connected or not, ends its waiting.
  * - Only groups count: in a private chat the same update means a person blocked the bot.
  */
 import { isObject } from "../../runtime/json.js";
@@ -46,22 +47,30 @@ interface BotMembershipEvent {
   actorTelegramUserId: string | null;
   changedAt: Date;
   chatType: "group" | "supergroup";
+  /** The bot came into the chat with this news rather than had its rights changed. */
+  joined: boolean;
   member: boolean;
   telegramChatId: string;
   title: string | null;
 }
 
+function inChat(member: Record<string, unknown>): boolean {
+  if (typeof member.status !== "string") return false;
+  return MEMBER_STATUSES.has(member.status) || (member.status === "restricted" && member.is_member === true);
+}
+
 function parseEvent(update: unknown): BotMembershipEvent | null {
-  if (!isObject(update) || !isObject(update.chat) || !isObject(update.new_chat_member)) return null;
-  const { chat, date, from, new_chat_member: member } = update;
+  if (!isObject(update) || !isObject(update.chat) || !isObject(update.new_chat_member) || !isObject(update.old_chat_member)) return null;
+  const { chat, date, from, new_chat_member: member, old_chat_member: before } = update;
   if (chat.type !== "group" && chat.type !== "supergroup") return null;
   if (typeof chat.id !== "number" && typeof chat.id !== "string") return null;
-  if (typeof date !== "number" || !Number.isFinite(date) || typeof member.status !== "string") return null;
+  if (typeof date !== "number" || !Number.isFinite(date) || typeof member.status !== "string" || typeof before.status !== "string") return null;
   return {
     actorTelegramUserId: isObject(from) && (typeof from.id === "number" || typeof from.id === "string") ? String(from.id) : null,
     changedAt: new Date(date * 1000),
     chatType: chat.type,
-    member: MEMBER_STATUSES.has(member.status) || (member.status === "restricted" && member.is_member === true),
+    joined: inChat(member) && !inChat(before),
+    member: inChat(member),
     telegramChatId: String(chat.id),
     title: typeof chat.title === "string" && chat.title.trim() !== "" ? chat.title.trim() : null,
   };
@@ -81,12 +90,9 @@ export function createBotMembershipHandler(dependencies: BotMembershipDependenci
   };
 
   const keepWaiting = async (event: BotMembershipEvent, waitUntil: (work: Promise<unknown>) => void): Promise<void> => {
-    if (!event.member) {
-      await dependencies.forgetWaitingGroup({ changedAt: event.changedAt, telegramChatId: event.telegramChatId });
-      return;
-    }
     // Without who added the bot and the chat's name there is no family to keep it in and nothing to call it.
     if (event.actorTelegramUserId === null || event.title === null) {
+      await dependencies.forgetWaitingGroup({ changedAt: event.changedAt, telegramChatId: event.telegramChatId });
       console.info(JSON.stringify({ code: "AGENT_GROUP_WAITING_UNNAMED", telegramChatId: event.telegramChatId }));
       return;
     }
@@ -123,13 +129,15 @@ export function createBotMembershipHandler(dependencies: BotMembershipDependenci
   return async function handleBotMembership(update: unknown, waitUntil: (work: Promise<unknown>) => void): Promise<void> {
     const event = parseEvent(update);
     if (event === null) return;
+    // First, so a failure here is redelivered before the connected group's change, which tells the owner once.
+    if (!event.member) await dependencies.forgetWaitingGroup({ changedAt: event.changedAt, telegramChatId: event.telegramChatId });
     const result = await dependencies.recordBotMembership({
       changedAt: event.changedAt,
       member: event.member,
       telegramChatId: event.telegramChatId,
     });
     if (result.change === "not_registered") {
-      await keepWaiting(event, waitUntil);
+      if (event.joined) await keepWaiting(event, waitUntil);
       return;
     }
     if (result.change === "none") return;

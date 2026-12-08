@@ -4,8 +4,8 @@
  * Constructs covered:
  * - The model sees one object whose properties carry their types: the model hub converts a call's values by them.
  * - Each action still takes exactly its own fields, with their own requirements.
- * - A field two actions describe differently is described once per action; a field two actions type differently
- *   stops the tool from being built.
+ * - Every field names the actions that take it and where it is required; a field two actions describe differently
+ *   is described once per action; a field two actions type differently stops the tool from being built.
  */
 import { asSchema } from "ai";
 import { describe, expect, it } from "vitest";
@@ -34,9 +34,9 @@ describe("flatActionInput", () => {
       additionalProperties: false,
       properties: {
         action: { enum: ["status", "link", "update"], type: "string" },
-        canRead: { description: "Members see the chat", type: "boolean" },
-        chat: { description: "The chat to link", type: "string" },
-        limit: { type: "integer" },
+        canRead: { description: "link (required), update (required): Members see the chat", type: "boolean" },
+        chat: { description: "link (required): The chat to link", type: "string" },
+        limit: { description: "update: How many", type: "integer" },
       },
       required: ["action"],
       type: "object",
@@ -54,6 +54,17 @@ describe("flatActionInput", () => {
     expect(input.safeParse({ action: "unlink" }).success).toBe(false);
   });
 
+  it("names the actions that take a field, even one without a description", async () => {
+    const bare = z.discriminatedUnion("action", [
+      z.object({ action: z.literal("a"), id: z.string() }).strict(),
+      z.object({ action: z.literal("b"), id: z.string().optional() }).strict(),
+    ]);
+
+    const schema = await modelSchema(flatActionInput(bare));
+
+    expect(schema).toMatchObject({ properties: { id: { description: "a (required), b", type: "string" } } });
+  });
+
   it("describes a field per action when the actions describe it differently", async () => {
     const texts = z.discriminatedUnion("action", [
       z.object({ action: z.literal("send"), text: z.string().describe("The message") }).strict(),
@@ -62,7 +73,7 @@ describe("flatActionInput", () => {
 
     const schema = await modelSchema(flatActionInput(texts));
 
-    expect(schema).toMatchObject({ properties: { text: { description: "send: The message; upload: A caption", type: "string" } } });
+    expect(schema).toMatchObject({ properties: { text: { description: "send (required): The message; upload: A caption", type: "string" } } });
   });
 
   it("refuses to build when two actions give a field different types", () => {

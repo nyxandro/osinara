@@ -4,8 +4,9 @@
  * Constructs covered:
  * - The owner or a member of the family adding the bot keeps the group waiting in that family, once per event;
  *   older or repeated news changes nothing.
- * - A stranger adding the bot keeps nothing.
- * - The bot leaving forgets the group; a connected group is no longer listed as waiting.
+ * - A stranger adding the bot keeps nothing, and older news of a family adding it does not bring it back.
+ * - The bot leaving forgets the group, and older news of it being added does not bring it back; leaving wins
+ *   news of the same second. A connected group is no longer listed as waiting.
  */
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -65,28 +66,46 @@ describeWithDatabase("groups waiting for the owner", () => {
     ]);
   });
 
-  it("keeps nothing a stranger added", async () => {
+  it("keeps nothing a stranger added, and older news of the family adding it does not bring it back", async () => {
     const { familyId } = await fixture();
 
     expect(await groupCandidateRepository.recordAdded(added("-2003", "stranger"))).toEqual({ status: "unknown_adder" });
+    expect(await groupCandidateRepository.recordAdded(added("-2003", "candidate-owner", new Date(AT.getTime() - 1_000))))
+      .toEqual({ status: "unchanged" });
     expect(await groupCandidateRepository.listWaiting(familyId)).toEqual([]);
   });
 
-  it("forgets a group the bot left, and lists no group that is connected", async () => {
+  it("forgets a group the bot left, for good against older news, and lists no group that is connected", async () => {
     const { familyId } = await fixture();
+    const before = new Date(AT.getTime() - 1_000);
+    const after = new Date(AT.getTime() + 1_000);
     await groupCandidateRepository.recordAdded(added("-2001", "candidate-owner"));
     await groupCandidateRepository.recordAdded(added("-2002", "candidate-owner"));
+    await groupCandidateRepository.recordAdded(added("-2003", "candidate-owner"));
 
-    await groupCandidateRepository.forget({ changedAt: new Date(AT.getTime() - 1_000), telegramChatId: "-2001" });
-    await groupCandidateRepository.forget({ changedAt: new Date(AT.getTime() + 1_000), telegramChatId: "-2002" });
+    await groupCandidateRepository.forget({ changedAt: after, telegramChatId: "-2001" });
+    // News of one second cannot be told apart: the bot is taken as gone.
+    await groupCandidateRepository.forget({ changedAt: AT, telegramChatId: "-2002" });
+    // News older than the bot being added does not end its waiting.
+    await groupCandidateRepository.forget({ changedAt: before, telegramChatId: "-2003" });
+    // The bot left a chat nothing was known of: news of it being added before that comes late.
+    await groupCandidateRepository.forget({ changedAt: AT, telegramChatId: "-2004" });
+
+    expect(await groupCandidateRepository.recordAdded(added("-2001", "candidate-owner"))).toEqual({ status: "unchanged" });
+    expect(await groupCandidateRepository.recordAdded(added("-2004", "candidate-owner", before))).toEqual({ status: "unchanged" });
+    expect((await groupCandidateRepository.listWaiting(familyId)).map((group) => group.telegramChatId)).toEqual(["-2003"]);
+
     await database().query(
       `INSERT INTO telegram_groups (family_id, telegram_chat_id, title, type, message_mode, tool_allowlist, skill_allowlist, telegram_chat_type)
-       VALUES ($1, '-2001', 'Группа -2001', 'external', 'all', '{}', '{}', 'supergroup')`,
+       VALUES ($1, '-2003', 'Группа -2003', 'external', 'all', '{}', '{}', 'supergroup')`,
       [familyId],
     );
-
     expect(await groupCandidateRepository.listWaiting(familyId)).toEqual([]);
-    const kept = await database().query("SELECT telegram_chat_id FROM telegram_group_candidates");
-    expect(kept.rows).toEqual([{ telegram_chat_id: "-2001" }]);
+
+    // The bot added again after it left waits again.
+    const again = new Date(AT.getTime() + 2_000);
+    expect(await groupCandidateRepository.recordAdded(added("-2001", "candidate-member", again)))
+      .toEqual({ addedBy: "Мария", familyId, status: "waiting", title: "Группа -2001" });
+    expect((await groupCandidateRepository.listWaiting(familyId)).map((group) => group.telegramChatId)).toEqual(["-2001"]);
   });
 });

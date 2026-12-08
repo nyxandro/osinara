@@ -8,11 +8,13 @@
  * `oneOf` names none, so every value comes as text — false as "false", 902 as "902" — and the exact schema
  * refuses the call. Through `flatActionInput` the model sees `action` and every field of every action as the
  * optional properties of one object; what it sends is then checked against the union, so each action still takes
- * exactly its own fields with their own requirements.
+ * exactly its own fields with their own requirements. Since the object itself requires nothing, every field's
+ * description names the actions that take it and marks those that require it: "link (required), update: …".
  */
 import { z } from "zod";
 
 interface FlatField {
+  /** The actions taking the field, by the text they describe it with ("" for none), as "link (required)". */
   readonly descriptions: Map<string, string[]>;
   readonly schema: z.ZodType;
   readonly type: string;
@@ -24,10 +26,8 @@ function typeOf(schema: z.ZodType): string {
 }
 
 function describeField(field: FlatField): z.ZodType {
-  const texts = [...field.descriptions.entries()];
-  if (texts.length === 0) return field.schema.optional();
-  if (texts.length === 1) return field.schema.describe(texts[0]![0]).optional();
-  return field.schema.describe(texts.map(([text, actions]) => `${actions.join(", ")}: ${text}`).join("; ")).optional();
+  const parts = [...field.descriptions].map(([text, actions]) => (text === "" ? actions.join(", ") : `${actions.join(", ")}: ${text}`));
+  return field.schema.describe(parts.join("; ")).optional();
 }
 
 /** `union` as the model sees it: one object; what it sends is parsed by `union` itself. */
@@ -39,14 +39,16 @@ export function flatActionInput<Union extends z.ZodDiscriminatedUnion>(union: Un
     const action = (discriminator as z.ZodLiteral<string>).value;
     actions.push(action);
     for (const [name, declared] of Object.entries(shape) as Array<[string, z.ZodType]>) {
-      const schema = declared instanceof z.ZodOptional ? declared.unwrap() as z.ZodType : declared;
-      const description = declared.description ?? schema.description;
+      const optional = declared instanceof z.ZodOptional;
+      const schema = optional ? declared.unwrap() as z.ZodType : declared;
+      const description = declared.description ?? schema.description ?? "";
       const type = typeOf(schema);
       const field = fields.get(name) ?? { descriptions: new Map<string, string[]>(), schema, type };
       if (field.type !== type) {
         throw new Error(`AGENT_TOOL_FLAT_INPUT_CONFLICT: the field ${name} has different types in different actions`);
       }
-      if (description !== undefined) field.descriptions.set(description, [...field.descriptions.get(description) ?? [], action]);
+      const taker = optional ? action : `${action} (required)`;
+      field.descriptions.set(description, [...field.descriptions.get(description) ?? [], taker]);
       fields.set(name, field);
     }
   }
