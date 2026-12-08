@@ -18,7 +18,7 @@ export type Bitrix24ChatAction = "read" | "send" | "status" | "upload";
 
 export type Bitrix24ChatCall =
   | { readonly action: "read"; readonly before?: number; readonly chat?: string; readonly limit?: number }
-  | { readonly action: "send"; readonly chat?: string; readonly replyTo?: number; readonly text: string }
+  | { readonly action: "send"; readonly chat?: string; readonly removeAfterSend?: string; readonly replyTo?: number; readonly text: string }
   | { readonly action: "status"; readonly chat?: string }
   | {
       readonly action: "upload";
@@ -49,6 +49,10 @@ function actionSchemas(owner: boolean) {
     send: z.object({
       action: z.literal("send"),
       ...target,
+      ...(owner ? {} : {
+        removeAfterSend: z.string().min(1).max(PATH_MAX_LENGTH).optional()
+          .describe("A file or folder of the group's folder to delete once the message is in the chat: the last step of a daily archive"),
+      }),
       replyTo: messageNumber.optional().describe("The number of a message in the same chat to answer"),
       text: text.describe("The message; a signature is added to it"),
     }).strict(),

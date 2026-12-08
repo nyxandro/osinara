@@ -8,6 +8,8 @@
  * - Reading goes back page by page from the last message the bot saw, says when nothing earlier is visible, and
  *   refuses a message of another chat; so does answering one.
  * - A refusal because the bot is not in the chat marks the chat; a text over Bitrix's limit is refused unsent.
+ * - A message that closes a daily archive deletes the folder once it is in the chat, and only the files that were
+ *   there before it went; a wrong path refuses the message unsent, a refused message keeps the folder.
  */
 import { unzipSync } from "fflate";
 import { describe, expect, it, vi } from "vitest";
@@ -173,5 +175,32 @@ describe("sending a message", () => {
       .resolves.toEqual({ chatTitle: "Проект Альфа", messageId: 901 });
     expect(client.sendMessage.mock.calls[0]!.at(2)).toMatchObject({ replyId: 110 });
     expect(linkRepository.setBotMissing).toHaveBeenCalledWith("id-chat5", false);
+  });
+
+  it("closes a daily archive: deletes the folder after the summary, and only what was there before it went", async () => {
+    const { actions, client, files } = setup();
+    const cleanup = { ctx: {} as never, path: "archive/2026-12-07", scope: "group" as const };
+    // A file the next run saves while the summary is on its way is not deleted with it.
+    client.sendMessage.mockImplementationOnce(async () => {
+      files.list.mockResolvedValue([...FOLDER, "archive/2026-12-07/files/3-c.jpg"].map((path) => ({ byteSize: 400, path, updatedAt: new Date(0) })));
+      return { messageId: 902 };
+    });
+
+    await expect(actions.send(TARGET, { replyTo: 110, text: "Итоги дня" }, SIGNATURE, cleanup))
+      .resolves.toEqual({ chatTitle: "Проект Альфа", messageId: 902, removed: 3 });
+    expect(files.remove).toHaveBeenCalledWith({}, "group", FOLDER);
+  });
+
+  it("refuses a summary unsent when the folder to delete is not there, and keeps the folder when the summary is refused", async () => {
+    const { actions, client, files } = setup();
+
+    await expect(actions.send(TARGET, { text: "Итоги" }, SIGNATURE, { ctx: {} as never, path: "missing.pdf", scope: "group" }))
+      .rejects.toMatchObject({ code: "AGENT_BITRIX24_PATH_INVALID" });
+    expect(client.sendMessage).not.toHaveBeenCalled();
+
+    client.sendMessage.mockRejectedValueOnce(new AppError("AGENT_BITRIX24_RATE_LIMITED", "Битрикс24 просит подождать.", { isExpectedRefusal: true }));
+    await expect(actions.send(TARGET, { text: "Итоги" }, SIGNATURE, { ctx: {} as never, path: "archive/2026-12-07", scope: "group" }))
+      .rejects.toMatchObject({ code: "AGENT_BITRIX24_RATE_LIMITED" });
+    expect(files.remove).not.toHaveBeenCalled();
   });
 });

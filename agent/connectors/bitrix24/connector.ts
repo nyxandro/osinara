@@ -8,7 +8,7 @@
  * - `BITRIX24_DISCONNECT_CONSEQUENCE`: the closing sentences of the disconnect card.
  * - `bitrix24LinkConsequence`: the closing sentences of the card that links a group with a chat, by its rights.
  *
- * The owner's prompt line comes with the service skill (step 9).
+ * Only the owner reads the prompt line: a group learns its chat from `bitrix24_chat` alone.
  */
 import { defineConnector } from "../host/contract.js";
 import { AGENT_DISPLAY_NAME } from "../host/identity.js";
@@ -22,6 +22,9 @@ export const BITRIX24_WEBHOOK_PATTERN =
 
 export const BITRIX24_DISCONNECT_CONSEQUENCE =
   `Бот «${AGENT_DISPLAY_NAME}» будет удалён из Битрикса и всех чатов, связи групп будут стёрты. Чтобы подключить снова, понадобится вебхук, а бота придётся добавить в чаты заново.`;
+
+const PROMPT_LINE =
+  "- Bitrix24: `manage_bitrix24` connects the family's portal and links external groups with the chats of its bot; `bitrix24_chat` writes to and reads those chats. Load the service skill `bitrix24` first. The incoming webhook comes only as a message in this private chat: never ask for it anywhere else.";
 
 const LINK_WRITE = "Участники группы смогут просить агента писать в этот чат, а автоматизации группы — выгружать туда переписку и файлы.";
 const LINK_READ = "Участники группы увидят всё, что пишут в этом чате, включая архивы и сообщения из других связанных Telegram-групп.";
@@ -46,7 +49,7 @@ export const BITRIX24_DECLARATION = defineConnector({
   infra: { environment: [], nginxLocations: [], programs: [], volumes: [] },
   name: "bitrix24",
   noticeKinds: ["bitrix24_connection"],
-  promptLines: {},
+  promptLines: { owner: PROMPT_LINE },
   routePaths: [],
   secretPatterns: [BITRIX24_WEBHOOK_PATTERN],
   tables: ["bitrix24_connections", "bitrix24_chats", "bitrix24_links"],

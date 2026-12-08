@@ -8,6 +8,7 @@
  * - A right taken away after the tool was shown is refused at the call, and nothing is sent.
  * - A group writes only to its link's chat, signed with the author of the live message or the automation.
  * - A wake-up, a background task's result and a delegated child cannot write; a run by schedule can.
+ * - Only a group may delete a folder after a message, and only in the group's own folder.
  */
 import { describe, expect, it, vi } from "vitest";
 import type { z } from "zod";
@@ -51,11 +52,16 @@ function setup(options: { caller?: ConnectorCaller; connection?: Bitrix24Connect
     setBotMissing: vi.fn(async () => undefined),
   };
   const repository = { connection: vi.fn(async () => connection) };
+  const files = {
+    list: vi.fn(async () => [{ byteSize: 10, path: "archive/2026-12-07/chat.txt", updatedAt: new Date(0) }]),
+    read: vi.fn(),
+    remove: vi.fn(async (_ctx: unknown, _scope: unknown, paths: readonly string[]) => [...paths]),
+  };
   const tools = createBitrix24Chat({
     access: createChatAccess({ linkRepository, links: { chatByNumber: async () => CHAT }, repository }),
     actions: createChatActions({
       client,
-      files: { list: vi.fn(), read: vi.fn(), remove: vi.fn() },
+      files,
       linkRepository,
       partMaxBytes: 1000,
     }),
@@ -66,7 +72,7 @@ function setup(options: { caller?: ConnectorCaller; connection?: Bitrix24Connect
   });
   const built = async () => (await tools.build(state.caller))[0];
   const call = async (input: Record<string, unknown>) => (await built())!.definition.execute(input, {} as ToolContext);
-  return { built, call, client, linkRepository, state, tools };
+  return { built, call, client, files, linkRepository, state, tools };
 }
 
 function accepts(schema: unknown, input: Record<string, unknown>): boolean {
@@ -79,6 +85,7 @@ describe("which bitrix24_chat a caller gets", () => {
 
     expect(accepts(tool!.definition.inputSchema, { action: "send", chat: "chat5", text: "Привет" })).toBe(true);
     expect(accepts(tool!.definition.inputSchema, { action: "send", text: "Привет" })).toBe(false);
+    expect(accepts(tool!.definition.inputSchema, { action: "send", chat: "chat5", removeAfterSend: "archive", text: "Привет" })).toBe(false);
     expect(accepts(tool!.definition.inputSchema, { action: "upload", chat: "chat5", path: "a.pdf", scope: "personal" })).toBe(true);
     expect(tool!.readActions).toEqual(["status", "read"]);
   });
@@ -87,6 +94,7 @@ describe("which bitrix24_chat a caller gets", () => {
     const writer = await setup().built();
     expect(accepts(writer!.definition.inputSchema, { action: "send", text: "Привет" })).toBe(true);
     expect(accepts(writer!.definition.inputSchema, { action: "send", chat: "chat9", text: "Привет" })).toBe(false);
+    expect(accepts(writer!.definition.inputSchema, { action: "send", removeAfterSend: "archive/2026-12-07", replyTo: 902, text: "Итоги" })).toBe(true);
     expect(accepts(writer!.definition.inputSchema, { action: "read" })).toBe(false);
     expect(writer!.readActions).toEqual(["status"]);
 
@@ -134,6 +142,15 @@ describe("a call of bitrix24_chat", () => {
       text: "Смета готова\n\n— по просьбе Иван Петров (@ivan) из Telegram «Клиент Альфа»",
     });
     expect(linkRepository.recordWrite).toHaveBeenCalledWith("link-1", { delivered: true, errorCode: null });
+  });
+
+  it("deletes the day's folder in the group's own folder once the summary is in the chat", async () => {
+    const { call, files } = setup();
+
+    await expect(call({ action: "send", removeAfterSend: "archive/2026-12-07", text: "Итоги дня" }))
+      .resolves.toEqual({ chatTitle: "Проект Альфа", messageId: 901, removed: 1 });
+    expect(files.list).toHaveBeenCalledWith({}, "group", "archive/2026-12-07");
+    expect(files.remove).toHaveBeenCalledWith({}, "group", ["archive/2026-12-07/chat.txt"]);
   });
 
   it("signs a run by schedule with the automation, and the owner as the owner", async () => {

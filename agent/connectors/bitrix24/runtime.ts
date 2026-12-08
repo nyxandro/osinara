@@ -7,7 +7,8 @@
  *
  * `manage_bitrix24` shows only in the owner's private chat. A scenario of the owner keeps it for reading the
  * connection's state; a delegated child and a private question (`/me`) get nothing. `bitrix24_chat` is built for
- * each step from the live link: see `tools/bitrix24-chat.ts`. The service skill comes with its step.
+ * each step from the live link: see `tools/bitrix24-chat.ts`. The service skill `bitrix24` — connecting, links and
+ * the daily archive's steps — comes wherever `manage_bitrix24` is, that is to the owner in the private chat.
  */
 import { defineConnectorRuntime, type ConnectorRuntime } from "../host/contract.js";
 import { manageBitrix24Card } from "./bitrix24-approval-cards.js";
@@ -22,6 +23,7 @@ export function load(): ConnectorRuntime {
     capture: bitrix24Capture,
     dynamicTools: { build: (caller) => bitrix24ChatTools.build(caller), names: ["bitrix24_chat"] },
     schedules: [bitrix24EventsSchedule()],
+    serviceSkills: [{ environments: new Set(["private"]), name: "bitrix24", tools: ["manage_bitrix24"] }],
     tools: [
       {
         child: "none",

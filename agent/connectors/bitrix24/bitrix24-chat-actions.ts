@@ -11,7 +11,8 @@
  * - A write is never repeated. Each one's outcome is kept on the link: when something was delivered and the code of
  *   the last refusal; a refusal because the bot is not in the chat marks the chat, a delivered write clears the mark.
  * - A folder goes as zip parts one after another; the first failure stops the rest. Files are deleted only after
- *   every part is in the chat, and only the files that were packed.
+ *   every part is in the chat, and only the files that were packed. A message may delete a folder once it is in the
+ *   chat — the summary that closes a daily archive — and only the files that were there before it went.
  * - What Bitrix returns of a chat is untrusted data: people of the company write it.
  */
 import { posix } from "node:path";
@@ -238,16 +239,25 @@ export function createChatActions(dependencies: Dependencies) {
       };
     },
 
-    async send(target: ChatTarget, input: { replyTo?: number; text: string }, signature: string) {
+    /** `cleanup` is found before the message goes, so a wrong path refuses the call instead of following it. */
+    async send(
+      target: ChatTarget,
+      input: { replyTo?: number; text: string },
+      signature: string,
+      cleanup?: { ctx: FileContext; path: string; scope: WorkspaceScope },
+    ) {
       const text = signed(input.text, signature);
       if (input.replyTo !== undefined) {
         const answer = await context(target, input.replyTo, 1);
         if (!answer.messages.some((message) => message.id === input.replyTo)) throw messageNotInChat(input.replyTo, target);
       }
+      const doomed = cleanup === undefined ? null : await located(cleanup.ctx, cleanup.scope, cleanup.path);
       const { messageId } = await written(target, () => client.sendMessage(webhookOf(target.connection), botOf(target.connection), {
         chat: { dialogId: target.chat.dialogId, title: target.chat.title }, replyId: input.replyTo, text,
       }));
-      return { chatTitle: target.chat.title, messageId };
+      if (cleanup === undefined || doomed === null) return { chatTitle: target.chat.title, messageId };
+      const paths = doomed.kind === "file" ? [doomed.file.file.path] : doomed.files.map((file) => file.path);
+      return { chatTitle: target.chat.title, messageId, ...await removeSent(cleanup.ctx, cleanup.scope, paths) };
     },
 
     async upload(
