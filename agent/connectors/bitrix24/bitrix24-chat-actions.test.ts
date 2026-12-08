@@ -1,0 +1,177 @@
+/**
+ * What `bitrix24_chat` does in its chat.
+ *
+ * Constructs covered:
+ * - A folder goes as numbered zip parts, the caption on the first; a failure stops the rest, keeps the folder and
+ *   says which parts went. Files are deleted only after every part, and only those that were packed.
+ * - A file goes as it is; a path that is neither is refused.
+ * - Reading goes back page by page from the last message the bot saw, says when nothing earlier is visible, and
+ *   refuses a message of another chat; so does answering one.
+ * - A refusal because the bot is not in the chat marks the chat; a text over Bitrix's limit is refused unsent.
+ */
+import { unzipSync } from "fflate";
+import { describe, expect, it, vi } from "vitest";
+
+import { AppError } from "../host/tools.js";
+import type { ChatTarget } from "./bitrix24-chat-access.js";
+import { createChatActions } from "./bitrix24-chat-actions.js";
+import type { Bitrix24ContextMessage } from "./bitrix24-client.js";
+import type { Bitrix24Connection } from "./bitrix24-repository.js";
+
+vi.mock("./bitrix24-credentials.js", () => ({
+  botOf: () => ({ id: 456, token: "bot-token" }),
+  webhookOf: () => ({ host: "example.bitrix24.ru", token: "webhook-token", userId: 1 }),
+}));
+
+const TARGET: ChatTarget = {
+  chat: { botMissingSince: null, connectionId: "connection-1", dialogId: "chat5", id: "id-chat5", joinedAt: new Date(0), lastMessageId: 120, title: "Проект Альфа" },
+  connection: { botId: 456, familyId: "family-1", id: "connection-1", status: "active" } as Bitrix24Connection,
+  link: { canRead: true, canWrite: true, chatId: "id-chat5", connectionId: "connection-1", familyId: "family-1", groupId: "group-1", id: "link-1", lastWriteAt: null, lastWriteErrorCode: null },
+};
+const FOLDER = ["archive/2026-12-07/chat.txt", "archive/2026-12-07/files/1-a.jpg", "archive/2026-12-07/files/2-b.jpg"];
+const SIGNATURE = "— автоматизация «Итоги дня» из Telegram «Клиент Альфа»";
+
+function message(id: number, chatId = 5, text = `сообщение ${id}`): Bitrix24ContextMessage {
+  return { authorId: id === 100 ? 456 : 7, chatId, date: "2026-12-07T10:00:00+03:00", id, isSystem: false, params: [], text };
+}
+
+function setup() {
+  const uploads: { message: string; name: string; entries: string[] }[] = [];
+  const client = {
+    messageContext: vi.fn(async (_webhook: unknown, _bot: unknown, request: { messageId: number; range: number }) => {
+      const ids = Array.from({ length: 2 * request.range + 1 }, (_, index) => request.messageId - request.range + index).filter((id) => id > 60);
+      return { hasNextPage: false, hasPrevPage: ids[0]! > 61, messages: ids.map((id) => message(id)), users: [{ bot: false, id: 7, name: "Мария" }] };
+    }),
+    sendMessage: vi.fn(async () => ({ messageId: 901 })),
+    uploadFile: vi.fn(async (_webhook: unknown, _bot: unknown, file: { content: Buffer; message?: string; name: string }) => {
+      uploads.push({ entries: Object.keys(unzipSync(new Uint8Array(file.content))).sort(), message: file.message ?? "", name: file.name });
+      return { fileId: uploads.length, messageId: 900 + uploads.length };
+    }),
+  };
+  const files = {
+    list: vi.fn(async (_ctx: unknown, _scope: unknown, path: string) => {
+      if (path !== "archive/2026-12-07") throw new AppError("AGENT_WORKSPACE_PATH_INVALID", "Путь workspace должен указывать на каталог");
+      return FOLDER.map((file) => ({ byteSize: 400, path: file, updatedAt: new Date("2026-12-07T10:00:00Z") }));
+    }),
+    read: vi.fn(async (_ctx: unknown, _scope: unknown, path: string) => {
+      if (path === "missing.pdf") throw new AppError("AGENT_WORKSPACE_FILE_NOT_FOUND", "Файл не найден в выбранном workspace");
+      return { bytes: Buffer.from(`содержимое ${path}`), file: { byteSize: 10, path } as never, workspaceId: "workspace-1" };
+    }),
+    remove: vi.fn(async (_ctx: unknown, _scope: unknown, paths: readonly string[]) => [...paths]),
+  };
+  const linkRepository = { recordWrite: vi.fn(async () => undefined), setBotMissing: vi.fn(async () => undefined) };
+  // One packed file per part: each costs 400 bytes plus its headers.
+  const actions = createChatActions({ client, files, linkRepository, partMaxBytes: 700 });
+  const upload = (input: { path: string; removeAfterUpload?: boolean; text?: string }) =>
+    actions.upload({} as never, TARGET, { archivePrefix: "Клиент Альфа", scope: "group", ...input }, SIGNATURE);
+  return { actions, client, files, linkRepository, upload, uploads };
+}
+
+describe("sending a folder", () => {
+  it("sends numbered zip parts with the caption on the first, then deletes what was packed", async () => {
+    const { files, upload, uploads } = setup();
+
+    await expect(upload({ path: "archive/2026-12-07", removeAfterUpload: true, text: "Архив за день" })).resolves.toEqual({
+      chatTitle: "Проект Альфа",
+      messages: [1, 2, 3].map((part) => ({ messageId: 900 + part, name: `Клиент Альфа 2026-12-07 (${part} из 3).zip` })),
+      removed: 3,
+    });
+    expect(uploads.map((part) => part.entries)).toEqual([["chat.txt"], ["files/1-a.jpg"], ["files/2-b.jpg"]]);
+    expect(uploads.map((part) => part.message)).toEqual([`Архив за день\n\n${SIGNATURE}`, SIGNATURE, SIGNATURE]);
+    expect(files.remove).toHaveBeenCalledWith({}, "group", FOLDER);
+  });
+
+  it("stops at a failed part, keeps the folder and says which parts went", async () => {
+    const { client, files, linkRepository, upload } = setup();
+    client.uploadFile.mockImplementationOnce(async () => ({ fileId: 1, messageId: 901 }))
+      .mockImplementationOnce(async () => {
+        throw new AppError("AGENT_BITRIX24_STORAGE_FULL", "На Диске Битрикс24 закончилось место — файл не загружен.", { isExpectedRefusal: true });
+      });
+
+    const error = await upload({ path: "archive/2026-12-07", removeAfterUpload: true }).catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({ code: "AGENT_BITRIX24_UPLOAD_PARTIAL" });
+    expect((error as Error).message).toContain("ушла часть 1 из 3 (сообщения 901); часть 2 не загружена");
+    expect((error as Error).message).toContain("AGENT_BITRIX24_STORAGE_FULL");
+    expect(client.uploadFile).toHaveBeenCalledTimes(2);
+    expect(files.remove).not.toHaveBeenCalled();
+    expect(linkRepository.recordWrite).toHaveBeenLastCalledWith("link-1", { delivered: false, errorCode: "AGENT_BITRIX24_STORAGE_FULL" });
+  });
+
+  it("sends a file as it is and refuses a path that is neither a file nor a folder", async () => {
+    const { upload, uploads, client } = setup();
+    client.uploadFile.mockImplementationOnce(async () => ({ fileId: 1, messageId: 905 }));
+
+    await expect(upload({ path: "report.pdf" })).resolves.toEqual({ chatTitle: "Проект Альфа", messages: [{ messageId: 905, name: "report.pdf" }] });
+    expect(client.uploadFile.mock.calls[0]!.at(2)).toMatchObject({ content: Buffer.from("содержимое report.pdf"), message: SIGNATURE, name: "report.pdf" });
+    await expect(upload({ path: "missing.pdf" })).rejects.toMatchObject({ code: "AGENT_BITRIX24_PATH_INVALID" });
+    expect(uploads).toEqual([]);
+  });
+});
+
+describe("reading the chat", () => {
+  it("goes back page by page from the last message the bot saw", async () => {
+    const { actions } = setup();
+
+    const first = await actions.read(TARGET, { limit: 20 });
+    expect(first.messages.map((entry) => entry.id)).toEqual(Array.from({ length: 20 }, (_, index) => 101 + index));
+    expect(first.nextBefore).toBe(101);
+    expect(first.messages[0]).toMatchObject({ author: "Мария", text: "сообщение 101" });
+
+    const earlier = await actions.read(TARGET, { before: 70, limit: 20 });
+    expect(earlier.messages.map((entry) => entry.id)).toEqual(Array.from({ length: 9 }, (_, index) => 61 + index));
+    expect(earlier).toMatchObject({ nextBefore: null, note: expect.stringContaining("hides its history") });
+  });
+
+  it("refuses a message of another chat, to read or to answer", async () => {
+    const { actions, client } = setup();
+    client.messageContext.mockImplementation(async () => ({ hasNextPage: false, hasPrevPage: false, messages: [message(300, 9)], users: [] }));
+
+    await expect(actions.read(TARGET, { before: 300 })).rejects.toMatchObject({ code: "AGENT_BITRIX24_MESSAGE_NOT_IN_CHAT" });
+    await expect(actions.send(TARGET, { replyTo: 300, text: "Ответ" }, SIGNATURE)).rejects.toMatchObject({ code: "AGENT_BITRIX24_MESSAGE_NOT_IN_CHAT" });
+    expect(client.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("says when the chat hides messages from before the bot was added", async () => {
+    const { actions, client } = setup();
+    client.messageContext.mockRejectedValueOnce(new AppError("AGENT_BITRIX24_CALL_FAILED", "Битрикс24 не выполнил запрос.", { details: { bitrixError: "MESSAGE_ACCESS_DENIED" } }));
+
+    await expect(actions.read(TARGET, { before: 70 })).rejects.toMatchObject({ code: "AGENT_BITRIX24_MESSAGE_HIDDEN" });
+  });
+
+  it("cuts a page of long messages and leaves the rest for the next one", async () => {
+    const { actions, client } = setup();
+    client.messageContext.mockImplementationOnce(async () => ({
+      hasNextPage: false, hasPrevPage: false, messages: [message(118, 5, "а".repeat(30_000)), message(119, 5, "б".repeat(30_000)), message(120, 5, "в".repeat(50_000))], users: [],
+    }));
+
+    const page = await actions.read(TARGET, {});
+
+    expect(page.messages).toHaveLength(1);
+    expect(page.messages[0]).toMatchObject({ id: 120, truncated: true });
+    expect(page.nextBefore).toBe(120);
+  });
+});
+
+describe("sending a message", () => {
+  it("marks the chat when the bot is not in it, and refuses a text over the limit unsent", async () => {
+    const { actions, client, linkRepository } = setup();
+    client.sendMessage.mockRejectedValueOnce(new AppError("AGENT_BITRIX24_BOT_NOT_IN_CHAT", "Бота «Осинара» нет в чате.", { isExpectedRefusal: true }));
+
+    await expect(actions.send(TARGET, { text: "Привет" }, SIGNATURE)).rejects.toMatchObject({ code: "AGENT_BITRIX24_BOT_NOT_IN_CHAT" });
+    expect(linkRepository.setBotMissing).toHaveBeenCalledWith("id-chat5", true);
+    expect(linkRepository.recordWrite).toHaveBeenCalledWith("link-1", { delivered: false, errorCode: "AGENT_BITRIX24_BOT_NOT_IN_CHAT" });
+
+    await expect(actions.send(TARGET, { text: "а".repeat(19_990) }, SIGNATURE)).rejects.toMatchObject({ code: "AGENT_BITRIX24_TEXT_TOO_LONG" });
+    expect(client.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers a message of its own chat and clears the mark once a write is delivered", async () => {
+    const { actions, client, linkRepository } = setup();
+
+    await expect(actions.send({ ...TARGET, chat: { ...TARGET.chat, botMissingSince: new Date(0) } }, { replyTo: 110, text: "Итоги" }, SIGNATURE))
+      .resolves.toEqual({ chatTitle: "Проект Альфа", messageId: 901 });
+    expect(client.sendMessage.mock.calls[0]!.at(2)).toMatchObject({ replyId: 110 });
+    expect(linkRepository.setBotMissing).toHaveBeenCalledWith("id-chat5", false);
+  });
+});

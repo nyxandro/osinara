@@ -141,6 +141,8 @@ export function createBitrix24Links(dependencies: Dependencies) {
   }
 
   return {
+    chatByNumber,
+
     /** The chats of the bot and the links of the groups, for the connection's status. */
     async overview(connection: Bitrix24Connection) {
       const chats = await links.chats(connection.id);

@@ -77,6 +77,8 @@ const CONTEXT = z.object({
   hasPrevPage: z.boolean(),
   messages: z.array(z.object({
     authorId: z.number().int().nonnegative(),
+    // getContext takes only a message's number, so the chat it answers from is checked by this field.
+    chatId: positiveInteger,
     date: z.string(),
     id: positiveInteger,
     isSystem: z.boolean(),

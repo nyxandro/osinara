@@ -10,6 +10,7 @@
  * - A link to the same chat keeps its last write, a link to another chat starts without one; a chat the bot is
  *   added to again is no longer missing it.
  * - Every change of a link is in the audit log, with the owner who made it.
+ * - A write's outcome stays on the link; a refusal keeps the time of the last delivered write.
  * - A page of events stores its chats with the offset that confirms it, or nothing at all.
  */
 import { randomBytes } from "node:crypto";
@@ -288,5 +289,26 @@ describeWithDatabase("bitrix24 repository", () => {
     for (const event of events.rows) {
       expect(event).toMatchObject({ actor_user_id: ownerId, metadata: { groupId, provider: "bitrix24" }, subject_id: link.id });
     }
+  });
+
+  it("keeps the outcome of the last write and the bot's absence from a chat", async () => {
+    const { connection, familyId, groupId, ownerId } = await connected("writes");
+    const chat = await bitrix24LinkRepository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Проект" });
+    const link = await saveLink({ canRead: false, canWrite: true, chatId: chat.id, connectionId: connection.id, createdBy: ownerId, familyId, groupId });
+
+    await bitrix24LinkRepository.recordWrite(link.id, { delivered: true, errorCode: null });
+    const delivered = (await bitrix24LinkRepository.linkOfGroup(groupId))!;
+    expect(delivered.lastWriteAt).toBeInstanceOf(Date);
+    await bitrix24LinkRepository.recordWrite(link.id, { delivered: false, errorCode: "AGENT_BITRIX24_BOT_NOT_IN_CHAT" });
+    await expect(bitrix24LinkRepository.linkOfGroup(groupId))
+      .resolves.toMatchObject({ lastWriteAt: delivered.lastWriteAt, lastWriteErrorCode: "AGENT_BITRIX24_BOT_NOT_IN_CHAT" });
+
+    await bitrix24LinkRepository.setBotMissing(chat.id, true);
+    const missing = (await bitrix24LinkRepository.chatById(chat.id))!;
+    expect(missing.botMissingSince).toBeInstanceOf(Date);
+    await bitrix24LinkRepository.setBotMissing(chat.id, true);
+    await expect(bitrix24LinkRepository.chatById(chat.id)).resolves.toMatchObject({ botMissingSince: missing.botMissingSince });
+    await bitrix24LinkRepository.setBotMissing(chat.id, false);
+    await expect(bitrix24LinkRepository.chatById(chat.id)).resolves.toMatchObject({ botMissingSince: null });
   });
 });

@@ -3,7 +3,8 @@
  *
  * Exports:
  * - `Bitrix24Chat`, `Bitrix24Link`: rows as the connector reads them.
- * - `bitrix24LinkRepository`: chats by number and by connection, and the links with their rights.
+ * - `bitrix24LinkRepository`: chats by number and by connection, the links with their rights, and the outcome of
+ *   the last write to a chat.
  *
  * Key constructs:
  * - That a link's group, chat and connection belong to one family is checked by the database's foreign keys.
@@ -105,6 +106,28 @@ export const bitrix24LinkRepository = {
       [connectionId, dialogId],
     );
     return found.rows[0] === undefined ? null : chatOf(found.rows[0]);
+  },
+
+  async chatById(id: string): Promise<Bitrix24Chat | null> {
+    const found = await connectorDatabase().query<ChatRow>("SELECT * FROM bitrix24_chats WHERE id = $1", [id]);
+    return found.rows[0] === undefined ? null : chatOf(found.rows[0]);
+  },
+
+  /** Bitrix does not tell when the bot leaves a chat: a refusal marks it, a delivered write clears the mark. */
+  async setBotMissing(chatId: string, missing: boolean): Promise<void> {
+    await connectorDatabase().query(
+      "UPDATE bitrix24_chats SET bot_missing_since = CASE WHEN $2 THEN COALESCE(bot_missing_since, now()) END WHERE id = $1",
+      [chatId, missing],
+    );
+  },
+
+  /** The outcome of the link's last write: when something was delivered, and the code of a refusal, if any. */
+  async recordWrite(linkId: string, outcome: { delivered: boolean; errorCode: string | null }): Promise<void> {
+    await connectorDatabase().query(
+      `UPDATE bitrix24_links SET last_write_at = CASE WHEN $2 THEN now() ELSE last_write_at END, last_write_error_code = $3
+       WHERE id = $1`,
+      [linkId, outcome.delivered, outcome.errorCode],
+    );
   },
 
   async chats(connectionId: string): Promise<Bitrix24Chat[]> {
