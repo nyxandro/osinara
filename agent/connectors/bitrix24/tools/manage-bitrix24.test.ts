@@ -6,6 +6,8 @@
  * - Disconnecting waits for the owner's button; the state and a retry do not.
  * - A retry the portal still does not answer, or one that needs a new webhook, says so.
  * - Disconnecting says when the bot stayed in Bitrix24.
+ * - Linking a group waits for the button; narrowing rights and unlinking do not; a scenario only lists chats.
+ * - Chats and links need an active connection.
  */
 import { describe, expect, it, vi } from "vitest";
 
@@ -29,16 +31,30 @@ function setup(caller: ConnectorCaller = OWNER, connection: Bitrix24Connection |
     disconnect: vi.fn(async () => ({ botLeft: null as AppError | null, portal: "example.bitrix24.ru" })),
     retry: vi.fn(async () => ({ kind: "active" as const, portal: "example.bitrix24.ru" }) as Awaited<ReturnType<typeof import("../bitrix24-registration.js").bitrix24Registration.retry>>),
   };
+  const links = {
+    findChats: vi.fn(async () => [{ botInChat: true, chat: "chat5", title: "Проект Альфа" }]),
+    link: vi.fn(async () => ({ changed: true })),
+    overview: vi.fn(async () => ({ chats: [], links: [] })),
+    setRights: vi.fn(async () => ({ canRead: false, canWrite: true })),
+    unlink: vi.fn(async () => ({ unlinked: true })),
+  };
   const tool = createManageBitrix24({
     callerOf: async () => caller,
+    links: links as never,
     presenceOf: () => caller.presence,
     registration,
     repository: { connection: async () => connection },
   });
-  const run = (action: "connect" | "disconnect" | "status") => tool.execute({ action }, {} as never);
-  const approval = (action: string) => tool.approval!({ session: {} as never, toolInput: { action } } as never);
-  return { approval, registration, run };
+  const call = (input: Record<string, unknown>) => tool.execute(input as never, {} as never);
+  const run = (action: "connect" | "disconnect" | "status") => call({ action });
+  const approval = (input: string | Record<string, unknown>) =>
+    tool.approval!({ session: {} as never, toolInput: typeof input === "string" ? { action: input } : input } as never);
+  return { approval, call, links, registration, run };
 }
+
+const LINK = {
+  action: "link", canRead: true, canWrite: false, chat: "chat5", chatTitle: "Проект Альфа", groupTitle: "Клиент Альфа", telegramChatId: "-100111",
+};
 
 describe("manage_bitrix24", () => {
   it("shows the connection's state", async () => {
@@ -49,6 +65,8 @@ describe("manage_bitrix24", () => {
       lastPollErrorCode: null,
       portal: "example.bitrix24.ru",
       state: "active",
+      chats: [],
+      links: [],
     });
     await expect(setup(OWNER, null).run("status")).resolves.toEqual({ connected: false });
   });
@@ -103,5 +121,44 @@ describe("manage_bitrix24", () => {
 
     registration.disconnect.mockResolvedValueOnce(null as never);
     await expect(run("disconnect")).rejects.toMatchObject({ code: "AGENT_BITRIX24_NOT_CONNECTED" });
+  });
+
+  it("waits for the button to link a group, not to narrow or unlink", () => {
+    const { approval } = setup();
+
+    expect(approval(LINK)).toBe("user-approval");
+    expect(approval({ ...LINK, canRead: false })).toBe("not-applicable");
+    expect(approval({ action: "update_rights", canRead: false, canWrite: true, telegramChatId: "-100111" })).toBe("not-applicable");
+    expect(approval({ action: "unlink", telegramChatId: "-100111" })).toBe("not-applicable");
+    expect(approval({ action: "list_chats", query: "Альфа" })).toBe("not-applicable");
+    expect(approval({ ...LINK, chat: "5" })).toBe("not-applicable");
+  });
+
+  it("lets a scenario list chats but not change a link", async () => {
+    const scenario = setup({ ...OWNER, presence: "scenario" });
+
+    await expect(scenario.call({ action: "list_chats" })).resolves.toMatchObject({ chats: [{ chat: "chat5" }] });
+    expect(scenario.approval(LINK)).toMatchObject({ type: "denied" });
+    for (const input of [LINK, { action: "update_rights", canRead: false, canWrite: true, telegramChatId: "-100111" }, { action: "unlink", telegramChatId: "-100111" }]) {
+      await expect(scenario.call(input)).rejects.toMatchObject({ code: "AGENT_BITRIX24_CHANGE_NEEDS_OWNER" });
+    }
+    expect(scenario.links.link).not.toHaveBeenCalled();
+    expect(scenario.links.setRights).not.toHaveBeenCalled();
+    expect(scenario.links.unlink).not.toHaveBeenCalled();
+  });
+
+  it("links on behalf of the owner", async () => {
+    const { call, links } = setup();
+
+    await call(LINK);
+    expect(links.link).toHaveBeenCalledWith(CONNECTION, "owner-1", LINK);
+  });
+
+  it("needs an active connection for chats and links", async () => {
+    for (const connection of [null, { ...CONNECTION, status: "registering" } as Bitrix24Connection]) {
+      const { call } = setup(OWNER, connection);
+      await expect(call({ action: "list_chats" })).rejects.toMatchObject({ code: "AGENT_BITRIX24_NOT_CONNECTED" });
+      await expect(call(LINK)).rejects.toMatchObject({ code: "AGENT_BITRIX24_NOT_CONNECTED" });
+    }
   });
 });

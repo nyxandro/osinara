@@ -24,6 +24,7 @@ import { connectorLog } from "../host/log.js";
 import { openConnectorSecret } from "../host/secrets.js";
 import { AppError, isAppError } from "../host/tools.js";
 import { type Bitrix24Client, type Bitrix24Webhook, bitrix24Client } from "./bitrix24-client.js";
+import { botOf, webhookOf } from "./bitrix24-credentials.js";
 import { webhookInvalid } from "./bitrix24-errors.js";
 import { type Bitrix24Connection, bitrix24Repository } from "./bitrix24-repository.js";
 import { BITRIX24_DECLARATION } from "./connector.js";
@@ -66,10 +67,6 @@ interface Dependencies {
 
 function bitrixAnswer(error: unknown): error is AppError {
   return isAppError(error) && error.code.startsWith("AGENT_BITRIX24_");
-}
-
-function webhookOf(connection: Bitrix24Connection): Bitrix24Webhook {
-  return { host: connection.portalHost, token: openConnectorSecret(CONNECTOR, connection.webhookToken), userId: connection.webhookUserId };
 }
 
 export function createBitrix24Registration(dependencies: Dependencies) {
@@ -172,7 +169,7 @@ export function createBitrix24Registration(dependencies: Dependencies) {
       let botLeft: AppError | null = null;
       if (connection.botId !== null) {
         try {
-          await client.unregisterBot(webhookOf(connection), { id: connection.botId, token: openConnectorSecret(CONNECTOR, connection.botToken) });
+          await client.unregisterBot(webhookOf(connection), botOf(connection));
         } catch (error) {
           if (!bitrixAnswer(error)) throw error;
           // A bot Bitrix no longer has needs no removal.

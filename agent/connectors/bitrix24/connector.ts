@@ -6,6 +6,7 @@
  *   links from external Telegram groups to those chats.
  * - `BITRIX24_WEBHOOK_PATTERN`: an incoming webhook's address, the secret the core keeps from the model.
  * - `BITRIX24_DISCONNECT_CONSEQUENCE`: the closing sentences of the disconnect card.
+ * - `bitrix24LinkConsequence`: the closing sentences of the card that links a group with a chat, by its rights.
  *
  * The owner's prompt line comes with the service skill (step 9).
  */
@@ -22,8 +23,26 @@ export const BITRIX24_WEBHOOK_PATTERN =
 export const BITRIX24_DISCONNECT_CONSEQUENCE =
   `Бот «${AGENT_DISPLAY_NAME}» будет удалён из Битрикса и всех чатов, связи групп будут стёрты. Чтобы подключить снова, понадобится вебхук, а бота придётся добавить в чаты заново.`;
 
+const LINK_WRITE = "Участники группы смогут просить агента писать в этот чат, а автоматизации группы — выгружать туда переписку и файлы.";
+const LINK_READ = "Участники группы увидят всё, что пишут в этом чате, включая архивы и сообщения из других связанных Telegram-групп.";
+const LINK_REPLACES = "Если группа уже связана с другим чатом, та связь заменится.";
+
+const LINK_CONSEQUENCES = {
+  read: `${LINK_READ} ${LINK_REPLACES}`,
+  readWrite: `${LINK_WRITE} ${LINK_READ} ${LINK_REPLACES}`,
+  write: `${LINK_WRITE} ${LINK_REPLACES}`,
+} as const;
+
+/** Null for a link with no right at all: such a link is refused, not confirmed. */
+export function bitrix24LinkConsequence(rights: { canRead: boolean; canWrite: boolean }): string | null {
+  if (rights.canRead && rights.canWrite) return LINK_CONSEQUENCES.readWrite;
+  if (rights.canRead) return LINK_CONSEQUENCES.read;
+  if (rights.canWrite) return LINK_CONSEQUENCES.write;
+  return null;
+}
+
 export const BITRIX24_DECLARATION = defineConnector({
-  approvalConsequences: [BITRIX24_DISCONNECT_CONSEQUENCE],
+  approvalConsequences: [BITRIX24_DISCONNECT_CONSEQUENCE, ...Object.values(LINK_CONSEQUENCES)],
   infra: { environment: [], nginxLocations: [], programs: [], volumes: [] },
   name: "bitrix24",
   noticeKinds: ["bitrix24_connection"],

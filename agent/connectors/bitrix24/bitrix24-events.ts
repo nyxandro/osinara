@@ -19,9 +19,9 @@ import { z } from "zod";
 
 import type { ConnectorSchedule } from "../host/contract.js";
 import { connectorLog } from "../host/log.js";
-import { openConnectorSecret } from "../host/secrets.js";
 import { isAppError } from "../host/tools.js";
 import { type Bitrix24Client, type Bitrix24Event, bitrix24Client } from "./bitrix24-client.js";
+import { botOf, webhookOf } from "./bitrix24-credentials.js";
 import { type Bitrix24Connection, bitrix24Repository } from "./bitrix24-repository.js";
 import { BITRIX24_DECLARATION } from "./connector.js";
 
@@ -82,9 +82,9 @@ export function createBitrix24Events(dependencies: Dependencies) {
   const { client, repository } = dependencies;
 
   async function poll(connection: Bitrix24Connection): Promise<void> {
-    const webhook = { host: connection.portalHost, token: openConnectorSecret(CONNECTOR, connection.webhookToken), userId: connection.webhookUserId };
+    const webhook = webhookOf(connection);
     // An active connection has its bot's id: the table's check holds it.
-    const bot = { id: connection.botId!, token: openConnectorSecret(CONNECTOR, connection.botToken) };
+    const bot = botOf(connection);
     let offset = connection.eventOffset;
     for (let page = 0; page < PAGES_PER_CYCLE; page += 1) {
       let answer: Awaited<ReturnType<Bitrix24Client["events"]>>;

@@ -7,6 +7,9 @@
  * - A registration that brings another bot marks every chat as missing the bot; removal takes everything.
  * - A group has at most one link: a second one replaces the first; deleting the group removes it.
  * - The database refuses a link between a family's connection and another family's group.
+ * - A link to the same chat keeps its last write, a link to another chat starts without one; a chat the bot is
+ *   added to again is no longer missing it.
+ * - Every change of a link is in the audit log, with the owner who made it.
  * - A page of events stores its chats with the offset that confirms it, or nothing at all.
  */
 import { randomBytes } from "node:crypto";
@@ -14,8 +17,9 @@ import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { closeDatabase, database } from "../../lib/database.js";
-import { withConnectorLock } from "../host/database.js";
+import { withConnectorLock, withTransaction } from "../host/database.js";
 import { openConnectorSecret } from "../host/secrets.js";
+import { bitrix24LinkRepository } from "./bitrix24-link-repository.js";
 import { bitrix24Repository } from "./bitrix24-repository.js";
 
 const enabled = process.env.RUN_DATABASE_INTEGRATION_TESTS === "true";
@@ -58,6 +62,10 @@ async function begin(input: Registration, webhookMessage = "100:1") {
 
 async function complete(connectionId: string, botId: number) {
   return await withConnectorLock("bitrix24", connectionId, (tx) => bitrix24Repository.completeRegistration(tx, { botId, connectionId }));
+}
+
+async function saveLink(input: Parameters<typeof bitrix24LinkRepository.saveLink>[1]) {
+  return await withTransaction((tx) => bitrix24LinkRepository.saveLink(tx, input));
 }
 
 async function connected(suffix: string, portalHost = "example.bitrix24.ru") {
@@ -104,8 +112,8 @@ describeWithDatabase("bitrix24 repository", () => {
   it("keeps the bot, its chats and links when the same portal sends a new webhook", async () => {
     const { connection, familyId, groupId, ownerId } = await connected("same");
     await complete(connection.id, 7);
-    const chat = await bitrix24Repository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Проект" });
-    await bitrix24Repository.saveLink({ canRead: false, canWrite: true, chatId: chat.id, connectionId: connection.id, createdBy: ownerId, familyId, groupId });
+    const chat = await bitrix24LinkRepository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Проект" });
+    await saveLink({ canRead: false, canWrite: true, chatId: chat.id, connectionId: connection.id, createdBy: ownerId, familyId, groupId });
 
     const { connection: renewed, renewed: renewedFlag, replacedPortal } = await begin({
       createdBy: ownerId, familyId, portalHost: "example.bitrix24.ru", webhookToken: "secondwebhooktoken", webhookUserId: 5,
@@ -116,7 +124,7 @@ describeWithDatabase("bitrix24 repository", () => {
     expect(renewed).toMatchObject({ botId: 7, id: connection.id, status: "registering", webhookMessage: "100:2", webhookUserId: 5 });
     expect(openConnectorSecret("bitrix24", renewed.botToken)).toBe(openConnectorSecret("bitrix24", connection.botToken));
     expect(openConnectorSecret("bitrix24", renewed.webhookToken)).toBe("secondwebhooktoken");
-    await expect(bitrix24Repository.linkOfGroup(groupId)).resolves.toMatchObject({ chatId: chat.id });
+    await expect(bitrix24LinkRepository.linkOfGroup(groupId)).resolves.toMatchObject({ chatId: chat.id });
     await expect(complete(connection.id, 7))
       .resolves.toMatchObject({ chatsToReAdd: [], connection: { status: "active" } });
     await expect(database().query("SELECT 1 FROM bitrix24_chats WHERE bot_missing_since IS NULL")).resolves.toMatchObject({ rowCount: 1 });
@@ -125,31 +133,33 @@ describeWithDatabase("bitrix24 repository", () => {
   it("marks every chat as missing the bot when the portal registers another bot", async () => {
     const { connection } = await connected("newbot");
     await complete(connection.id, 7);
-    await bitrix24Repository.saveChat({ connectionId: connection.id, dialogId: "chat34", title: "Склад" });
-    await bitrix24Repository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Проект" });
+    await bitrix24LinkRepository.saveChat({ connectionId: connection.id, dialogId: "chat34", title: "Склад" });
+    await bitrix24LinkRepository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Проект" });
 
     await expect(complete(connection.id, 8)).resolves.toMatchObject({ chatsToReAdd: ["Проект", "Склад"], connection: { botId: 8 } });
     await expect(database().query("SELECT 1 FROM bitrix24_chats WHERE bot_missing_since IS NULL")).resolves.toMatchObject({ rowCount: 0 });
+    await expect(bitrix24LinkRepository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Проект" }))
+      .resolves.toMatchObject({ botMissingSince: null });
   });
 
   it("removes a connection with its chats and links, and marks a refused one", async () => {
     const { connection, familyId, groupId, ownerId } = await connected("remove");
-    const chat = await bitrix24Repository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Проект" });
-    await bitrix24Repository.saveLink({ canRead: false, canWrite: true, chatId: chat.id, connectionId: connection.id, createdBy: ownerId, familyId, groupId });
+    const chat = await bitrix24LinkRepository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Проект" });
+    await saveLink({ canRead: false, canWrite: true, chatId: chat.id, connectionId: connection.id, createdBy: ownerId, familyId, groupId });
 
     await withConnectorLock("bitrix24", familyId, (tx) => bitrix24Repository.markRejected(tx, connection.id));
     await expect(bitrix24Repository.connection(familyId)).resolves.toMatchObject({ status: "rejected" });
     await withConnectorLock("bitrix24", familyId, (tx) => bitrix24Repository.remove(tx, connection.id));
 
     await expect(bitrix24Repository.connection(familyId)).resolves.toBeNull();
-    await expect(bitrix24Repository.linkOfGroup(groupId)).resolves.toBeNull();
+    await expect(bitrix24LinkRepository.linkOfGroup(groupId)).resolves.toBeNull();
     await expect(database().query("SELECT 1 FROM bitrix24_chats")).resolves.toMatchObject({ rowCount: 0 });
   });
 
   it("replaces the connection with its chats and links when another portal sends a webhook", async () => {
     const { connection, familyId, groupId, ownerId } = await connected("other");
-    const chat = await bitrix24Repository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Проект" });
-    await bitrix24Repository.saveLink({ canRead: true, canWrite: true, chatId: chat.id, connectionId: connection.id, createdBy: ownerId, familyId, groupId });
+    const chat = await bitrix24LinkRepository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Проект" });
+    await saveLink({ canRead: true, canWrite: true, chatId: chat.id, connectionId: connection.id, createdBy: ownerId, familyId, groupId });
 
     const { connection: replaced, replacedPortal } = await begin({
       createdBy: ownerId, familyId, portalHost: "other.bitrix24.ru", webhookToken: WEBHOOK_TOKEN, webhookUserId: 1,
@@ -159,41 +169,45 @@ describeWithDatabase("bitrix24 repository", () => {
     expect(replaced.id).not.toBe(connection.id);
     expect(replaced).toMatchObject({ botId: null, portalHost: "other.bitrix24.ru", status: "registering" });
     expect(openConnectorSecret("bitrix24", replaced.botToken)).not.toBe(openConnectorSecret("bitrix24", connection.botToken));
-    await expect(bitrix24Repository.linkOfGroup(groupId)).resolves.toBeNull();
+    await expect(bitrix24LinkRepository.linkOfGroup(groupId)).resolves.toBeNull();
     await expect(database().query("SELECT 1 FROM bitrix24_chats")).resolves.toMatchObject({ rowCount: 0 });
     await expect(bitrix24Repository.connection(familyId)).resolves.toMatchObject({ id: replaced.id });
   });
 
   it("replaces a group's link with its second one", async () => {
     const { connection, familyId, groupId, ownerId } = await connected("relink");
-    const first = await bitrix24Repository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Первый" });
-    const second = await bitrix24Repository.saveChat({ connectionId: connection.id, dialogId: "chat34", title: "Второй" });
+    const first = await bitrix24LinkRepository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Первый" });
+    const second = await bitrix24LinkRepository.saveChat({ connectionId: connection.id, dialogId: "chat34", title: "Второй" });
     const link = { connectionId: connection.id, createdBy: ownerId, familyId, groupId };
 
-    await bitrix24Repository.saveLink({ ...link, canRead: false, canWrite: true, chatId: first.id });
-    await bitrix24Repository.saveLink({ ...link, canRead: true, canWrite: false, chatId: second.id });
+    await saveLink({ ...link, canRead: false, canWrite: true, chatId: first.id });
+    await database().query("UPDATE bitrix24_links SET last_write_at = now(), last_write_error_code = 'AGENT_BITRIX24_RATE_LIMITED'");
+    await expect(saveLink({ ...link, canRead: true, canWrite: true, chatId: first.id }))
+      .resolves.toMatchObject({ lastWriteAt: expect.any(Date), lastWriteErrorCode: "AGENT_BITRIX24_RATE_LIMITED" });
+    await expect(saveLink({ ...link, canRead: true, canWrite: false, chatId: second.id }))
+      .resolves.toMatchObject({ lastWriteAt: null, lastWriteErrorCode: null });
 
-    await expect(bitrix24Repository.linkOfGroup(groupId))
+    await expect(bitrix24LinkRepository.linkOfGroup(groupId))
       .resolves.toMatchObject({ canRead: true, canWrite: false, chatId: second.id });
     await expect(database().query("SELECT 1 FROM bitrix24_links")).resolves.toMatchObject({ rowCount: 1 });
   });
 
   it("renames a chat the bot is already in instead of adding it twice", async () => {
     const { connection } = await connected("rename");
-    const first = await bitrix24Repository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Старое" });
-    const again = await bitrix24Repository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Новое" });
+    const first = await bitrix24LinkRepository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Старое" });
+    const again = await bitrix24LinkRepository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Новое" });
 
     expect(again).toMatchObject({ id: first.id, title: "Новое" });
   });
 
   it("removes the link with its Telegram group", async () => {
     const { connection, familyId, groupId, ownerId } = await connected("delete");
-    const chat = await bitrix24Repository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Проект" });
-    await bitrix24Repository.saveLink({ canRead: false, canWrite: true, chatId: chat.id, connectionId: connection.id, createdBy: ownerId, familyId, groupId });
+    const chat = await bitrix24LinkRepository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Проект" });
+    await saveLink({ canRead: false, canWrite: true, chatId: chat.id, connectionId: connection.id, createdBy: ownerId, familyId, groupId });
 
     await database().query("DELETE FROM telegram_groups WHERE id = $1", [groupId]);
 
-    await expect(bitrix24Repository.linkOfGroup(groupId)).resolves.toBeNull();
+    await expect(bitrix24LinkRepository.linkOfGroup(groupId)).resolves.toBeNull();
   });
 
   it("stores a page of events with its offset, and nothing of a page that fails", async () => {
@@ -241,13 +255,38 @@ describeWithDatabase("bitrix24 repository", () => {
   it("refuses to link a family's chat with another family's group", async () => {
     const { connection, familyId, ownerId } = await connected("ours");
     const stranger = await family("theirs");
-    const chat = await bitrix24Repository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Проект" });
+    const chat = await bitrix24LinkRepository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Проект" });
 
-    await expect(bitrix24Repository.saveLink({
+    await expect(saveLink({
       canRead: false, canWrite: true, chatId: chat.id, connectionId: connection.id, createdBy: ownerId, familyId, groupId: stranger.groupId,
     })).rejects.toMatchObject({ code: "23503" });
-    await expect(bitrix24Repository.saveLink({
+    await expect(saveLink({
       canRead: false, canWrite: true, chatId: chat.id, connectionId: connection.id, createdBy: ownerId, familyId: stranger.familyId, groupId: stranger.groupId,
     })).rejects.toMatchObject({ code: "23503" });
+  });
+
+  it("records every change of a link in the audit log, with the owner who made it", async () => {
+    const { connection, familyId, groupId, ownerId } = await connected("audit");
+    const chat = await bitrix24LinkRepository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Проект" });
+    const link = await saveLink({ canRead: true, canWrite: true, chatId: chat.id, connectionId: connection.id, createdBy: ownerId, familyId, groupId });
+
+    await expect(withTransaction((tx) => bitrix24LinkRepository.setRights(tx, { actorUserId: ownerId, canRead: false, canWrite: true, groupId })))
+      .resolves.toMatchObject({ canRead: false, canWrite: true });
+    await expect(withTransaction((tx) => bitrix24LinkRepository.removeLink(tx, { actorUserId: ownerId, groupId })))
+      .resolves.toMatchObject({ id: link.id });
+    await expect(withTransaction((tx) => bitrix24LinkRepository.removeLink(tx, { actorUserId: ownerId, groupId }))).resolves.toBeNull();
+    await expect(withTransaction((tx) => bitrix24LinkRepository.setRights(tx, { actorUserId: ownerId, canRead: false, canWrite: true, groupId })))
+      .resolves.toBeNull();
+
+    const events = await database().query<{ actor_user_id: string; event_type: string; metadata: Record<string, unknown>; subject_id: string }>(
+      "SELECT actor_user_id, event_type, metadata, subject_id FROM audit_events WHERE family_id = $1 ORDER BY created_at, event_type",
+      [familyId],
+    );
+    expect(events.rows.map((event) => event.event_type)).toEqual([
+      "integration.group_linked", "integration.group_rights_changed", "integration.group_unlinked",
+    ]);
+    for (const event of events.rows) {
+      expect(event).toMatchObject({ actor_user_id: ownerId, metadata: { groupId, provider: "bitrix24" }, subject_id: link.id });
+    }
   });
 });

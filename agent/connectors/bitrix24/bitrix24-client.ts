@@ -253,7 +253,8 @@ export function createBitrix24Client(dependencies: ClientDependencies) {
 
     async chat(webhook: Bitrix24Webhook, bot: Bitrix24Bot, chat: Bitrix24ChatRef) {
       const found = await call(webhook, "imbot.v2.Chat.get", { dialogId: chat.dialogId }, z.object({
-        chat: z.object({ dialogId: z.string(), id: positiveInteger, name: z.string(), type: z.string() }),
+        // `role` is the bot's own: `guest` in an open chat it does not belong to, which Chat.get still returns.
+        chat: z.object({ dialogId: z.string(), id: positiveInteger, name: z.string(), role: z.string(), type: z.string() }),
       }), { bot, chat, safeToRepeat: true });
       return found.chat;
     },

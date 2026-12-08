@@ -2,8 +2,9 @@
  * The Bitrix24 connector's tables (#597).
  *
  * Exports:
- * - `Bitrix24Connection`, `Bitrix24Chat`, `Bitrix24Link`: rows as the connector reads them; secrets stay sealed.
- * - `bitrix24Repository`: the family's portal and its bot, the chats the bot is in, the groups' links.
+ * - `Bitrix24Connection`: the row as the connector reads it; secrets stay sealed.
+ * - `bitrix24Repository`: the family's portal and its bot, and what the minute task learns from the bot's events.
+ * - `storedInteger`, `Queryable`: shared with the storage of chats and links (`bitrix24-link-repository.ts`).
  *
  * Changes of the connection itself take the transaction of the connector's lock on the family (`tx`), so a webhook,
  * a retry and a disconnect of one family never interleave.
@@ -13,7 +14,6 @@
  *   call to Bitrix is built.
  * - A new webhook of the same portal keeps the bot's code and token, so registering again finds the same bot with
  *   its chats and links; a webhook of another portal replaces the connection with everything under it.
- * - That a link's group, chat and connection belong to one family is checked by the database's foreign keys.
  */
 import { randomBytes } from "node:crypto";
 
@@ -50,28 +50,6 @@ export interface Bitrix24Connection {
   readonly webhookUserId: number;
 }
 
-export interface Bitrix24Chat {
-  readonly botMissingSince: Date | null;
-  readonly connectionId: string;
-  readonly dialogId: string;
-  readonly id: string;
-  readonly joinedAt: Date;
-  readonly lastMessageId: number;
-  readonly title: string;
-}
-
-export interface Bitrix24Link {
-  readonly canRead: boolean;
-  readonly canWrite: boolean;
-  readonly chatId: string;
-  readonly connectionId: string;
-  readonly familyId: string;
-  readonly groupId: string;
-  readonly id: string;
-  readonly lastWriteAt: Date | null;
-  readonly lastWriteErrorCode: string | null;
-}
-
 interface ConnectionRow {
   bot_code: string;
   bot_id: string | null;
@@ -89,32 +67,10 @@ interface ConnectionRow {
   webhook_user_id: string;
 }
 
-type Queryable = Pick<PoolClient, "query">;
-
-interface ChatRow {
-  bot_missing_since: Date | null;
-  connection_id: string;
-  dialog_id: string;
-  id: string;
-  joined_at: Date;
-  last_message_id: string;
-  title: string;
-}
-
-interface LinkRow {
-  can_read: boolean;
-  can_write: boolean;
-  chat_id: string;
-  connection_id: string;
-  family_id: string;
-  group_id: string;
-  id: string;
-  last_write_at: Date | null;
-  last_write_error_code: string | null;
-}
+export type Queryable = Pick<PoolClient, "query">;
 
 // PostgreSQL returns bigint as text; every stored number here is a Bitrix id or offset within 2^53.
-function integer(value: string, field: string): number {
+export function storedInteger(value: string, field: string): number {
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed)) {
     throw new AppError("AGENT_BITRIX24_STORED_VALUE_INVALID", `Сохранённое значение ${field} подключения Битрикс24 повреждено`);
@@ -125,10 +81,10 @@ function integer(value: string, field: string): number {
 function connectionOf(row: ConnectionRow): Bitrix24Connection {
   return {
     botCode: row.bot_code,
-    botId: row.bot_id === null ? null : integer(row.bot_id, "bot_id"),
+    botId: row.bot_id === null ? null : storedInteger(row.bot_id, "bot_id"),
     botToken: row.bot_token,
     botType: row.bot_type,
-    eventOffset: integer(row.event_offset, "event_offset"),
+    eventOffset: storedInteger(row.event_offset, "event_offset"),
     familyId: row.family_id,
     id: row.id,
     lastPollAt: row.last_poll_at,
@@ -137,33 +93,7 @@ function connectionOf(row: ConnectionRow): Bitrix24Connection {
     status: row.status,
     webhookMessage: row.webhook_message,
     webhookToken: row.webhook_token,
-    webhookUserId: integer(row.webhook_user_id, "webhook_user_id"),
-  };
-}
-
-function chatOf(row: ChatRow): Bitrix24Chat {
-  return {
-    botMissingSince: row.bot_missing_since,
-    connectionId: row.connection_id,
-    dialogId: row.dialog_id,
-    id: row.id,
-    joinedAt: row.joined_at,
-    lastMessageId: integer(row.last_message_id, "last_message_id"),
-    title: row.title,
-  };
-}
-
-function linkOf(row: LinkRow): Bitrix24Link {
-  return {
-    canRead: row.can_read,
-    canWrite: row.can_write,
-    chatId: row.chat_id,
-    connectionId: row.connection_id,
-    familyId: row.family_id,
-    groupId: row.group_id,
-    id: row.id,
-    lastWriteAt: row.last_write_at,
-    lastWriteErrorCode: row.last_write_error_code,
+    webhookUserId: storedInteger(row.webhook_user_id, "webhook_user_id"),
   };
 }
 
@@ -255,7 +185,7 @@ export const bitrix24Repository = {
         RETURNING *`,
       [input.connectionId, input.botId],
     );
-    if (previous === null || integer(previous, "bot_id") === input.botId) {
+    if (previous === null || storedInteger(previous, "bot_id") === input.botId) {
       return { chatsToReAdd: [], connection: connectionOf(updated.rows[0]!) };
     }
     const missing = await tx.query<{ title: string }>(
@@ -340,48 +270,5 @@ export const bitrix24Repository = {
       [familyId],
     );
     return found.rows[0] === undefined ? null : connectionOf(found.rows[0]);
-  },
-
-  /** A chat the bot was added to; the same chat again only takes its current title. */
-  async saveChat(input: { connectionId: string; dialogId: string; title: string }): Promise<Bitrix24Chat> {
-    const saved = await connectorDatabase().query<ChatRow>(
-      `INSERT INTO bitrix24_chats (connection_id, dialog_id, title)
-       VALUES ($1, $2, $3)
-       ON CONFLICT (connection_id, dialog_id) DO UPDATE SET title = EXCLUDED.title
-       RETURNING *`,
-      [input.connectionId, input.dialogId, input.title],
-    );
-    return chatOf(saved.rows[0]!);
-  },
-
-  /** Links the group with the chat; a link the group had before is replaced. */
-  async saveLink(input: {
-    canRead: boolean;
-    canWrite: boolean;
-    chatId: string;
-    connectionId: string;
-    createdBy: string;
-    familyId: string;
-    groupId: string;
-  }): Promise<Bitrix24Link> {
-    const saved = await connectorDatabase().query<LinkRow>(
-      `INSERT INTO bitrix24_links (connection_id, family_id, group_id, chat_id, can_read, can_write, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       ON CONFLICT (group_id) DO UPDATE
-         SET connection_id = EXCLUDED.connection_id, family_id = EXCLUDED.family_id, chat_id = EXCLUDED.chat_id,
-             can_read = EXCLUDED.can_read, can_write = EXCLUDED.can_write, created_by = EXCLUDED.created_by,
-             last_write_at = CASE WHEN bitrix24_links.chat_id = EXCLUDED.chat_id THEN bitrix24_links.last_write_at END,
-             last_write_error_code = CASE WHEN bitrix24_links.chat_id = EXCLUDED.chat_id
-               THEN bitrix24_links.last_write_error_code END,
-             updated_at = now()
-       RETURNING *`,
-      [input.connectionId, input.familyId, input.groupId, input.chatId, input.canRead, input.canWrite, input.createdBy],
-    );
-    return linkOf(saved.rows[0]!);
-  },
-
-  async linkOfGroup(groupId: string): Promise<Bitrix24Link | null> {
-    const found = await connectorDatabase().query<LinkRow>("SELECT * FROM bitrix24_links WHERE group_id = $1", [groupId]);
-    return found.rows[0] === undefined ? null : linkOf(found.rows[0]);
   },
 };

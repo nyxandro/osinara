@@ -5,6 +5,7 @@
  * - `Bitrix24Call`: the call a failure belongs to: its method, whether repeating it is safe, its chat.
  * - `bitrixRefusal`: Bitrix's own error answer as the connector's code.
  * - `webhookInvalid`: the refusal of a webhook Bitrix does not take or that lacks the bot's right.
+ * - `botNotInChat`: the refusal of a chat the bot is not a member of.
  * - `transportFailure`: a call that got no usable answer.
  * - `responseInvalid`: an answer without the fields the connector reads.
  * - `redactSecrets`: a text with every secret replaced.
@@ -75,6 +76,14 @@ export function webhookInvalid(details: Details): AppError {
   );
 }
 
+export function botNotInChat(title: string, details: Details): AppError {
+  return refusal(
+    "AGENT_BITRIX24_BOT_NOT_IN_CHAT",
+    `Бота «${AGENT_DISPLAY_NAME}» нет в чате Битрикс24 «${title}». Добавьте его в чат и повторите.`,
+    details,
+  );
+}
+
 export function bitrixRefusal(call: Bitrix24Call, status: number, error: string, description: string): AppError {
   const details = { bitrixError: error, method: call.method, status };
   if (RATE_LIMIT_ERRORS.has(error)) {
@@ -95,13 +104,7 @@ export function bitrixRefusal(call: Bitrix24Call, status: number, error: string,
       details,
     );
   }
-  if (error === "ACCESS_DENIED" && call.chat !== undefined) {
-    return refusal(
-      "AGENT_BITRIX24_BOT_NOT_IN_CHAT",
-      `Бота «${AGENT_DISPLAY_NAME}» нет в чате Битрикс24 «${call.chat.title}». Добавьте его в чат и повторите.`,
-      details,
-    );
-  }
+  if (error === "ACCESS_DENIED" && call.chat !== undefined) return botNotInChat(call.chat.title, details);
   if (error === "STORAGE_QUOTA_EXCEEDED") {
     return refusal(
       "AGENT_BITRIX24_STORAGE_FULL",
