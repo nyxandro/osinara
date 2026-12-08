@@ -5,10 +5,13 @@
  * - Removal of the bot disconnects a connected external group, stops its work and tells the owner once.
  * - The bot added back to a disconnected group only tells the owner; the group stays disconnected.
  * - A repeated or older event, a private chat and a malformed event change nothing and tell no one.
+ * - The bot added to a group that is not connected keeps it waiting for the owner and tells the owner once,
+ *   naming who added it unless it was the owner; a stranger's group, old news and a group the bot left tell no one.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createBotMembershipHandler, type BotMembershipDependencies } from "./group-connection-membership.js";
+import { groupWaitingNotice } from "./group-connection-telegram.js";
 
 const GROUP = { familyId: "family-1", groupId: "group-1", telegramChatId: "-1001", title: "Внешняя группа" };
 
@@ -27,8 +30,11 @@ function setup() {
   const dependencies = {
     ownerTelegramChatId: vi.fn(async (_familyId: string) => "101"),
     publishApiKeys: vi.fn(async () => undefined),
+    forgetWaitingGroup: vi.fn(async (_input: { changedAt: Date; telegramChatId: string }) => undefined),
     recordBotMembership: vi.fn(async (_input: { changedAt: Date; member: boolean; telegramChatId: string }) =>
       ({ ...GROUP, change: "disconnected" }) as Awaited<ReturnType<BotMembershipDependencies["recordBotMembership"]>>),
+    recordWaitingGroup: vi.fn(async (_input: Parameters<BotMembershipDependencies["recordWaitingGroup"]>[0]) =>
+      ({ addedBy: null, familyId: "family-1", status: "waiting", title: "Внешняя группа" }) as Awaited<ReturnType<BotMembershipDependencies["recordWaitingGroup"]>>),
     sendToOwner: vi.fn(async (_chatId: string, _text: string) => undefined),
     stopSandboxes: vi.fn(async (_groupId: string) => undefined),
     syncCommands: vi.fn(async (_reason: string) => undefined),
@@ -106,5 +112,69 @@ describe("bot membership", () => {
     await handle(event("kicked"));
 
     expect(errors).toHaveBeenCalledWith(expect.stringContaining("AGENT_GROUP_CONNECTION_NOTICE_FAILED"));
+  });
+
+  describe("a group that is not connected", () => {
+    it("waits for the owner, with what Telegram says of it, and tells the owner once", async () => {
+      vi.spyOn(console, "info").mockImplementation(() => undefined);
+      const { dependencies, handle } = setup();
+      dependencies.recordBotMembership.mockResolvedValue({ change: "not_registered" });
+
+      await handle(event("member", { old_chat_member: { status: "left", user: { id: 900, is_bot: true } } }));
+
+      expect(dependencies.recordWaitingGroup).toHaveBeenCalledWith({
+        actorTelegramUserId: "202",
+        changedAt: new Date(1_762_300_000_000),
+        chatType: "supergroup",
+        telegramChatId: "-1001",
+        title: "Внешняя группа",
+      });
+      expect(dependencies.sendToOwner.mock.calls).toEqual([["101", groupWaitingNotice("Внешняя группа", null)]]);
+      expect(dependencies.ownerTelegramChatId).toHaveBeenCalledWith("family-1");
+    });
+
+    it("names who added the bot when it was not the owner", async () => {
+      vi.spyOn(console, "info").mockImplementation(() => undefined);
+      const { dependencies, handle } = setup();
+      dependencies.recordBotMembership.mockResolvedValue({ change: "not_registered" });
+      dependencies.recordWaitingGroup.mockResolvedValue({ addedBy: "Мария", familyId: "family-1", status: "waiting", title: "Внешняя группа" });
+
+      await handle(event("member"));
+
+      expect(dependencies.sendToOwner.mock.calls).toEqual([["101", groupWaitingNotice("Внешняя группа", "Мария")]]);
+    });
+
+    it.each(["unknown_adder", "unchanged"] as const)("tells no one when the news is %s", async (status) => {
+      vi.spyOn(console, "info").mockImplementation(() => undefined);
+      const { dependencies, handle } = setup();
+      dependencies.recordBotMembership.mockResolvedValue({ change: "not_registered" });
+      dependencies.recordWaitingGroup.mockResolvedValue({ status });
+
+      await handle(event("member"));
+
+      expect(dependencies.sendToOwner).not.toHaveBeenCalled();
+    });
+
+    it("forgets the waiting group when the bot leaves it, and tells no one", async () => {
+      const { dependencies, handle } = setup();
+      dependencies.recordBotMembership.mockResolvedValue({ change: "not_registered" });
+
+      await handle(event("left"));
+
+      expect(dependencies.forgetWaitingGroup).toHaveBeenCalledWith({ changedAt: new Date(1_762_300_000_000), telegramChatId: "-1001" });
+      expect(dependencies.recordWaitingGroup).not.toHaveBeenCalled();
+      expect(dependencies.sendToOwner).not.toHaveBeenCalled();
+    });
+
+    it("keeps nothing when Telegram names no one who added the bot", async () => {
+      vi.spyOn(console, "info").mockImplementation(() => undefined);
+      const { dependencies, handle } = setup();
+      dependencies.recordBotMembership.mockResolvedValue({ change: "not_registered" });
+
+      await handle(event("member", { from: undefined }));
+
+      expect(dependencies.recordWaitingGroup).not.toHaveBeenCalled();
+      expect(dependencies.sendToOwner).not.toHaveBeenCalled();
+    });
   });
 });
