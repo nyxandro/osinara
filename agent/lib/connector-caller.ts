@@ -8,8 +8,8 @@
  * - `privateChatCaller`: the sender of a private message before any turn exists, as their turn would see them.
  *
  * Everything comes from auth the application built from verified Telegram updates and database records;
- * nothing comes from the model. The projection reads one live record — whether the session's family is a
- * guest's — so an owner's change of guests works from the next call. A connector re-checks what it acts on
+ * nothing comes from the model. For anyone but the owner the projection reads one live record — whether the
+ * session's family is a guest's — so an owner's change of guests works from the next call. A connector re-checks what it acts on
  * (membership, workspace, group) live through the window, as the core's own tools do.
  *
  * An external group's participants act as the group: their account, if they have one, is not the group's
@@ -35,8 +35,16 @@ export interface ConnectorCaller {
   readonly userId?: string;
   readonly groupId?: string;
   readonly presence: TurnPresence;
-  /** The schedule of a scenario turn; a wake-up carries no title. */
-  readonly scenario?: { readonly runId: string; readonly scheduleId: string; readonly title: string | null };
+  /**
+   * The schedule behind a scenario turn: a run by schedule (`schedule`) or a wake-up in a conversation (`wakeup`),
+   * which carries no title. A background task's result turn has none, though nobody is there either.
+   */
+  readonly scenario?: {
+    readonly kind: "schedule" | "wakeup";
+    readonly runId: string;
+    readonly scheduleId: string;
+    readonly title: string | null;
+  };
   /** The person who wrote; absent for a channel or a bot writing in a group. */
   readonly author?: { readonly isFamilyOwner: boolean; readonly telegramUserId: string; readonly userId?: string };
 }
@@ -52,21 +60,22 @@ function scenarioOf(auth: SessionAuth): ConnectorCaller["scenario"] {
     const runId = text(context?.attributes, "scheduledRunId");
     const scheduleId = text(context?.attributes, "scheduleId");
     if (runId !== null && scheduleId !== null) {
-      return { runId, scheduleId, title: text(context?.attributes, "scheduleTitle") };
+      return { kind: "schedule", runId, scheduleId, title: text(context?.attributes, "scheduleTitle") };
     }
   }
   const wakeupRunId = conversationWakeupRunId(auth);
   const wakeupScheduleId = text(auth.current?.attributes, CONVERSATION_WAKEUP_SCHEDULE_ATTRIBUTE);
   return wakeupRunId !== null && wakeupScheduleId !== null
-    ? { runId: wakeupRunId, scheduleId: wakeupScheduleId, title: null }
+    ? { kind: "wakeup", runId: wakeupRunId, scheduleId: wakeupScheduleId, title: null }
     : undefined;
 }
 
 async function roleOf(auth: SessionAuth, zone: ConversationEnvironment): Promise<ConnectorRole> {
   if (zone === "external") return "group";
-  // A guest owns a family of one, so the guest check comes before the owner's role.
-  if (await guestPolicyFor(auth) !== null) return "guest";
-  return isFamilyOwner(auth) ? "owner" : "member";
+  // A guest is a member of their own family of one, never its owner: as in the core's tool surface, the owner's
+  // turn reads no guest policy, and only another person's chat is looked up.
+  if (isFamilyOwner(auth)) return "owner";
+  return await guestPolicyFor(auth) !== null ? "guest" : "member";
 }
 
 export async function callerFromAuth(auth: SessionAuth, presence: TurnPresence): Promise<ConnectorCaller> {

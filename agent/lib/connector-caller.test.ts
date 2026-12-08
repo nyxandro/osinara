@@ -8,6 +8,7 @@ vi.mock("./guests/guest-policy.js", () => ({
 }));
 
 const { connectorCaller, privateChatCaller } = await import("./connector-caller.js");
+const { guestPolicyFor } = await import("./guests/guest-policy.js");
 
 const FAMILY = "00000000-0000-4000-8000-000000000001";
 const USER = "00000000-0000-4000-8000-000000000002";
@@ -62,11 +63,15 @@ describe("connectorCaller", () => {
     });
   });
 
-  it("names a family member and a guest apart from the owner", async () => {
+  it("names a family member and a guest apart from the owner, and reads no guest policy for the owner", async () => {
     const member = withAttributes(PRIVATE_OWNER, { role: "member" });
     await expect(connectorCaller(ctx(member))).resolves.toMatchObject({ role: "member", zone: "private" });
+    // A guest is a member of their own family of one.
     guestPolicy.value = { familyId: FAMILY, policy: { disabledTools: [] } };
-    await expect(connectorCaller(ctx(PRIVATE_OWNER))).resolves.toMatchObject({ role: "guest", zone: "private" });
+    await expect(connectorCaller(ctx(member))).resolves.toMatchObject({ role: "guest", zone: "private" });
+    vi.mocked(guestPolicyFor).mockClear();
+    await expect(connectorCaller(ctx(PRIVATE_OWNER))).resolves.toMatchObject({ role: "owner" });
+    expect(guestPolicyFor).not.toHaveBeenCalled();
   });
 
   it("gives a family group with its group and no personal workspace owner", async () => {
@@ -105,19 +110,23 @@ describe("connectorCaller", () => {
 
   it("carries the scenario of an isolated run, also into a continuation under the presser's auth", async () => {
     const run = withAttributes(PRIVATE_OWNER, { scheduleId: "schedule", scheduleTitle: "Утренний разбор", scheduledRunId: "run" });
-    await expect(connectorCaller(ctx(run))).resolves.toMatchObject({
-      presence: "scenario", scenario: { runId: "run", scheduleId: "schedule", title: "Утренний разбор" },
-    });
-    await expect(connectorCaller(ctx(PRIVATE_OWNER, { initiator: run }))).resolves.toMatchObject({
-      presence: "scenario", scenario: { runId: "run", scheduleId: "schedule", title: "Утренний разбор" },
+    const scenario = { kind: "schedule", runId: "run", scheduleId: "schedule", title: "Утренний разбор" };
+    await expect(connectorCaller(ctx(run))).resolves.toMatchObject({ presence: "scenario", scenario });
+    await expect(connectorCaller(ctx(PRIVATE_OWNER, { initiator: run }))).resolves.toMatchObject({ presence: "scenario", scenario });
+  });
+
+  it("carries a wake-up's schedule as a wake-up, without a title", async () => {
+    const wakeup = withAttributes(PRIVATE_OWNER, { conversationScheduleId: "schedule", conversationScheduleRunId: "run" });
+    await expect(connectorCaller(ctx(wakeup))).resolves.toMatchObject({
+      presence: "scenario", scenario: { kind: "wakeup", runId: "run", scheduleId: "schedule", title: null },
     });
   });
 
-  it("carries a wake-up's schedule without a title", async () => {
-    const wakeup = withAttributes(PRIVATE_OWNER, { conversationScheduleId: "schedule", conversationScheduleRunId: "run" });
-    await expect(connectorCaller(ctx(wakeup))).resolves.toMatchObject({
-      presence: "scenario", scenario: { runId: "run", scheduleId: "schedule", title: null },
-    });
+  it("gives a background task's result turn no scenario, though nobody is there", async () => {
+    const result = withAttributes(PRIVATE_OWNER, { backgroundTaskEventId: "event" });
+    const caller = await connectorCaller(ctx(result));
+    expect(caller.presence).toBe("scenario");
+    expect(caller.scenario).toBeUndefined();
   });
 
   it("is delegated in a child turn", async () => {
@@ -144,9 +153,9 @@ describe("privateChatCaller", () => {
     });
   });
 
-  it("names a guest apart from the owner of a family", async () => {
+  it("names a guest apart from a member of a family", async () => {
     guestPolicy.value = { familyId: FAMILY, policy: {} };
 
-    await expect(privateChatCaller({ familyId: FAMILY, role: "owner", userId: USER }, "42")).resolves.toMatchObject({ role: "guest" });
+    await expect(privateChatCaller({ familyId: FAMILY, role: "member", userId: USER }, "42")).resolves.toMatchObject({ role: "guest" });
   });
 });

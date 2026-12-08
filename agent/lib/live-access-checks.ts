@@ -9,7 +9,8 @@
  * - `workspaceActors`: per workspace, its family, scope, owner and the member who acts for it — the owner of
  *   a personal workspace, the family's owner for a family one.
  * - `existingWorkspaceId`: the id of a person's or a family's workspace, without creating it.
- * - `activeGroup`: a registered group that is still connected, or null.
+ * - `activeGroup`: a registered group that is still connected, with its current title, or null.
+ * - `familyGroup`: a family's registered group by its Telegram chat id, connected or not, or null.
  * - `recordAuditEvent`: one row of the family's audit journal.
  *
  * The queries are the ones the first connector ran against these tables itself, moved here so a connector
@@ -114,15 +115,38 @@ export async function existingWorkspaceId(
   return result.rows[0]?.id ?? null;
 }
 
+type GroupType = "external" | "family_private";
+
 export async function activeGroup(
   groupId: string,
-): Promise<{ readonly familyId: string; readonly telegramChatId: string; readonly type: "external" | "family_private" } | null> {
-  const result = await database().query<{ family_id: string; telegram_chat_id: string; type: "external" | "family_private" }>(
-    "SELECT family_id, telegram_chat_id, type FROM telegram_groups WHERE id = $1 AND disconnected_at IS NULL",
+): Promise<{ readonly familyId: string; readonly telegramChatId: string; readonly title: string; readonly type: GroupType } | null> {
+  const result = await database().query<{ family_id: string; telegram_chat_id: string; title: string; type: GroupType }>(
+    "SELECT family_id, telegram_chat_id, title, type FROM telegram_groups WHERE id = $1 AND disconnected_at IS NULL",
     [groupId],
   );
   const row = result.rows[0];
-  return row ? { familyId: row.family_id, telegramChatId: row.telegram_chat_id, type: row.type } : null;
+  return row ? { familyId: row.family_id, telegramChatId: row.telegram_chat_id, title: row.title, type: row.type } : null;
+}
+
+export interface FamilyGroup {
+  readonly groupId: string;
+  readonly telegramChatId: string;
+  readonly title: string;
+  readonly type: GroupType;
+  /** False while the owner keeps the group disconnected (#465). */
+  readonly connected: boolean;
+}
+
+export async function familyGroup(familyId: string, telegramChatId: string): Promise<FamilyGroup | null> {
+  const result = await database().query<{ id: string; telegram_chat_id: string; title: string; type: GroupType; connected: boolean }>(
+    `SELECT id, telegram_chat_id, title, type, disconnected_at IS NULL AS connected
+     FROM telegram_groups WHERE family_id = $1 AND telegram_chat_id = $2`,
+    [familyId, telegramChatId],
+  );
+  const row = result.rows[0];
+  return row
+    ? { connected: row.connected, groupId: row.id, telegramChatId: row.telegram_chat_id, title: row.title, type: row.type }
+    : null;
 }
 
 export async function recordAuditEvent(

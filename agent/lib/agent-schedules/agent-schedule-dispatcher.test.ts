@@ -6,6 +6,7 @@
  * - A failed claimed job, including failed session cleanup, cannot block the remaining batch.
  * - The run prompt names the runtime's exact empty-delivery marker, so a scenario can skip an empty report.
  * - A conversation occurrence is handed to its chat queue and never starts a session here.
+ * - A run with a history window is told where the window starts, as wall-clock time in the scenario's zone.
  */
 import { describe, expect, it, vi } from "vitest";
 
@@ -68,6 +69,7 @@ describe("agent schedule dispatcher", () => {
 
     expect(dispatched).toBe(1);
     expect(startInChat.mock.calls[0]![1]).toContain("scheduled_for_local: 2026-07-17 09:00:00 Europe/Moscow");
+    expect(startInChat.mock.calls[0]![1]).not.toContain("history_window_start_local");
     // Silence is expressed only by this exact marker; any other wording is delivered as a message.
     expect(startInChat.mock.calls[0]![1]).toContain(EMPTY_DELIVERY_MARKER);
     expect(prepareSession).toHaveBeenCalledWith(job, "101::schedule:run-1", new Date("2026-07-17T06:00:00.000Z"));
@@ -133,6 +135,8 @@ describe("agent schedule dispatcher", () => {
     } as never)(new Date("2026-07-17T06:00:00.000Z"));
 
     expect(prepareHistory).toHaveBeenCalledWith(groupJob);
+    // 09:00 in Moscow, seven calendar days back: the same wall clock the snapshot's window starts at.
+    expect(startInChat.mock.calls[0]![1]).toContain("history_window_start_local: 2026-07-10 09:00:00 Europe/Moscow");
     expect(prepareHistory.mock.invocationCallOrder[0]).toBeLessThan(repository.markDispatchStarted.mock.invocationCallOrder[0]!);
     expect(prepareSession.mock.invocationCallOrder[0]).toBeLessThan(repository.markDispatchStarted.mock.invocationCallOrder[0]!);
     expect(startInChat).toHaveBeenCalledWith({

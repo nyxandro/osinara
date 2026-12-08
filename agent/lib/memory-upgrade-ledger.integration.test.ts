@@ -192,6 +192,8 @@ const POST_V0101_MIGRATIONS = [
   "157_memory_subject_person.sql",
   "158_retire_interactive_memory_review.sql",
   "159_telegram_answer_resend_offers.sql",
+  "160_bitrix24_connector.sql",
+  "161_schedule_history_ceiling.sql",
 ] as const;
 
 const EXPECTED_R0_R7_TABLES = [
