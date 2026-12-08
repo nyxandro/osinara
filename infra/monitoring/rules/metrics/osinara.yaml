@@ -111,6 +111,24 @@ groups:
           description: 'Ежеминутная сверка напоминаний с Google Календарём не отчиталась об успешном цикле. Напоминания приходят, но правки в календаре не доходят до бота, а новые напоминания не появляются в календаре.'
           runbook: 'Проверить строку AGENT_CONNECTORS_LOADED при последнем старте агента: google должен быть в loaded. Затем логи с connector="google" и кодами AGENT_CALENDAR_MIRROR_* за этот период, доступность базы.'
 
+      # The Bitrix24 connector's events (#597): the chats the bot is added to and where reading starts. Messages
+      # and files still go out without it; a chat added meanwhile is not offered for a link until it runs again,
+      # and Bitrix keeps the events only 24 hours.
+      - alert: OsinaraSchedulerHeartbeatMissing
+        expr: >-
+          absent_over_time(osinara_schedule_tick_1m{schedule="bitrix24-events"}[5m])
+          and on() present_over_time(log_lines_1m{project="osinara-production"}[5m])
+          unless on() deploy_window_end_timestamp_seconds{project="osinara-production"} > time()
+        for: 5m
+        labels:
+          severity: warning
+          project: osinara-production
+          schedule: bitrix24-events
+        annotations:
+          summary: 'Битрикс24: события бота не читаются 5 минут'
+          description: 'Ежеминутное чтение событий бота в Битрикс24 не отчиталось об успешном цикле. Сообщения и файлы в связанные чаты уходят, но чаты, куда бота добавили, не появляются для связи; события старше суток Битрикс удаляет.'
+          runbook: 'Проверить строку AGENT_CONNECTORS_LOADED при последнем старте агента: bitrix24 должен быть в loaded. Затем логи с connector="bitrix24" за этот период и доступность базы. Отказы самого Битрикса цикл не роняют: они в AGENT_BITRIX24_POLL_FAILED и в status подключения.'
+
   - name: osinara-logs
     interval: 30s
     rules:

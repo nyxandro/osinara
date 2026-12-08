@@ -17,7 +17,7 @@
  */
 import { randomBytes } from "node:crypto";
 
-import { connectorDatabase, type PoolClient } from "../host/database.js";
+import { connectorDatabase, type PoolClient, withTransaction } from "../host/database.js";
 import { type SealedSecret, sealConnectorSecret } from "../host/secrets.js";
 import { AppError } from "../host/tools.js";
 import { BITRIX24_DECLARATION } from "./connector.js";
@@ -275,6 +275,63 @@ export const bitrix24Repository = {
   /** Removes the connection with its chats and links. */
   async remove(tx: Queryable, connectionId: string): Promise<void> {
     await tx.query("DELETE FROM bitrix24_connections WHERE id = $1", [connectionId]);
+  },
+
+  /** Every connection whose bot is registered: the ones the minute task polls. */
+  async activeConnections(): Promise<Bitrix24Connection[]> {
+    const found = await connectorDatabase().query<ConnectionRow>(
+      "SELECT * FROM bitrix24_connections WHERE status = 'active' ORDER BY created_at, id",
+    );
+    return found.rows.map(connectionOf);
+  },
+
+  /**
+   * What one page of events changed, with the offset that confirms it, in one transaction: a failure keeps the
+   * old offset, and Bitrix gives the same events again. A chat the bot joined loses its "bot missing" mark; a
+   * message only moves the chat's last message number. False when the connection is gone meanwhile.
+   */
+  async applyEvents(connectionId: string, page: {
+    joined: readonly { dialogId: string; title: string }[];
+    messages: readonly { dialogId: string; lastMessageId: number; title: string }[];
+    nextOffset: number;
+    polledAt: Date;
+  }): Promise<boolean> {
+    return await withTransaction(async (tx) => {
+      const current = await tx.query("SELECT 1 FROM bitrix24_connections WHERE id = $1 FOR UPDATE", [connectionId]);
+      if (current.rowCount === 0) return false;
+      for (const chat of page.joined) {
+        await tx.query(
+          `INSERT INTO bitrix24_chats (connection_id, dialog_id, title)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (connection_id, dialog_id) DO UPDATE SET title = EXCLUDED.title, bot_missing_since = NULL`,
+          [connectionId, chat.dialogId, chat.title],
+        );
+      }
+      for (const chat of page.messages) {
+        await tx.query(
+          `INSERT INTO bitrix24_chats (connection_id, dialog_id, title, last_message_id)
+           VALUES ($1, $2, $3, $4)
+           ON CONFLICT (connection_id, dialog_id) DO UPDATE
+             SET title = EXCLUDED.title, last_message_id = GREATEST(bitrix24_chats.last_message_id, EXCLUDED.last_message_id)`,
+          [connectionId, chat.dialogId, chat.title, chat.lastMessageId],
+        );
+      }
+      await tx.query(
+        `UPDATE bitrix24_connections
+            SET event_offset = $2, last_poll_at = $3, last_poll_error_code = NULL, updated_at = now()
+          WHERE id = $1`,
+        [connectionId, page.nextOffset, page.polledAt],
+      );
+      return true;
+    });
+  },
+
+  /** Bitrix refused a poll: the code stays for `status` until the next poll succeeds. */
+  async recordPollFailure(connectionId: string, errorCode: string): Promise<void> {
+    await connectorDatabase().query(
+      "UPDATE bitrix24_connections SET last_poll_error_code = $2, updated_at = now() WHERE id = $1",
+      [connectionId, errorCode],
+    );
   },
 
   async connection(familyId: string, db: Queryable = connectorDatabase()): Promise<Bitrix24Connection | null> {

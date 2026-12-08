@@ -7,6 +7,7 @@
  * - A registration that brings another bot marks every chat as missing the bot; removal takes everything.
  * - A group has at most one link: a second one replaces the first; deleting the group removes it.
  * - The database refuses a link between a family's connection and another family's group.
+ * - A page of events stores its chats with the offset that confirms it, or nothing at all.
  */
 import { randomBytes } from "node:crypto";
 
@@ -193,6 +194,48 @@ describeWithDatabase("bitrix24 repository", () => {
     await database().query("DELETE FROM telegram_groups WHERE id = $1", [groupId]);
 
     await expect(bitrix24Repository.linkOfGroup(groupId)).resolves.toBeNull();
+  });
+
+  it("stores a page of events with its offset, and nothing of a page that fails", async () => {
+    const { connection, familyId } = await connected("events");
+    await complete(connection.id, 7);
+    await database().query(
+      "INSERT INTO bitrix24_chats (connection_id, dialog_id, title, bot_missing_since, last_message_id) VALUES ($1, 'chat12', 'Старое', now(), 950)",
+      [connection.id],
+    );
+    const polledAt = new Date("2026-12-08T10:00:00Z");
+
+    await expect(bitrix24Repository.applyEvents(connection.id, {
+      joined: [{ dialogId: "chat12", title: "Проект" }],
+      messages: [{ dialogId: "chat12", lastMessageId: 900, title: "Проект" }, { dialogId: "chat34", lastMessageId: 5, title: "Склад" }],
+      nextOffset: 41,
+      polledAt,
+    })).resolves.toBe(true);
+
+    const chats = await database().query<{ bot_missing_since: Date | null; dialog_id: string; last_message_id: string; title: string }>(
+      "SELECT dialog_id, title, bot_missing_since, last_message_id FROM bitrix24_chats ORDER BY dialog_id",
+    );
+    expect(chats.rows).toEqual([
+      { bot_missing_since: null, dialog_id: "chat12", last_message_id: "950", title: "Проект" },
+      { bot_missing_since: null, dialog_id: "chat34", last_message_id: "5", title: "Склад" },
+    ]);
+    await expect(bitrix24Repository.connection(familyId)).resolves.toMatchObject({ eventOffset: 41, lastPollAt: polledAt, lastPollErrorCode: null });
+
+    await bitrix24Repository.recordPollFailure(connection.id, "AGENT_BITRIX24_PORTAL_UNAVAILABLE");
+    await expect(bitrix24Repository.applyEvents(connection.id, {
+      joined: [{ dialogId: "chat56", title: "Новый" }, { dialogId: "user5", title: "Не чат" }],
+      messages: [],
+      nextOffset: 90,
+      polledAt,
+    })).rejects.toMatchObject({ code: "23514" });
+    await expect(bitrix24Repository.connection(familyId)).resolves.toMatchObject({
+      eventOffset: 41, lastPollErrorCode: "AGENT_BITRIX24_PORTAL_UNAVAILABLE",
+    });
+    await expect(database().query("SELECT 1 FROM bitrix24_chats WHERE dialog_id = 'chat56'")).resolves.toMatchObject({ rowCount: 0 });
+
+    await withConnectorLock("bitrix24", familyId, (tx) => bitrix24Repository.remove(tx, connection.id));
+    await expect(bitrix24Repository.applyEvents(connection.id, { joined: [], messages: [], nextOffset: 99, polledAt })).resolves.toBe(false);
+    await expect(bitrix24Repository.activeConnections()).resolves.toEqual([]);
   });
 
   it("refuses to link a family's chat with another family's group", async () => {
