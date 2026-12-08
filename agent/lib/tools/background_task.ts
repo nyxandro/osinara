@@ -16,6 +16,7 @@
 import { z } from "zod";
 
 import { defineTool, type ToolContext } from "../../runtime/tool.js";
+import { flatActionInput } from "../../runtime/tools/flat-action-input.js";
 import { isScheduledSession } from "../agent-schedules/scheduled-session.js";
 import { AppError } from "../app-error.js";
 import {
@@ -42,7 +43,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 
 const taskId = z.string().regex(/^[1-9]\d{0,17}$/u).describe("The task number, as start or status returned it");
 
-const inputSchema = z.discriminatedUnion("action", [
+const inputSchema = flatActionInput(z.discriminatedUnion("action", [
   z.object({
     action: z.literal("start"),
     task: z.string().trim().min(1).max(BACKGROUND_TASK_TEXT_MAX_LENGTH)
@@ -56,7 +57,7 @@ const inputSchema = z.discriminatedUnion("action", [
     text: z.string().trim().min(1).max(BACKGROUND_TASK_MESSAGE_MAX_LENGTH).describe("A correction, or the person's answer to the task's question"),
   }).strict(),
   z.object({ action: z.literal("stop"), id: taskId }).strict(),
-]);
+]));
 
 const DESCRIPTION = [
   "Run long independent work in the background so the chat stays free, and manage it.",

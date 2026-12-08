@@ -8,13 +8,16 @@
  * - Disconnecting says when the bot stayed in Bitrix24.
  * - Linking a group waits for the button; narrowing rights and unlinking do not; a scenario only lists chats.
  * - Chats and links need an active connection.
+ * - The model sees one flat object, so the rights of a link come through as true and false, not as text.
  */
+import { asSchema } from "ai";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ConnectorCaller } from "../../host/caller.js";
 import { AppError } from "../../host/tools.js";
 import type { Bitrix24Connection } from "../bitrix24-repository.js";
 import { createManageBitrix24 } from "./manage-bitrix24.js";
+import { manageBitrix24Input } from "./manage-bitrix24-input.js";
 
 const OWNER: ConnectorCaller = { familyId: "family-1", presence: "live", role: "owner", userId: "owner-1", zone: "private" };
 
@@ -165,6 +168,17 @@ describe("manage_bitrix24", () => {
 
     await call(LINK);
     expect(links.link).toHaveBeenCalledWith(CONNECTION, "owner-1", LINK);
+  });
+
+  it("shows the model one flat object, so a link's rights come as true and false", async () => {
+    const schema = await asSchema(manageBitrix24Input).jsonSchema;
+    const link = { action: "link", canRead: false, canWrite: true, chat: "chat5", chatTitle: "Альфа", groupTitle: "Альфа", telegramChatId: "-1005" };
+
+    expect(schema).toMatchObject({ properties: { canRead: { type: "boolean" }, canWrite: { type: "boolean" } }, type: "object" });
+    expect(schema).not.toHaveProperty("oneOf");
+    expect(manageBitrix24Input.parse(link)).toEqual(link);
+    expect(manageBitrix24Input.safeParse({ ...link, canRead: "false" }).success).toBe(false);
+    expect(manageBitrix24Input.safeParse({ action: "status", canRead: false }).success).toBe(false);
   });
 
   it("needs an active connection for chats and links", async () => {

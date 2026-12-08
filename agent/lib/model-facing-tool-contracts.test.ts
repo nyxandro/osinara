@@ -10,6 +10,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+import { asSchema } from "ai";
 import { describe, expect, it, vi } from "vitest";
 
 // These cases exercise image inspection, so they state a vision model rather than inheriting the
@@ -85,6 +86,23 @@ describe("model-facing tool contracts", () => {
           .toBeLessThan(4_000);
         expect(definition.description.trim(), `${surfaceName}.${toolName} states its purpose`)
           .not.toBe("");
+      }
+    }
+  });
+
+  // The model hub types a call's values only by the top-level properties: under a top-level union every value
+  // arrives as text, and a boolean or a number field can never be filled.
+  it("gives every emitted tool one flat object of typed fields", async () => {
+    for (const [surfaceName, surface] of Object.entries(surfaces())) {
+      for (const [toolName, definition] of Object.entries(surface)) {
+        const schema = typeof definition.inputSchema === "object" && "~standard" in definition.inputSchema
+          ? await asSchema(definition.inputSchema as Parameters<typeof asSchema>[0]).jsonSchema
+          : definition.inputSchema;
+
+        expect(schema, `${surfaceName}.${toolName}`).toMatchObject({ type: "object" });
+        expect(Object.keys(schema as object), `${surfaceName}.${toolName}`).not.toEqual(
+          expect.arrayContaining([expect.stringMatching(/^(?:oneOf|anyOf|allOf)$/u)]),
+        );
       }
     }
   });
