@@ -154,11 +154,17 @@ export function createSoftwareUpdateRepository(
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
         SOFTWARE_UPDATE_PROPOSAL_LOCK_KEY,
       ]);
-      const existing = await client.query(
-        "SELECT 1 FROM software_update_proposals WHERE target_version = $1",
+      // A proposal that never reached the owner does not count (#604): its buttons are dead, since a
+      // decision needs `pending`, and the version is offered again with new ones.
+      const existing = await client.query<{ live: number; undelivered: number }>(
+        `SELECT count(*) FILTER (WHERE status NOT IN ('delivery_failed', 'delivery_ambiguous'))::int AS live,
+                count(*) FILTER (WHERE status IN ('delivery_failed', 'delivery_ambiguous'))::int AS undelivered
+           FROM software_update_proposals
+          WHERE target_version = $1`,
         [input.release.version],
       );
-      if (existing.rowCount) {
+      const { live, undelivered } = existing.rows[0]!;
+      if (live > 0) {
         await client.query("ROLLBACK");
         return { status: "duplicate" };
       }
@@ -205,7 +211,7 @@ export function createSoftwareUpdateRepository(
         );
       }
       await client.query("COMMIT");
-      return { proposalId: inserted.rows[0]!.id, status: "created" };
+      return { proposalId: inserted.rows[0]!.id, status: "created", undeliveredBefore: undelivered };
     } catch (error) {
       return rollbackAndRethrow(client, error);
     } finally {

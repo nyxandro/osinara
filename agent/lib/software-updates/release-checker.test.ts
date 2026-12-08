@@ -5,6 +5,7 @@
  * - No owner means no durable proposal and no Telegram delivery.
  * - A unique target version creates and delivers exactly one proposal.
  * - Existing target versions suppress all repeated prompts.
+ * - A version offered again after an undelivered proposal is delivered and logged as such (#604).
  */
 import { createHash } from "node:crypto";
 
@@ -46,7 +47,7 @@ function dependencies() {
     releaseClient: { latestNewerThan: vi.fn().mockResolvedValue(release) },
     repository: {
       findCurrentOwner: vi.fn().mockResolvedValue(owner),
-      prepareProposal: vi.fn().mockResolvedValue({ proposalId: "proposal-1", status: "created" }),
+      prepareProposal: vi.fn().mockResolvedValue({ proposalId: "proposal-1", status: "created", undeliveredBefore: 0 }),
     },
   };
 }
@@ -91,5 +92,23 @@ describe("software update checker", () => {
     await expect(check()).resolves.toBe("duplicate");
 
     expect(values.deliverProposal).not.toHaveBeenCalled();
+  });
+
+  it("delivers a version again after its proposal did not reach the owner, and logs it", async () => {
+    const values = dependencies();
+    values.repository.prepareProposal.mockResolvedValue({ proposalId: "proposal-2", status: "created", undeliveredBefore: 2 });
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const check = createSoftwareUpdateChecker(values);
+
+    await expect(check()).resolves.toBe("proposed");
+
+    expect(values.deliverProposal).toHaveBeenCalledWith(expect.objectContaining({ proposalId: "proposal-2" }));
+    expect(info.mock.calls.map(([line]) => JSON.parse(String(line)))).toContainEqual({
+      code: "AGENT_SOFTWARE_UPDATE_REDELIVERY",
+      proposalId: "proposal-2",
+      targetVersion: "0.2.0",
+      undeliveredBefore: 2,
+    });
+    info.mockRestore();
   });
 });
