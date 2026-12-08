@@ -83,7 +83,7 @@ describeWithDatabase("bitrix24 repository", () => {
     expect(stored.rows[0]!.row).not.toContain(WEBHOOK_TOKEN);
     expect(stored.rows[0]!.row).not.toContain(botToken);
     expect(openConnectorSecret("bitrix24", connection.webhookToken)).toBe(WEBHOOK_TOKEN);
-    expect(botToken).toMatch(/^[0-9a-f]{64}$/u);
+    expect(botToken).toMatch(/^[0-9a-f]{40}$/u);
     expect(() => openConnectorSecret("google", connection.webhookToken)).toThrow();
     expect(connection).toMatchObject({ botCode: "osinara", botId: null, botType: "supervisor", status: "registering" });
   });

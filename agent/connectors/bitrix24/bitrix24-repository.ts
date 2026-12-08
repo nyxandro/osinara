@@ -24,7 +24,8 @@ const CONNECTOR = BITRIX24_DECLARATION.name;
 const BOT_CODE = "osinara";
 // Only a supervisor bot may read chats, and a bot's type cannot change after registration (F2).
 const BOT_TYPE = "supervisor";
-const BOT_TOKEN_BYTES = 32;
+// 40 hex characters: Bitrix24 takes a longer token at registration but not when the token is changed later.
+const BOT_TOKEN_BYTES = 20;
 
 export type Bitrix24ConnectionStatus = "active" | "registering" | "rejected";
 
