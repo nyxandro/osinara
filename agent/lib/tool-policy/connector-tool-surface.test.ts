@@ -135,18 +135,27 @@ describe("tools shown with a live link", () => {
     expect(logged).toEqual(expect.arrayContaining([expect.objectContaining({ code: "AGENT_CONNECTOR_TOOLS_FAILED", connector: "fixture" })]));
   });
 
+  it("keep every tool of the owner when guest limits cannot be read: the owner's chat reads none", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    loadGuestAccessPolicy.mockClear().mockRejectedValue(new Error("database unavailable"));
+
+    const surface = await resolve({ ...PRIVATE, role: "owner" });
+    expect(surface).toHaveProperty("remember");
+    expect(names(surface)).toEqual(["fixture_live", "fixture_member", "fixture_owner"]);
+    expect(loadGuestAccessPolicy).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+  });
+
   it("leave the step without connector tools, not fail the turn, when the caller cannot be read", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     loadGuestAccessPolicy.mockRejectedValue(new Error("database unavailable"));
 
-    // The owner's chat reads no guest limits, so the core's own tools and the static ones stay.
-    const surface = await resolve({ ...PRIVATE, role: "owner" });
-    expect(surface).toHaveProperty("remember");
-    expect(names(surface)).toEqual(["fixture_live", "fixture_member", "fixture_owner"]);
+    // Another person's private chat: nothing proves it is not a guest's, so this step shows no tool at all.
+    expect(names(await resolve(PRIVATE))).toEqual([]);
     const logged = error.mock.calls.map((call) => JSON.parse(String(call[0])));
-    expect(logged).toEqual([
+    expect(logged).toEqual(expect.arrayContaining([
       expect.objectContaining({ code: "AGENT_CONNECTOR_TOOLS_FAILED", connector: "fixture", errorMessage: "database unavailable" }),
-    ]);
+    ]));
   });
 
   it("run in an external group's scenario only under the scenario's execution check", async () => {
