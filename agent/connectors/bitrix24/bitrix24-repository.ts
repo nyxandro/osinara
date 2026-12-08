@@ -5,6 +5,9 @@
  * - `Bitrix24Connection`, `Bitrix24Chat`, `Bitrix24Link`: rows as the connector reads them; secrets stay sealed.
  * - `bitrix24Repository`: the family's portal and its bot, the chats the bot is in, the groups' links.
  *
+ * Changes of the connection itself take the transaction of the connector's lock on the family (`tx`), so a webhook,
+ * a retry and a disconnect of one family never interleave.
+ *
  * Key constructs:
  * - The webhook token and the bot token are sealed here, bound to the connector's name, and opened only where a
  *   call to Bitrix is built.
@@ -14,7 +17,7 @@
  */
 import { randomBytes } from "node:crypto";
 
-import { connectorDatabase, type PoolClient, withTransaction } from "../host/database.js";
+import { connectorDatabase, type PoolClient } from "../host/database.js";
 import { type SealedSecret, sealConnectorSecret } from "../host/secrets.js";
 import { AppError } from "../host/tools.js";
 import { BITRIX24_DECLARATION } from "./connector.js";
@@ -41,6 +44,8 @@ export interface Bitrix24Connection {
   readonly lastPollErrorCode: string | null;
   readonly portalHost: string;
   readonly status: Bitrix24ConnectionStatus;
+  /** The private message the webhook came in, `chat:message`. */
+  readonly webhookMessage: string;
   readonly webhookToken: SealedSecret;
   readonly webhookUserId: number;
 }
@@ -79,9 +84,12 @@ interface ConnectionRow {
   last_poll_error_code: string | null;
   portal_host: string;
   status: Bitrix24ConnectionStatus;
+  webhook_message: string;
   webhook_token: SealedSecret;
   webhook_user_id: string;
 }
+
+type Queryable = Pick<PoolClient, "query">;
 
 interface ChatRow {
   bot_missing_since: Date | null;
@@ -127,6 +135,7 @@ function connectionOf(row: ConnectionRow): Bitrix24Connection {
     lastPollErrorCode: row.last_poll_error_code,
     portalHost: row.portal_host,
     status: row.status,
+    webhookMessage: row.webhook_message,
     webhookToken: row.webhook_token,
     webhookUserId: integer(row.webhook_user_id, "webhook_user_id"),
   };
@@ -169,68 +178,107 @@ function connectionGone(): AppError {
   );
 }
 
-async function renewWebhook(tx: PoolClient, id: string, input: { webhookToken: string; webhookUserId: number }) {
+interface WebhookInput {
+  readonly webhookMessage: string;
+  readonly webhookToken: string;
+  readonly webhookUserId: number;
+}
+
+async function renewWebhook(tx: Queryable, id: string, input: WebhookInput) {
   const renewed = await tx.query<ConnectionRow>(
     `UPDATE bitrix24_connections
-        SET webhook_user_id = $2, webhook_token = $3::jsonb, status = 'registering', updated_at = now()
+        SET webhook_user_id = $2, webhook_token = $3::jsonb, webhook_message = $4, status = 'registering', updated_at = now()
       WHERE id = $1
       RETURNING *`,
-    [id, input.webhookUserId, sealed(input.webhookToken)],
+    [id, input.webhookUserId, sealed(input.webhookToken), input.webhookMessage],
   );
   return connectionOf(renewed.rows[0]!);
 }
 
 export const bitrix24Repository = {
-  /** Stores a webhook the owner sent and leaves the connection waiting for the bot's registration. */
-  async beginRegistration(input: {
-    createdBy: string;
-    familyId: string;
-    portalHost: string;
-    webhookToken: string;
-    webhookUserId: number;
-  }): Promise<Bitrix24Connection> {
-    return await withTransaction(async (tx) => {
-      const current = await tx.query<{ id: string; portal_host: string }>(
-        "SELECT id, portal_host FROM bitrix24_connections WHERE family_id = $1 FOR UPDATE",
-        [input.familyId],
-      );
-      const existing = current.rows[0];
-      if (existing?.portal_host === input.portalHost) return await renewWebhook(tx, existing.id, input);
-      if (existing !== undefined) await tx.query("DELETE FROM bitrix24_connections WHERE id = $1", [existing.id]);
-      const inserted = await tx.query<ConnectionRow>(
-        `INSERT INTO bitrix24_connections
-           (family_id, portal_host, webhook_user_id, webhook_token, bot_code, bot_token, bot_type, status, created_by)
-         VALUES ($1, $2, $3, $4::jsonb, $5, $6::jsonb, $7, 'registering', $8)
-         RETURNING *`,
-        [
-          input.familyId,
-          input.portalHost,
-          input.webhookUserId,
-          sealed(input.webhookToken),
-          BOT_CODE,
-          sealed(randomBytes(BOT_TOKEN_BYTES).toString("hex")),
-          BOT_TYPE,
-          input.createdBy,
-        ],
-      );
-      return connectionOf(inserted.rows[0]!);
-    });
+  /**
+   * Stores a webhook the owner sent and leaves the connection waiting for the bot's registration. A webhook of
+   * another portal replaces the connection; `replacedPortal` names the portal it had.
+   */
+  async beginRegistration(tx: Queryable, input: WebhookInput & { createdBy: string; familyId: string; portalHost: string }): Promise<{
+    connection: Bitrix24Connection;
+    replacedPortal: string | null;
+    /** The same portal was connected before: its bot, chats and links stay. */
+    renewed: boolean;
+  }> {
+    const current = await tx.query<{ id: string; portal_host: string }>(
+      "SELECT id, portal_host FROM bitrix24_connections WHERE family_id = $1 FOR UPDATE",
+      [input.familyId],
+    );
+    const existing = current.rows[0];
+    if (existing?.portal_host === input.portalHost) {
+      return { connection: await renewWebhook(tx, existing.id, input), replacedPortal: null, renewed: true };
+    }
+    if (existing !== undefined) await tx.query("DELETE FROM bitrix24_connections WHERE id = $1", [existing.id]);
+    const inserted = await tx.query<ConnectionRow>(
+      `INSERT INTO bitrix24_connections
+         (family_id, portal_host, webhook_user_id, webhook_token, webhook_message, bot_code, bot_token, bot_type, status, created_by)
+       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7::jsonb, $8, 'registering', $9)
+       RETURNING *`,
+      [
+        input.familyId,
+        input.portalHost,
+        input.webhookUserId,
+        sealed(input.webhookToken),
+        input.webhookMessage,
+        BOT_CODE,
+        sealed(randomBytes(BOT_TOKEN_BYTES).toString("hex")),
+        BOT_TYPE,
+        input.createdBy,
+      ],
+    );
+    return { connection: connectionOf(inserted.rows[0]!), replacedPortal: existing?.portal_host ?? null, renewed: false };
   },
 
-  /** The portal answered the registration with the bot's id. */
-  async completeRegistration(input: { botId: number; connectionId: string }): Promise<Bitrix24Connection> {
-    const updated = await connectorDatabase().query<ConnectionRow>(
+  /**
+   * The portal answered the registration with the bot's id. Another id than before means the old bot is gone:
+   * its chats are marked as missing the bot, and `chatsToReAdd` names them.
+   */
+  async completeRegistration(tx: Queryable, input: { botId: number; connectionId: string }): Promise<{
+    chatsToReAdd: string[];
+    connection: Bitrix24Connection;
+  }> {
+    const before = await tx.query<{ bot_id: string | null }>(
+      "SELECT bot_id FROM bitrix24_connections WHERE id = $1 FOR UPDATE",
+      [input.connectionId],
+    );
+    if (before.rows[0] === undefined) throw connectionGone();
+    const previous = before.rows[0].bot_id;
+    const updated = await tx.query<ConnectionRow>(
       `UPDATE bitrix24_connections SET bot_id = $2, status = 'active', updated_at = now()
         WHERE id = $1
         RETURNING *`,
       [input.connectionId, input.botId],
     );
-    if (updated.rows[0] === undefined) throw connectionGone();
-    return connectionOf(updated.rows[0]);
+    if (previous === null || integer(previous, "bot_id") === input.botId) {
+      return { chatsToReAdd: [], connection: connectionOf(updated.rows[0]!) };
+    }
+    const missing = await tx.query<{ title: string }>(
+      `UPDATE bitrix24_chats SET bot_missing_since = COALESCE(bot_missing_since, now())
+        WHERE connection_id = $1
+        RETURNING title`,
+      [input.connectionId],
+    );
+    return { chatsToReAdd: missing.rows.map((row) => row.title).sort(), connection: connectionOf(updated.rows[0]!) };
   },
 
-  async connection(familyId: string): Promise<Bitrix24Connection | null> {
-    const found = await connectorDatabase().query<ConnectionRow>(
+  /** The stored webhook was refused: the connection waits for a new one. */
+  async markRejected(tx: Queryable, connectionId: string): Promise<void> {
+    await tx.query("UPDATE bitrix24_connections SET status = 'rejected', updated_at = now() WHERE id = $1", [connectionId]);
+  },
+
+  /** Removes the connection with its chats and links. */
+  async remove(tx: Queryable, connectionId: string): Promise<void> {
+    await tx.query("DELETE FROM bitrix24_connections WHERE id = $1", [connectionId]);
+  },
+
+  async connection(familyId: string, db: Queryable = connectorDatabase()): Promise<Bitrix24Connection | null> {
+    const found = await db.query<ConnectionRow>(
       "SELECT * FROM bitrix24_connections WHERE family_id = $1",
       [familyId],
     );

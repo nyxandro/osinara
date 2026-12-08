@@ -4,6 +4,7 @@
  * Constructs covered:
  * - The webhook and the bot token are stored only sealed, bound to the connector's name.
  * - A new webhook of the same portal keeps the bot, its chats and links; another portal replaces them.
+ * - A registration that brings another bot marks every chat as missing the bot; removal takes everything.
  * - A group has at most one link: a second one replaces the first; deleting the group removes it.
  * - The database refuses a link between a family's connection and another family's group.
  */
@@ -12,6 +13,7 @@ import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { closeDatabase, database } from "../../lib/database.js";
+import { withConnectorLock } from "../host/database.js";
 import { openConnectorSecret } from "../host/secrets.js";
 import { bitrix24Repository } from "./bitrix24-repository.js";
 
@@ -47,9 +49,19 @@ async function family(suffix: string) {
   return { familyId: created.rows[0]!.id, groupId: group.rows[0]!.id, ownerId: owner.rows[0]!.id };
 }
 
+type Registration = Omit<Parameters<typeof bitrix24Repository.beginRegistration>[1], "webhookMessage">;
+
+async function begin(input: Registration, webhookMessage = "100:1") {
+  return await withConnectorLock("bitrix24", input.familyId, (tx) => bitrix24Repository.beginRegistration(tx, { ...input, webhookMessage }));
+}
+
+async function complete(connectionId: string, botId: number) {
+  return await withConnectorLock("bitrix24", connectionId, (tx) => bitrix24Repository.completeRegistration(tx, { botId, connectionId }));
+}
+
 async function connected(suffix: string, portalHost = "example.bitrix24.ru") {
   const owner = await family(suffix);
-  const connection = await bitrix24Repository.beginRegistration({
+  const { connection } = await begin({
     createdBy: owner.ownerId,
     familyId: owner.familyId,
     portalHost,
@@ -85,25 +97,52 @@ describeWithDatabase("bitrix24 repository", () => {
     expect(openConnectorSecret("bitrix24", connection.webhookToken)).toBe(WEBHOOK_TOKEN);
     expect(botToken).toMatch(/^[0-9a-f]{40}$/u);
     expect(() => openConnectorSecret("google", connection.webhookToken)).toThrow();
-    expect(connection).toMatchObject({ botCode: "osinara", botId: null, botType: "supervisor", status: "registering" });
+    expect(connection).toMatchObject({ botCode: "osinara", botId: null, botType: "supervisor", status: "registering", webhookMessage: "100:1" });
   });
 
   it("keeps the bot, its chats and links when the same portal sends a new webhook", async () => {
     const { connection, familyId, groupId, ownerId } = await connected("same");
-    await bitrix24Repository.completeRegistration({ botId: 7, connectionId: connection.id });
+    await complete(connection.id, 7);
     const chat = await bitrix24Repository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Проект" });
     await bitrix24Repository.saveLink({ canRead: false, canWrite: true, chatId: chat.id, connectionId: connection.id, createdBy: ownerId, familyId, groupId });
 
-    const renewed = await bitrix24Repository.beginRegistration({
+    const { connection: renewed, renewed: renewedFlag, replacedPortal } = await begin({
       createdBy: ownerId, familyId, portalHost: "example.bitrix24.ru", webhookToken: "secondwebhooktoken", webhookUserId: 5,
-    });
+    }, "100:2");
 
-    expect(renewed).toMatchObject({ botId: 7, id: connection.id, status: "registering", webhookUserId: 5 });
+    expect(replacedPortal).toBeNull();
+    expect(renewedFlag).toBe(true);
+    expect(renewed).toMatchObject({ botId: 7, id: connection.id, status: "registering", webhookMessage: "100:2", webhookUserId: 5 });
     expect(openConnectorSecret("bitrix24", renewed.botToken)).toBe(openConnectorSecret("bitrix24", connection.botToken));
     expect(openConnectorSecret("bitrix24", renewed.webhookToken)).toBe("secondwebhooktoken");
     await expect(bitrix24Repository.linkOfGroup(groupId)).resolves.toMatchObject({ chatId: chat.id });
-    await expect(bitrix24Repository.completeRegistration({ botId: 7, connectionId: connection.id }))
-      .resolves.toMatchObject({ status: "active" });
+    await expect(complete(connection.id, 7))
+      .resolves.toMatchObject({ chatsToReAdd: [], connection: { status: "active" } });
+    await expect(database().query("SELECT 1 FROM bitrix24_chats WHERE bot_missing_since IS NULL")).resolves.toMatchObject({ rowCount: 1 });
+  });
+
+  it("marks every chat as missing the bot when the portal registers another bot", async () => {
+    const { connection } = await connected("newbot");
+    await complete(connection.id, 7);
+    await bitrix24Repository.saveChat({ connectionId: connection.id, dialogId: "chat34", title: "Склад" });
+    await bitrix24Repository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Проект" });
+
+    await expect(complete(connection.id, 8)).resolves.toMatchObject({ chatsToReAdd: ["Проект", "Склад"], connection: { botId: 8 } });
+    await expect(database().query("SELECT 1 FROM bitrix24_chats WHERE bot_missing_since IS NULL")).resolves.toMatchObject({ rowCount: 0 });
+  });
+
+  it("removes a connection with its chats and links, and marks a refused one", async () => {
+    const { connection, familyId, groupId, ownerId } = await connected("remove");
+    const chat = await bitrix24Repository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Проект" });
+    await bitrix24Repository.saveLink({ canRead: false, canWrite: true, chatId: chat.id, connectionId: connection.id, createdBy: ownerId, familyId, groupId });
+
+    await withConnectorLock("bitrix24", familyId, (tx) => bitrix24Repository.markRejected(tx, connection.id));
+    await expect(bitrix24Repository.connection(familyId)).resolves.toMatchObject({ status: "rejected" });
+    await withConnectorLock("bitrix24", familyId, (tx) => bitrix24Repository.remove(tx, connection.id));
+
+    await expect(bitrix24Repository.connection(familyId)).resolves.toBeNull();
+    await expect(bitrix24Repository.linkOfGroup(groupId)).resolves.toBeNull();
+    await expect(database().query("SELECT 1 FROM bitrix24_chats")).resolves.toMatchObject({ rowCount: 0 });
   });
 
   it("replaces the connection with its chats and links when another portal sends a webhook", async () => {
@@ -111,10 +150,11 @@ describeWithDatabase("bitrix24 repository", () => {
     const chat = await bitrix24Repository.saveChat({ connectionId: connection.id, dialogId: "chat12", title: "Проект" });
     await bitrix24Repository.saveLink({ canRead: true, canWrite: true, chatId: chat.id, connectionId: connection.id, createdBy: ownerId, familyId, groupId });
 
-    const replaced = await bitrix24Repository.beginRegistration({
+    const { connection: replaced, replacedPortal } = await begin({
       createdBy: ownerId, familyId, portalHost: "other.bitrix24.ru", webhookToken: WEBHOOK_TOKEN, webhookUserId: 1,
     });
 
+    expect(replacedPortal).toBe("example.bitrix24.ru");
     expect(replaced.id).not.toBe(connection.id);
     expect(replaced).toMatchObject({ botId: null, portalHost: "other.bitrix24.ru", status: "registering" });
     expect(openConnectorSecret("bitrix24", replaced.botToken)).not.toBe(openConnectorSecret("bitrix24", connection.botToken));

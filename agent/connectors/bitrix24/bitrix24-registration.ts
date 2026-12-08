@@ -1,0 +1,193 @@
+/**
+ * Connecting the family's portal: the webhook's check, the bot's registration, a retry and the disconnect (#597).
+ *
+ * Exports:
+ * - `Bitrix24Outcome`: what came of a webhook or a retry.
+ * - `createBitrix24Registration`: the steps over an injected client and repository, for tests.
+ * - `bitrix24Registration`: the same over Bitrix and PostgreSQL.
+ *
+ * Key constructs:
+ * - A webhook with any right beyond `imbot` is refused before anything is stored: a wider key would let the agent
+ *   read the owner's own chats, tasks and files (F1).
+ * - The bot's token is committed before `Bot.register` is called. Bitrix returns the same bot for the same code
+ *   and token, so a registration whose answer was lost is simply repeated; a token lost with it would leave the
+ *   bot answering `BOT_OWNERSHIP_ERROR` forever.
+ * - Calls to Bitrix happen between short transactions under the connector's lock on the family, never inside one:
+ *   a slow portal does not hold a database connection, and a second delivery of the same message finds the first
+ *   one's record and changes nothing.
+ * - Only Bitrix's answers (`AGENT_BITRIX24_*` from the client) become an outcome; anything else is a defect and
+ *   propagates.
+ */
+import { withConnectorLock } from "../host/database.js";
+import { AGENT_DISPLAY_NAME } from "../host/identity.js";
+import { connectorLog } from "../host/log.js";
+import { openConnectorSecret } from "../host/secrets.js";
+import { AppError, isAppError } from "../host/tools.js";
+import { type Bitrix24Client, type Bitrix24Webhook, bitrix24Client } from "./bitrix24-client.js";
+import { webhookInvalid } from "./bitrix24-errors.js";
+import { type Bitrix24Connection, bitrix24Repository } from "./bitrix24-repository.js";
+import { BITRIX24_DECLARATION } from "./connector.js";
+
+const CONNECTOR = BITRIX24_DECLARATION.name;
+const BOT_SCOPE = "imbot";
+// The portal may answer in a moment: the stored webhook waits for a retry instead of being sent again.
+const TRANSIENT = new Set(["AGENT_BITRIX24_PORTAL_UNAVAILABLE", "AGENT_BITRIX24_RATE_LIMITED"]);
+// The webhook itself is refused: retrying it cannot help, a new one is needed.
+const WEBHOOK_REFUSED = new Set(["AGENT_BITRIX24_REST_UNAVAILABLE", "AGENT_BITRIX24_WEBHOOK_INVALID", "AGENT_BITRIX24_WEBHOOK_SCOPE_TOO_WIDE"]);
+
+const log = connectorLog(CONNECTOR);
+
+export type Bitrix24Outcome =
+  | {
+      readonly kind: "connected";
+      /** Bitrix made a new bot: these chats need it added again. */
+      readonly chatsToReAdd: readonly string[];
+      readonly portal: string;
+      readonly renewed: boolean;
+      readonly replacedPortal: string | null;
+    }
+  /** The webhook is stored; the registration waits for the owner's retry. */
+  | { readonly kind: "pending"; readonly error: AppError; readonly portal: string }
+  /** Nothing of this webhook is kept; a stored one that Bitrix refused is marked `rejected`. */
+  | { readonly kind: "refused"; readonly error: AppError }
+  /** A second delivery of the message already taken. */
+  | { readonly kind: "repeat" };
+
+type Repository = Pick<
+  typeof bitrix24Repository,
+  "beginRegistration" | "completeRegistration" | "connection" | "markRejected" | "remove"
+>;
+
+interface Dependencies {
+  client: Pick<Bitrix24Client, "registerBot" | "scopes" | "unregisterBot">;
+  repository: Repository;
+  locked: <T>(familyId: string, work: (tx: Parameters<Repository["remove"]>[0]) => Promise<T>) => Promise<T>;
+}
+
+function bitrixAnswer(error: unknown): error is AppError {
+  return isAppError(error) && error.code.startsWith("AGENT_BITRIX24_");
+}
+
+function webhookOf(connection: Bitrix24Connection): Bitrix24Webhook {
+  return { host: connection.portalHost, token: openConnectorSecret(CONNECTOR, connection.webhookToken), userId: connection.webhookUserId };
+}
+
+export function createBitrix24Registration(dependencies: Dependencies) {
+  const { client, locked, repository } = dependencies;
+
+  async function checkScopes(webhook: Bitrix24Webhook): Promise<void> {
+    const scopes = await client.scopes(webhook);
+    if (!scopes.includes(BOT_SCOPE)) throw webhookInvalid({ missingScope: BOT_SCOPE });
+    const extra = scopes.filter((scope) => scope !== BOT_SCOPE);
+    if (extra.length > 0) {
+      throw new AppError(
+        "AGENT_BITRIX24_WEBHOOK_SCOPE_TOO_WIDE",
+        "Этот вебхук даёт больше прав, чем нужно боту. Создайте отдельный входящий вебхук только с правом imbot и пришлите его.",
+        { details: { extraScopes: extra.sort().join(",").slice(0, 200) }, isExpectedRefusal: true },
+      );
+    }
+  }
+
+  async function register(
+    connection: Bitrix24Connection,
+    webhook: Bitrix24Webhook,
+    previous: { renewed: boolean; replacedPortal: string | null },
+  ): Promise<Bitrix24Outcome> {
+    let botId: number;
+    try {
+      ({ botId } = await client.registerBot(webhook, {
+        code: connection.botCode,
+        name: AGENT_DISPLAY_NAME,
+        token: openConnectorSecret(CONNECTOR, connection.botToken),
+        type: connection.botType,
+      }));
+    } catch (error) {
+      if (!bitrixAnswer(error)) throw error;
+      if (!WEBHOOK_REFUSED.has(error.code)) return { error, kind: "pending", portal: connection.portalHost };
+      await locked(connection.familyId, (tx) => repository.markRejected(tx, connection.id));
+      return { error, kind: "refused" };
+    }
+    const { chatsToReAdd } = await locked(connection.familyId, (tx) => repository.completeRegistration(tx, { botId, connectionId: connection.id }));
+    log.info("AGENT_BITRIX24_BOT_REGISTERED", { botChanged: chatsToReAdd.length > 0, renewed: previous.renewed });
+    return { chatsToReAdd, kind: "connected", portal: connection.portalHost, ...previous };
+  }
+
+  return {
+    /** A webhook the owner sent in the private message `messageKey` (`chat:message`). */
+    async accept(input: { createdBy: string; familyId: string; messageKey: string; webhook: Bitrix24Webhook }): Promise<Bitrix24Outcome> {
+      const taken = async () => (await repository.connection(input.familyId))?.webhookMessage === input.messageKey;
+      if (await taken()) return { kind: "repeat" };
+      let pending: AppError | null = null;
+      try {
+        await checkScopes(input.webhook);
+      } catch (error) {
+        if (!bitrixAnswer(error)) throw error;
+        if (!TRANSIENT.has(error.code)) return { error, kind: "refused" };
+        // The webhook is kept unchecked: the retry checks its rights before registering.
+        pending = error;
+      }
+      const begun = await locked(input.familyId, async (tx) => {
+        // A second delivery that ran alongside this one stored the message first.
+        if ((await repository.connection(input.familyId, tx))?.webhookMessage === input.messageKey) return null;
+        return await repository.beginRegistration(tx, {
+          createdBy: input.createdBy,
+          familyId: input.familyId,
+          portalHost: input.webhook.host,
+          webhookMessage: input.messageKey,
+          webhookToken: input.webhook.token,
+          webhookUserId: input.webhook.userId,
+        });
+      });
+      if (begun === null) return { kind: "repeat" };
+      log.info("AGENT_BITRIX24_WEBHOOK_CAPTURED", { renewed: begun.renewed, replaced: begun.replacedPortal !== null });
+      if (pending !== null) return { error: pending, kind: "pending", portal: input.webhook.host };
+      return await register(begun.connection, input.webhook, { renewed: begun.renewed, replacedPortal: begun.replacedPortal });
+    },
+
+    /** The owner's "connect": finishes a registration the portal did not answer; null when nothing is stored. */
+    async retry(familyId: string): Promise<Bitrix24Outcome | { readonly kind: "active" | "webhook_needed"; readonly portal: string } | null> {
+      const connection = await repository.connection(familyId);
+      if (connection === null) return null;
+      if (connection.status === "active") return { kind: "active", portal: connection.portalHost };
+      if (connection.status === "rejected") return { kind: "webhook_needed", portal: connection.portalHost };
+      const webhook = webhookOf(connection);
+      try {
+        await checkScopes(webhook);
+      } catch (error) {
+        if (!bitrixAnswer(error)) throw error;
+        if (TRANSIENT.has(error.code)) return { error, kind: "pending", portal: connection.portalHost };
+        await locked(familyId, (tx) => repository.markRejected(tx, connection.id));
+        return { error, kind: "refused" };
+      }
+      return await register(connection, webhook, { renewed: true, replacedPortal: null });
+    },
+
+    /**
+     * Removes the bot in Bitrix, then the connection with its chats and links. When Bitrix does not take the
+     * removal, everything here is removed all the same and `botLeft` carries Bitrix's refusal.
+     */
+    async disconnect(familyId: string): Promise<{ botLeft: AppError | null; portal: string } | null> {
+      const connection = await repository.connection(familyId);
+      if (connection === null) return null;
+      let botLeft: AppError | null = null;
+      if (connection.botId !== null) {
+        try {
+          await client.unregisterBot(webhookOf(connection), { id: connection.botId, token: openConnectorSecret(CONNECTOR, connection.botToken) });
+        } catch (error) {
+          if (!bitrixAnswer(error)) throw error;
+          // A bot Bitrix no longer has needs no removal.
+          if (error.code !== "AGENT_BITRIX24_BOT_MISSING") botLeft = error;
+        }
+      }
+      await locked(familyId, (tx) => repository.remove(tx, connection.id));
+      log.info("AGENT_BITRIX24_DISCONNECTED", { botLeft: botLeft?.code ?? null });
+      return { botLeft, portal: connection.portalHost };
+    },
+  };
+}
+
+export const bitrix24Registration = createBitrix24Registration({
+  client: bitrix24Client,
+  locked: (familyId, work) => withConnectorLock(CONNECTOR, familyId, work),
+  repository: bitrix24Repository,
+});

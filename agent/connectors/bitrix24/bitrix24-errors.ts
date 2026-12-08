@@ -4,6 +4,7 @@
  * Exports:
  * - `Bitrix24Call`: the call a failure belongs to: its method, whether repeating it is safe, its chat.
  * - `bitrixRefusal`: Bitrix's own error answer as the connector's code.
+ * - `webhookInvalid`: the refusal of a webhook Bitrix does not take or that lacks the bot's right.
  * - `transportFailure`: a call that got no usable answer.
  * - `responseInvalid`: an answer without the fields the connector reads.
  * - `redactSecrets`: a text with every secret replaced.
@@ -66,6 +67,14 @@ function unclear(call: Bitrix24Call, details: Details, cause?: Error): AppError 
   return call.safeToRepeat ? portalUnavailable(details, cause) : outcomeUnknown(call, details, cause);
 }
 
+export function webhookInvalid(details: Details): AppError {
+  return refusal(
+    "AGENT_BITRIX24_WEBHOOK_INVALID",
+    "Битрикс24 не принял вебхук. Проверьте, что он создан с правом imbot и не удалён, и пришлите новый.",
+    details,
+  );
+}
+
 export function bitrixRefusal(call: Bitrix24Call, status: number, error: string, description: string): AppError {
   const details = { bitrixError: error, method: call.method, status };
   if (RATE_LIMIT_ERRORS.has(error)) {
@@ -78,13 +87,7 @@ export function bitrixRefusal(call: Bitrix24Call, status: number, error: string,
       details,
     );
   }
-  if (WEBHOOK_ERRORS.has(error)) {
-    return refusal(
-      "AGENT_BITRIX24_WEBHOOK_INVALID",
-      "Битрикс24 не принял вебхук. Проверьте, что он создан с правом imbot и не удалён, и пришлите новый.",
-      details,
-    );
-  }
+  if (WEBHOOK_ERRORS.has(error)) return webhookInvalid(details);
   if (BOT_ERRORS.has(error)) {
     return refusal(
       "AGENT_BITRIX24_BOT_MISSING",

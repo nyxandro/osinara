@@ -10,6 +10,8 @@ CREATE TABLE bitrix24_connections (
   portal_host text NOT NULL CHECK (char_length(portal_host) BETWEEN 1 AND 253),
   webhook_user_id bigint NOT NULL CHECK (webhook_user_id > 0),
   webhook_token jsonb NOT NULL CHECK (webhook_token ?& ARRAY['authTag', 'ciphertext', 'nonce']),
+  -- Сообщение лички, которым пришёл вебхук («чат:номер»): повтор доставки того же сообщения ничего не меняет.
+  webhook_message text NOT NULL CHECK (webhook_message ~ '^-?[0-9]+:[0-9]+$'),
   -- Код и токен бота постоянны: повтор регистрации с ними возвращает того же бота.
   bot_code text NOT NULL CHECK (bot_code ~ '^[a-z0-9_]{1,50}$'),
   bot_token jsonb NOT NULL CHECK (bot_token ?& ARRAY['authTag', 'ciphertext', 'nonce']),
