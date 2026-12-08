@@ -245,8 +245,8 @@ groups:
           runbook: 'Строка AGENT_CONNECTOR_LOAD_FAILED: поле connector — какое подключение, reason — load_error (исключение в коде), invalid_runtime (неверные части) или name_conflict (имя уже занято), errorName, errorMessage и errorCode — причина. Это дефект кода: исправить и выпустить. AGENT_CONNECTORS_LOADED того же старта называет поднятые и упавшие. Пока подключение лежит, строка повторяется каждые 5 минут с repeated: true и только с connector и reason — причина в первой строке после старта. Тревога гаснет лишь после старта, на котором подключение поднялось.'
 
       # A connector that could not take in a secret its owner sent, or could not give its tools to a step
-      # (#596). The person sees the refusal or a model without that service; the cause is ours. Google takes
-      # no secrets and has no tools shown with a live link, so this alert waits for the next connectors.
+      # (#596). The person sees the refusal or a model without that service; the cause is ours. Bitrix24
+      # takes its webhook this way and builds `bitrix24_chat` for each step (#597).
       - alert: OsinaraConnectorFailing
         expr: sum by (code) (sum_over_time(log_code_lines_1m{project="osinara-production", code=~"AGENT_(CONNECTOR_CAPTURE_FAILED|CONNECTOR_TOOLS_FAILED)"}[15m])) > 0
         labels:
@@ -256,6 +256,21 @@ groups:
           summary: 'Сбой подключения: {{ $labels.code }}'
           description: 'CAPTURE_FAILED — подключение не приняло секрет, присланный владельцем (владелец получил ответ и пришлёт его повторно после исправления). TOOLS_FAILED — на шаге хода у модели не было инструментов подключения.'
           runbook: 'Поле connector строки — какое подключение, errorName, errorMessage и errorCode — причина; секретов в строке нет. TOOLS_FAILED обычно означает недоступную базу: смотреть тревоги базы того же периода. CAPTURE_FAILED — дефект подключения или его приёма: исправить и выпустить.'
+
+      # Every minute's poll of the family's Bitrix24 portal failed for 15 minutes (#597): the portal or the
+      # network is down, Bitrix limits the bot, or the owner deleted the webhook or the bot. Chats the bot is
+      # added to are not learned meanwhile, and Bitrix keeps events only 24 hours; writes to chats most likely
+      # fail too, and the group sees a one-line notice per failed write. One family has one connection, so 15
+      # failures in 15 minutes is a quarter of an hour without a single answer.
+      - alert: OsinaraBitrix24PollFailing
+        expr: sum(sum_over_time(log_code_lines_1m{project="osinara-production", code="AGENT_BITRIX24_POLL_FAILED"}[15m])) >= 15
+        labels:
+          severity: warning
+          project: osinara-production
+        annotations:
+          summary: 'Битрикс24 не отвечает боту 15 минут'
+          description: 'Все ежеминутные обращения бота к порталу Битрикс24 за 15 минут закончились отказом. Чаты, куда добавили бота, не появляются для связи с группами; отправка архивов и сообщений в Битрикс, скорее всего, тоже не проходит.'
+          runbook: 'Строки AGENT_BITRIX24_POLL_FAILED: поле errorCode — причина. AGENT_BITRIX24_PORTAL_UNAVAILABLE или AGENT_BITRIX24_REST_UNAVAILABLE — портал или сеть до него; AGENT_BITRIX24_RATE_LIMITED — Битрикс ограничил бота; AGENT_BITRIX24_WEBHOOK_INVALID или AGENT_BITRIX24_BOT_MISSING — владелец удалил вебхук или бота, нужен новый вебхук в личку. Это внешние причины, а не дефект Osinara: issue не заводить, сообщить владельцу. Дефект — только если errorCode другой или портал при этом открывается: тогда issue.'
 
       - alert: OsinaraMemoryUnavailable
         expr: sum(sum_over_time(log_code_lines_1m{project="osinara-production", code="AGENT_MEMORY_UNAVAILABLE"}[5m])) > 0

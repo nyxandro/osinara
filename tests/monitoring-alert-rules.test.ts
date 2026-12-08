@@ -415,6 +415,22 @@ describe("osinara alert rules", () => {
     }
   });
 
+  it("raises OsinaraBitrix24PollFailing on a quarter of an hour of failed polls, naming real causes (#597)", () => {
+    const blocks = alertBlocks("OsinaraBitrix24PollFailing");
+    expect(blocks).toHaveLength(1);
+    const expression = ruleField(blocks[0]!, "expr") ?? "";
+    // The poll runs once a minute: fifteen failures in fifteen minutes is every poll of them, not a passing refusal.
+    expect(expression).toMatch(/\[15m\]\)\) >= 15$/u);
+    expect(watchesCode(blocks[0]!, "AGENT_BITRIX24_POLL_FAILED")).toBe(true);
+    const sources = applicationSources().join("\n");
+    expect(sources).toContain('"AGENT_BITRIX24_POLL_FAILED"');
+    // The on-call agent decides by these codes whether to open an issue; a renamed code would mislead it.
+    const runbook = /runbook: '([^']+)'/u.exec(blocks[0]!)?.[1] ?? "";
+    const named = [...runbook.matchAll(/AGENT_BITRIX24_[A-Z_]+/gu)].map((match) => match[0]);
+    expect(named.length).toBeGreaterThan(4);
+    for (const code of named) expect(sources, `no application file writes ${code}`).toContain(`"${code}"`);
+  });
+
   it("announces the worker through the shared constant, not a second literal", () => {
     const worker = read("scripts/memory-embedding-worker.ts")
       + read("scripts/memory-embedding/worker-loop.ts");
