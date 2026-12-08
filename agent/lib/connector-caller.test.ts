@@ -105,19 +105,23 @@ describe("connectorCaller", () => {
 
   it("carries the scenario of an isolated run, also into a continuation under the presser's auth", async () => {
     const run = withAttributes(PRIVATE_OWNER, { scheduleId: "schedule", scheduleTitle: "Утренний разбор", scheduledRunId: "run" });
-    await expect(connectorCaller(ctx(run))).resolves.toMatchObject({
-      presence: "scenario", scenario: { runId: "run", scheduleId: "schedule", title: "Утренний разбор" },
-    });
-    await expect(connectorCaller(ctx(PRIVATE_OWNER, { initiator: run }))).resolves.toMatchObject({
-      presence: "scenario", scenario: { runId: "run", scheduleId: "schedule", title: "Утренний разбор" },
+    const scenario = { kind: "schedule", runId: "run", scheduleId: "schedule", title: "Утренний разбор" };
+    await expect(connectorCaller(ctx(run))).resolves.toMatchObject({ presence: "scenario", scenario });
+    await expect(connectorCaller(ctx(PRIVATE_OWNER, { initiator: run }))).resolves.toMatchObject({ presence: "scenario", scenario });
+  });
+
+  it("carries a wake-up's schedule as a wake-up, without a title", async () => {
+    const wakeup = withAttributes(PRIVATE_OWNER, { conversationScheduleId: "schedule", conversationScheduleRunId: "run" });
+    await expect(connectorCaller(ctx(wakeup))).resolves.toMatchObject({
+      presence: "scenario", scenario: { kind: "wakeup", runId: "run", scheduleId: "schedule", title: null },
     });
   });
 
-  it("carries a wake-up's schedule without a title", async () => {
-    const wakeup = withAttributes(PRIVATE_OWNER, { conversationScheduleId: "schedule", conversationScheduleRunId: "run" });
-    await expect(connectorCaller(ctx(wakeup))).resolves.toMatchObject({
-      presence: "scenario", scenario: { runId: "run", scheduleId: "schedule", title: null },
-    });
+  it("gives a background task's result turn no scenario, though nobody is there", async () => {
+    const result = withAttributes(PRIVATE_OWNER, { backgroundTaskEventId: "event" });
+    const caller = await connectorCaller(ctx(result));
+    expect(caller.presence).toBe("scenario");
+    expect(caller.scenario).toBeUndefined();
   });
 
   it("is delegated in a child turn", async () => {

@@ -35,8 +35,16 @@ export interface ConnectorCaller {
   readonly userId?: string;
   readonly groupId?: string;
   readonly presence: TurnPresence;
-  /** The schedule of a scenario turn; a wake-up carries no title. */
-  readonly scenario?: { readonly runId: string; readonly scheduleId: string; readonly title: string | null };
+  /**
+   * The schedule behind a scenario turn: a run by schedule (`schedule`) or a wake-up in a conversation (`wakeup`),
+   * which carries no title. A background task's result turn has none, though nobody is there either.
+   */
+  readonly scenario?: {
+    readonly kind: "schedule" | "wakeup";
+    readonly runId: string;
+    readonly scheduleId: string;
+    readonly title: string | null;
+  };
   /** The person who wrote; absent for a channel or a bot writing in a group. */
   readonly author?: { readonly isFamilyOwner: boolean; readonly telegramUserId: string; readonly userId?: string };
 }
@@ -52,13 +60,13 @@ function scenarioOf(auth: SessionAuth): ConnectorCaller["scenario"] {
     const runId = text(context?.attributes, "scheduledRunId");
     const scheduleId = text(context?.attributes, "scheduleId");
     if (runId !== null && scheduleId !== null) {
-      return { runId, scheduleId, title: text(context?.attributes, "scheduleTitle") };
+      return { kind: "schedule", runId, scheduleId, title: text(context?.attributes, "scheduleTitle") };
     }
   }
   const wakeupRunId = conversationWakeupRunId(auth);
   const wakeupScheduleId = text(auth.current?.attributes, CONVERSATION_WAKEUP_SCHEDULE_ATTRIBUTE);
   return wakeupRunId !== null && wakeupScheduleId !== null
-    ? { runId: wakeupRunId, scheduleId: wakeupScheduleId, title: null }
+    ? { kind: "wakeup", runId: wakeupRunId, scheduleId: wakeupScheduleId, title: null }
     : undefined;
 }
 

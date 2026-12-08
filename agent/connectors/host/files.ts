@@ -6,6 +6,8 @@
  *   private chat, family in a family group, the group's own in an external group.
  * - `readCallerFile`: one file's bytes and metadata, authorized for the current chat.
  * - `listCallerFolder`: the regular files under one folder, authorized for the current chat.
+ * - `removeCallerFiles`: deletes files of one workspace the current chat may use; every path is checked before
+ *   the first deletion, and each deletion is recorded under the call, so a replay of the call deletes nothing twice.
  * - `validateWorkspacePath`: a relative path inside a workspace, or the core's refusal.
  * - `WorkspaceScope`, `WorkspaceBinaryFile`, `WorkspaceStoredFile`.
  *
@@ -17,10 +19,11 @@ import type { SessionContext } from "../../runtime/context.js";
 import { workspaceBinaryRepository, type WorkspaceBinaryFile } from "../../lib/workspaces/workspace-binary-repository.js";
 import { requireWorkspaceAuthorization } from "../../lib/workspaces/workspace-context.js";
 import type { WorkspaceScope } from "../../lib/workspaces/workspace-file-record.js";
+import { validateWorkspacePath } from "../../lib/workspaces/workspace-path.js";
 import { WORKSPACES_ROOT, workspaceRepository } from "../../lib/workspaces/workspace-repository.js";
 import { listWorkspaceStoredFilesUnder, type WorkspaceStoredFile } from "../../lib/workspaces/workspace-storage.js";
 
-export { validateWorkspacePath } from "../../lib/workspaces/workspace-path.js";
+export { validateWorkspacePath };
 export type { WorkspaceBinaryFile, WorkspaceScope, WorkspaceStoredFile };
 
 type AuthCarrier = { readonly session: Pick<SessionContext["session"], "auth"> };
@@ -36,4 +39,20 @@ export async function readCallerFile(ctx: AuthCarrier, scope: WorkspaceScope, pa
 export async function listCallerFolder(ctx: AuthCarrier, scope: WorkspaceScope, path: string): Promise<WorkspaceStoredFile[]> {
   const workspaceId = await workspaceBinaryRepository.workspaceId(requireWorkspaceAuthorization(ctx), scope);
   return await listWorkspaceStoredFilesUnder(WORKSPACES_ROOT, workspaceId, path);
+}
+
+/** Deletes `paths` from the workspace mounted at `scope`; returns the paths that existed and are gone now. */
+export async function removeCallerFiles(
+  ctx: AuthCarrier & { readonly callId: string; readonly session: Pick<SessionContext["session"], "id"> },
+  scope: WorkspaceScope,
+  paths: readonly string[],
+): Promise<string[]> {
+  const authorization = requireWorkspaceAuthorization(ctx);
+  const safePaths = paths.map((path) => validateWorkspacePath(path));
+  const removed: string[] = [];
+  for (const path of safePaths) {
+    const { deleted } = await workspaceRepository.deleteFile(authorization, scope, path, `${ctx.session.id}:${ctx.callId}:${path}`);
+    if (deleted) removed.push(path);
+  }
+  return removed;
 }
