@@ -3,7 +3,8 @@
  *
  * Exports:
  * - `ScheduledGroupHistorySnapshotResult`: prepared snapshot counts and fixed time window.
- * - `scheduledGroupHistorySnapshotRepository`: prepare once and read run-bound opaque chunks.
+ * - `scheduledGroupHistorySnapshotRepository`: prepare once, read run-bound opaque chunks, and read the
+ *   whole stored window with each message's topic and attachment for saving it to files.
  *
  * Key constructs:
  * - One PostgreSQL statement reads the complete retained timeline window under one MVCC snapshot.
@@ -18,9 +19,34 @@ import {
   serializeScheduledGroupHistoryChunk,
   type ScheduledGroupHistoryEntry,
 } from "./scheduled-group-history-chunker.js";
+import type {
+  ScheduledGroupHistorySaveDetails,
+  ScheduledGroupHistorySaveWindow,
+} from "./scheduled-group-history-save.js";
 
-const TIMELINE_QUERY_LIMIT = 1_001;
+// One more than the chunker accepts, so an oversized window is refused instead of cut short.
+const TIMELINE_QUERY_LIMIT = 10_001;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+
+// $1 run, $2 group: the snapshot of a run that is still live, owner-approved and bound to this external group.
+const AUTHORIZED_SNAPSHOT = `
+  SELECT snapshot.run_id, snapshot.entry_count, snapshot.chunk_count,
+         snapshot.window_start, snapshot.window_end, schedule.timezone
+    FROM agent_schedule_history_snapshots AS snapshot
+    JOIN agent_schedule_runs AS run ON run.id = snapshot.run_id
+    JOIN agent_schedules AS schedule ON schedule.id = run.schedule_id
+    JOIN telegram_groups AS telegram_group
+      ON telegram_group.id = schedule.group_id
+     AND telegram_group.family_id = schedule.family_id
+     AND telegram_group.type = 'external'
+    JOIN family_memberships AS membership
+      ON membership.family_id = schedule.family_id
+     AND membership.user_id = schedule.author_user_id
+     AND membership.role = 'owner'
+   WHERE snapshot.run_id = $1 AND snapshot.group_id = $2
+     AND schedule.group_id = $2 AND schedule.scope = 'group'
+     AND schedule.history_window_days IS NOT NULL
+     AND schedule.status = 'leased' AND run.status IN ('dispatching', 'running')`;
 
 interface TimelineSnapshotRow {
   entries: ScheduledGroupHistoryEntry[];
@@ -37,6 +63,25 @@ interface SnapshotRecordRow {
   entry_count: number;
   window_end: Date;
   window_start: Date;
+}
+
+interface SaveWindowRow {
+  entries: ScheduledGroupHistoryEntry[];
+  entry_count: number;
+  timezone: string;
+  window_end: Date;
+  window_start: Date;
+}
+
+interface SaveDetailsRow {
+  attachment_file_id: string | null;
+  attachment_file_name: string | null;
+  attachment_file_unique_id: string | null;
+  attachment_kind: "animation" | "document" | "photo" | null;
+  attachment_media_type: string | null;
+  attachment_size: string | null;
+  sequence: string;
+  thread_id: string | null;
 }
 
 interface ReadChunkRow extends SnapshotRecordRow {
@@ -211,25 +256,7 @@ export const scheduledGroupHistorySnapshotRepository = {
       );
     }
     const result = await database().query<ReadChunkRow>(
-      `WITH authorized AS (
-         SELECT snapshot.run_id, snapshot.entry_count, snapshot.chunk_count,
-                snapshot.window_start, snapshot.window_end
-           FROM agent_schedule_history_snapshots AS snapshot
-           JOIN agent_schedule_runs AS run ON run.id = snapshot.run_id
-           JOIN agent_schedules AS schedule ON schedule.id = run.schedule_id
-           JOIN telegram_groups AS telegram_group
-             ON telegram_group.id = schedule.group_id
-            AND telegram_group.family_id = schedule.family_id
-            AND telegram_group.type = 'external'
-           JOIN family_memberships AS membership
-             ON membership.family_id = schedule.family_id
-            AND membership.user_id = schedule.author_user_id
-            AND membership.role = 'owner'
-          WHERE snapshot.run_id = $1 AND snapshot.group_id = $2
-            AND schedule.group_id = $2 AND schedule.scope = 'group'
-            AND schedule.history_window_days IS NOT NULL
-            AND schedule.status = 'leased' AND run.status IN ('dispatching', 'running')
-       )
+      `WITH authorized AS (${AUTHORIZED_SNAPSHOT})
        SELECT authorized.entry_count, authorized.chunk_count,
               authorized.window_start, authorized.window_end,
               chunk.cursor_token::text AS current_cursor, chunk.entries,
@@ -265,6 +292,65 @@ export const scheduledGroupHistorySnapshotRepository = {
       entryCount: row.entry_count,
       nextCursor: row.next_cursor,
       timeline: serializeScheduledGroupHistoryChunk(entries),
+      windowEnd: row.window_end.toISOString(),
+      windowStart: row.window_start.toISOString(),
+    };
+  },
+
+  async readWindowForSave(input: { groupId: string; runId: string }): Promise<ScheduledGroupHistorySaveWindow> {
+    if (!UUID_PATTERN.test(input.groupId) || !UUID_PATTERN.test(input.runId)) {
+      throw new AppError(
+        "AGENT_SCHEDULE_HISTORY_SCOPE_DENIED",
+        "Не удалось определить запуск автоматизации для сохранения истории",
+      );
+    }
+    const result = await database().query<SaveWindowRow>(
+      `WITH authorized AS (${AUTHORIZED_SNAPSHOT})
+       SELECT authorized.entry_count, authorized.timezone,
+              authorized.window_start, authorized.window_end,
+              COALESCE((
+                SELECT jsonb_agg(part.entry ORDER BY chunk.ordinal, part.position)
+                  FROM agent_schedule_history_chunks AS chunk
+                 CROSS JOIN LATERAL jsonb_array_elements(chunk.entries)
+                       WITH ORDINALITY AS part(entry, position)
+                 WHERE chunk.run_id = authorized.run_id
+              ), '[]'::jsonb) AS entries
+         FROM authorized`,
+      [input.runId, input.groupId],
+    );
+    const row = result.rows[0];
+    if (!row) {
+      throw new AppError(
+        "AGENT_SCHEDULE_HISTORY_SCOPE_DENIED",
+        "Запуск больше не имеет доступа к снимку истории группы",
+      );
+    }
+    // The snapshot keeps what the model reads; the topic and the file reference stay in the journal.
+    const sequences = [...new Set(row.entries.map((entry) => entry.sequence))];
+    const details = await database().query<SaveDetailsRow>(
+      `SELECT sequence_id::text AS sequence, message_thread_id::text AS thread_id,
+              attachment_kind, attachment_file_id, attachment_file_unique_id,
+              attachment_file_name, attachment_media_type, attachment_size::text
+         FROM telegram_group_messages
+        WHERE group_id = $1 AND sequence_id = ANY($2::bigint[])
+          AND (message_thread_id IS NOT NULL OR attachment_kind IS NOT NULL)`,
+      [input.groupId, sequences],
+    );
+    return {
+      details: new Map(details.rows.map((detail): [string, ScheduledGroupHistorySaveDetails] => [detail.sequence, {
+        attachment: detail.attachment_kind === null ? null : {
+          fileId: detail.attachment_file_id,
+          fileName: detail.attachment_file_name,
+          fileUniqueId: detail.attachment_file_unique_id,
+          kind: detail.attachment_kind,
+          mediaType: detail.attachment_media_type,
+          size: detail.attachment_size === null ? null : Number(detail.attachment_size),
+        },
+        threadId: detail.thread_id,
+      }])),
+      entries: row.entries,
+      entryCount: row.entry_count,
+      timeZone: row.timezone,
       windowEnd: row.window_end.toISOString(),
       windowStart: row.window_start.toISOString(),
     };
