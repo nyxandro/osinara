@@ -4,7 +4,7 @@
  * Exports:
  * - `TelegramApprovalPresenter`: asynchronous trusted approval presentation contract.
  * - `createTelegramApprovalPresenter`: injectable presenter with verified subject resolution.
- * - `presentTelegramApproval`: production presenter backed by PostgreSQL repositories.
+ * - `presentTelegramApproval`: production presenter backed by PostgreSQL repositories and the loaded connectors.
  */
 import type { SessionContext } from "../../runtime/context.js";
 
@@ -28,23 +28,22 @@ import {
   type TelegramInputRequest,
 } from "../telegram-interface.js";
 import {
-  GOOGLE_WORKSPACE_CONSEQUENCE,
   PROFILE_PROJECTION_ENABLE_CONSEQUENCE, PROFILE_PROJECTION_DISABLE_CONSEQUENCE,
   GROUP_TOOLS_BASH_CONSEQUENCE, GROUP_TOOLS_NO_BASH_CONSEQUENCE,
 } from "./approval-consequences.js";
-import {
-  approvalFact,
-  buildApprovalMessage,
-  googleWorkspaceFacts,
-} from "./approval-message.js";
+import { approvalFact, buildApprovalMessage } from "./approval-message.js";
 import {
   EXTERNAL_SCHEDULE_ACTION_LABELS,
   externalScheduleFacts,
   type ExternalScheduleTarget,
 } from "./external-schedule-approval.js";
 import { externalAgentScheduleRepository } from "../agent-schedules/external-agent-schedule-repository.js";
+import { LOADED_CONNECTORS } from "../../connectors/loaded-connectors.js";
+import { connectorApprovalCards, connectorCardPrompt, type ConnectorApprovalCards } from "./connector-approval-cards.js";
 
 interface ApprovalPresentationDependencies {
+  /** Cards of the connectors' tools, drawn after the core's own (#596). */
+  connectorCards: ConnectorApprovalCards;
   findApiKey(name: string, ctx: Pick<SessionContext, "session">): Promise<(ApiKeySettings & { name: string }) | null>;
   /** A guest of the owner's own family, or null for anyone else (#479). */
   findGuest(guestUserId: string, ctx: Pick<SessionContext, "session">): Promise<GuestApprovalSubject | null>;
@@ -177,22 +176,14 @@ function cardPresenter(dependencies: ApprovalPresentationDependencies): Telegram
         }),
       };
     }
-    if (request.action.toolName === "execute_google_workspace") {
-      // Only a command that opens the user's data to other people still asks for the button.
-      return {
-        ...localized,
-        prompt: buildApprovalMessage({
-          actionLabel: "открытие доступа к данным Google",
-          consequence: GOOGLE_WORKSPACE_CONSEQUENCE,
-          facts: googleWorkspaceFacts(request.action.input),
-        }),
-      };
-    }
+    const connectorCard = dependencies.connectorCards.get(request.action.toolName);
+    if (connectorCard) return { ...localized, prompt: connectorCardPrompt(connectorCard, request.action.input) };
     return localized;
   };
 }
 
 export const presentTelegramApproval = createTelegramApprovalPresenter({
+  connectorCards: connectorApprovalCards(LOADED_CONNECTORS),
   async findApiKey(name, ctx) {
     const owner = requirePrivateTelegramOwner(ctx);
     return await apiKeyRepository.find({ familyId: owner.familyId, name });

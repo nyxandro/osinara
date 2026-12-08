@@ -1,5 +1,6 @@
 /**
- * The release's built-in skills, read once from `config/skills/` at process start.
+ * The release's built-in skills, read once at process start from `config/skills/` and the loaded connectors'
+ * `skills/` folders, each after its connector's preamble.
  *
  * Exports:
  * - `GROUP_SAFE_SKILL_DEFINITIONS`: every built-in skill by name, checked by the same rules as a
@@ -14,8 +15,7 @@ import { join } from "node:path";
 import { defineSkill, type SkillDefinition } from "../../runtime/skills/definition.js";
 import { isSkillServiceFile, validateSkillPackage, type SkillPackageFile } from "../../runtime/skills/package-validation.js";
 import { AppError } from "../app-error.js";
-import { GOOGLE_WORKSPACE_EXECUTION_GUIDE } from "../google-workspace/google-workspace-skill-instructions.js";
-import { GROUP_SAFE_SKILL_NAMES, SKILL_CATALOG_ROOT, type GroupSafeSkillName } from "./group-skill-catalog.js";
+import { BUILT_IN_SKILL_SOURCES, type BuiltInSkillSource, type GroupSafeSkillName } from "./group-skill-catalog.js";
 
 /** A packaged skill's files under `catalogRoot/name`, service files skipped, symbolic links refused. */
 export function readSkillPackageFiles(catalogRoot: string, name: string): SkillPackageFile[] {
@@ -37,11 +37,9 @@ export function readSkillPackageFiles(catalogRoot: string, name: string): SkillP
   return files;
 }
 
-function loadSkill(name: string): SkillDefinition {
-  const validated = validateSkillPackage({ expectedName: name, files: readSkillPackageFiles(SKILL_CATALOG_ROOT, name), limits: null });
-  const markdown = name.startsWith("gws-")
-    ? `${GOOGLE_WORKSPACE_EXECUTION_GUIDE}\n\n${validated.markdown}`
-    : validated.markdown;
+function loadSkill(name: string, source: BuiltInSkillSource): SkillDefinition {
+  const validated = validateSkillPackage({ expectedName: name, files: readSkillPackageFiles(source.root, name), limits: null });
+  const markdown = source.preamble === null ? validated.markdown : `${source.preamble}\n\n${validated.markdown}`;
   return defineSkill({
     description: validated.description,
     files: Object.fromEntries(validated.files.map((file) => [file.path, file.content])),
@@ -51,4 +49,4 @@ function loadSkill(name: string): SkillDefinition {
 }
 
 export const GROUP_SAFE_SKILL_DEFINITIONS: Readonly<Record<GroupSafeSkillName, SkillDefinition>> =
-  Object.fromEntries(GROUP_SAFE_SKILL_NAMES.map((name) => [name, loadSkill(name)]));
+  Object.fromEntries([...BUILT_IN_SKILL_SOURCES].map(([name, source]) => [name, loadSkill(name, source)]));

@@ -41,6 +41,7 @@ import { isPrivateQuestionSession } from "../lib/private-questions/private-quest
 import { privateQuestionToolSurface } from "../lib/private-questions/private-question-tool-surface.js";
 import { BACKGROUND_TASK_CHANNEL_KIND } from "../lib/background-tasks/background-task-session.js";
 import { backgroundTaskToolSurface } from "../lib/background-tasks/background-task-tools.js";
+import { connectorDynamicTools, type ConnectorToolView } from "../lib/tool-policy/connector-dynamic-tools.js";
 
 type ToolMap = Readonly<Record<string, ToolDefinition<any, any>>>;
 
@@ -61,13 +62,18 @@ async function guestScopedSurface(auth: DynamicResolveContext["session"]["auth"]
 
 export async function resolveToolSurface(ctx: DynamicResolveContext) {
   // A private question (`/me`, #467) reads what its group's ordinary turn could, and changes only reminders.
-  if (isPrivateQuestionSession(ctx)) return privateQuestionToolSurface(await resolveConversationToolSurface(ctx));
+  if (isPrivateQuestionSession(ctx)) return privateQuestionToolSurface(await resolveConversationToolSurface(ctx, "privateQuestion"));
   // A background task (#519) holds what a delegated child of its chat holds, plus its own question tool.
-  if (ctx.channel.kind === BACKGROUND_TASK_CHANNEL_KIND) return backgroundTaskToolSurface(ctx, await resolveConversationToolSurface(ctx));
-  return await resolveConversationToolSurface(ctx);
+  if (ctx.channel.kind === BACKGROUND_TASK_CHANNEL_KIND) return backgroundTaskToolSurface(ctx, await resolveConversationToolSurface(ctx, "child"));
+  return await resolveConversationToolSurface(ctx, ctx.channel.kind === "subagent" ? "child" : "root");
 }
 
-async function resolveConversationToolSurface(ctx: DynamicResolveContext) {
+/** A connector's tools shown with a live link join a surface whose trust zone and registration are proven. */
+async function withConnectorTools(ctx: DynamicResolveContext, view: ConnectorToolView, surface: ToolMap): Promise<ToolMap> {
+  return { ...surface, ...await connectorDynamicTools(ctx, view) };
+}
+
+async function resolveConversationToolSurface(ctx: DynamicResolveContext, view: ConnectorToolView) {
   if (isMemoryReviewSession(ctx)) {
     const reviewScope = memoryReviewScope(ctx);
     if (ctx.session.auth.current?.attributes.groupType !== "external") {
@@ -125,6 +131,7 @@ async function resolveConversationToolSurface(ctx: DynamicResolveContext) {
       delete continuation.manage_behavior_preference;
       surface = continuation;
     }
+    surface = await withConnectorTools(ctx, view, surface);
     return environment === "private" && !owner ? await guestScopedSurface(auth, surface) : surface;
   }
 
@@ -170,11 +177,13 @@ async function resolveConversationToolSurface(ctx: DynamicResolveContext) {
   // The owner's rule (F3 of #480): a group's scenario may speak whenever the group itself may; the
   // voice tool checks the group's live grant again when it runs.
   if (scheduledRun && current.has("send_voice_message")) capabilities.add("send_voice_message");
-  return buildSurface({
+  const surface = buildSurface({
     capabilities,
     environment: "external",
     includeApplicationCore,
     scheduledHistory: includeApplicationCore && scheduledGroupHistoryAccess(auth) !== null,
     scheduledRun,
   });
+  // Without a current registration the group keeps only its baseline: no connector either.
+  return includeApplicationCore ? await withConnectorTools(ctx, view, surface) : surface;
 }

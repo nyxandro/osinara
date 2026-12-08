@@ -7,12 +7,13 @@
  * - Undispatched leased ingress returns to pending only before a provider call or with a saved transcript.
  * - Long-term memory, timeline, workspace, and schedule history survive the clean cut.
  */
-import { readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 import type { PoolClient } from "pg";
 
+import { migrationFiles } from "../../scripts/migration-files.js";
 import { closeDatabase, database } from "./database.js";
 
 const describeWithDatabase = process.env.RUN_DATABASE_INTEGRATION_TESTS === "true"
@@ -24,11 +25,9 @@ const CUTOVER_CODE = "AGENT_EVE_032_SESSION_CUTOVER";
 
 async function applyEarlierMigrations(client: PoolClient): Promise<void> {
   // Executing the authored migrations builds the actual FK and CHECK constraints under test.
-  const names = (await readdir(resolve("migrations")))
-    .filter((name) => name.endsWith(".sql") && name < MIGRATION_NAME)
-    .sort();
-  for (const name of names) {
-    await client.query(await readFile(resolve("migrations", name), "utf8"));
+  const files = migrationFiles(process.cwd()).filter(({ name }) => name < MIGRATION_NAME);
+  for (const { path } of files) {
+    await client.query(await readFile(path, "utf8"));
   }
 }
 

@@ -24,6 +24,7 @@ import {
   paginationFilterDigest,
 } from "../keyset-pagination.js";
 import {
+  deliverySourceKindOf,
   formatProactiveDeliveryContext,
   type ProactiveDeliveryRecord,
   type ProactiveDeliverySourceKind,
@@ -59,7 +60,7 @@ interface DeliveryRow {
   id: string;
   scheduled_for: Date;
   source_id: string;
-  source_kind: ProactiveDeliverySourceKind;
+  source_kind: string;
   title: string | null;
 }
 
@@ -114,7 +115,7 @@ function mapRows(rows: readonly DeliveryRow[]): ProactiveDeliveryRecord[] {
     deliveryId: row.id,
     scheduledFor: row.scheduled_for.toISOString(),
     sourceId: row.source_id,
-    sourceKind: row.source_kind,
+    sourceKind: deliverySourceKindOf(row.source_kind),
     title: row.title,
   }));
 }

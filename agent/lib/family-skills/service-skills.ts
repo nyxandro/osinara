@@ -9,14 +9,17 @@
  * A service skill exists in a turn exactly when the turn has one of its tools: the descriptor of the
  * tool says to load it, and the mode block keeps only when to reach for it. Each skill belongs to the
  * trust zones its text describes, so an external group never reads the family's procedures. Every
- * package is read once from `config/service-skills/` at process start, checked by the same rules as
- * any other skill; a broken package stops the process at start.
+ * package is read once at process start from `config/service-skills/` and the loaded connectors'
+ * `service-skills/` folders (#596), checked by the same rules as any other skill; a broken package stops the
+ * process at start. A connector's tools may be dynamic, so the turn's final tool set decides.
  */
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 
+import { LOADED_CONNECTORS } from "../../connectors/loaded-connectors.js";
 import { defineSkill, type SkillDefinition } from "../../runtime/skills/definition.js";
 import { validateSkillPackage } from "../../runtime/skills/package-validation.js";
 import type { ConversationEnvironment } from "../conversation-environment.js";
+import { isGroupSafeSkillName } from "../group-skills/group-skill-catalog.js";
 import { readSkillPackageFiles } from "../group-skills/group-skill-definitions.js";
 
 export const SKILL_MANAGER_NAME = "skill-manager";
@@ -25,12 +28,14 @@ const SERVICE_SKILL_ROOT = resolve("config/service-skills");
 interface ServiceSkill {
   readonly environments: ReadonlySet<ConversationEnvironment>;
   readonly name: string;
+  /** The folder holding the skill's own folder. */
+  readonly root: string;
   readonly tools: readonly string[];
 }
 
 const TRUSTED: ReadonlySet<ConversationEnvironment> = new Set(["private", "family"]);
 
-const SERVICE_SKILLS: readonly ServiceSkill[] = [
+const CORE_SERVICE_SKILLS: readonly Omit<ServiceSkill, "root">[] = [
   { environments: new Set(["private"]), name: SKILL_MANAGER_NAME, tools: ["manage_skill"] },
   { environments: TRUSTED, name: "schedules", tools: ["manage_reminder", "manage_agent_schedule"] },
   { environments: new Set(["external"]), name: "group-reminders", tools: ["manage_reminder"] },
@@ -43,8 +48,21 @@ const SERVICE_SKILLS: readonly ServiceSkill[] = [
   { environments: new Set(["private"]), name: "widgets", tools: ["send_widget", "update_widget"] },
 ];
 
-function loadServiceSkill(name: string): SkillDefinition {
-  const validated = validateSkillPackage({ expectedName: name, files: readSkillPackageFiles(SERVICE_SKILL_ROOT, name), limits: null });
+const coreNames = new Set(CORE_SERVICE_SKILLS.map((skill) => skill.name));
+
+// A connector's procedure comes from its `service-skills/` folder; one named as a core skill stops the start.
+const SERVICE_SKILLS: readonly ServiceSkill[] = [
+  ...CORE_SERVICE_SKILLS.map((skill) => ({ ...skill, root: SERVICE_SKILL_ROOT })),
+  ...LOADED_CONNECTORS.flatMap(({ declaration, folder, runtime }) => (runtime.serviceSkills ?? []).map((skill) => {
+    if (coreNames.has(skill.name) || isGroupSafeSkillName(skill.name)) {
+      throw new Error(`AGENT_CONNECTOR_CORE_NAME_CONFLICT: service skill "${skill.name}" of connector "${declaration.name}" is named as a core skill`);
+    }
+    return { ...skill, root: join(folder, "service-skills") };
+  })),
+];
+
+function loadServiceSkill({ name, root }: ServiceSkill): SkillDefinition {
+  const validated = validateSkillPackage({ expectedName: name, files: readSkillPackageFiles(root, name), limits: null });
   return defineSkill({
     description: validated.description,
     files: Object.fromEntries(validated.files.map((file) => [file.path, file.content])),
@@ -53,7 +71,7 @@ function loadServiceSkill(name: string): SkillDefinition {
 }
 
 const DEFINITIONS: Readonly<Record<string, SkillDefinition>> = Object.fromEntries(
-  SERVICE_SKILLS.map((skill) => [skill.name, loadServiceSkill(skill.name)]),
+  SERVICE_SKILLS.map((skill) => [skill.name, loadServiceSkill(skill)]),
 );
 
 export function isServiceSkillName(name: string): boolean {

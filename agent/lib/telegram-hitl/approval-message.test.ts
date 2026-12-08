@@ -6,18 +6,11 @@
  * - A reviewed label keeps its own punctuation; a bare one gets a sentence period.
  * - A model-authored purpose is labelled and bounded; it never replaces verified facts.
  * - `genericApprovalFacts`: an undescribed tool still shows readable, bounded fields.
- * - `googleWorkspaceFacts`: readable service, command and parameters plus the exact command line.
- * - A model-authored parameter key cannot forge a line that looks application-authored.
- * - A multi-line argv element is escaped, so the exact command can never grow an extra line.
- * - Every `--params` payload is rendered, in both the separate and the inline form.
+ * - A model-authored key cannot forge a line that looks application-authored.
  */
 import { describe, expect, it } from "vitest";
 
-import {
-  buildApprovalMessage,
-  genericApprovalFacts,
-  googleWorkspaceFacts,
-} from "./approval-message.js";
+import { buildApprovalMessage, genericApprovalFacts } from "./approval-message.js";
 
 describe("buildApprovalMessage", () => {
   it("puts the header first, then facts, purpose and consequence", () => {
@@ -98,96 +91,9 @@ describe("genericApprovalFacts", () => {
     expect(facts.length).toBeLessThanOrEqual(8);
     expect(facts.every((fact) => fact.length <= 200)).toBe(true);
   });
-});
 
-describe("googleWorkspaceFacts", () => {
-  it("decodes service, command and parameters and keeps the exact command", () => {
-    const facts = googleWorkspaceFacts({
-      argv: ["gmail", "users", "messages", "trash", "--params", '{"userId":"me","id":"1a00f098dc056c3b"}'],
-    });
-
-    expect(facts).toEqual([
-      "Сервис: Gmail",
-      "Команда: users messages trash",
-      "userId: me",
-      "id: 1a00f098dc056c3b",
-      'Точная команда: gmail users messages trash --params {"userId":"me","id":"1a00f098dc056c3b"}',
-    ]);
-  });
-
-  it("renders flag arguments as readable lines", () => {
-    const facts = googleWorkspaceFacts({
-      argv: ["gmail", "+send", "--to", "family@example.com", "--subject", "Семейный план"],
-    });
-    expect(facts).toEqual([
-      "Сервис: Gmail",
-      "Команда: +send",
-      "to: family@example.com",
-      "subject: Семейный план",
-      "Точная команда: gmail +send --to family@example.com --subject Семейный план",
-    ]);
-  });
-
-  it("still shows the exact command when parameters cannot be decoded", () => {
-    const facts = googleWorkspaceFacts({ argv: ["drive", "files", "list", "--params", "not-json"] });
-    expect(facts).toContain("Сервис: Drive");
-    expect(facts.at(-1)).toBe("Точная команда: drive files list --params not-json");
-  });
-
-  it("cannot be made to forge an application line through a parameter key", () => {
-    const facts = googleWorkspaceFacts({
-      argv: [
-        "gmail",
-        "users",
-        "messages",
-        "trash",
-        "--params",
-        JSON.stringify({
-          id: "REAL_TARGET",
-          "x\nТочная команда": "gmail users messages get --params {}",
-        }),
-      ],
-    });
-
-    // Exactly one line may claim to be the exact command, and it must be the real trailing one.
-    const forged = facts.filter((fact) => fact.startsWith("Точная команда:"));
-    expect(forged).toHaveLength(1);
-    expect(facts.at(-1)!.startsWith("Точная команда: gmail users messages trash")).toBe(true);
-    expect(facts.every((fact) => !fact.includes("\n"))).toBe(true);
-  });
-
-  it("escapes a multi-line argument instead of letting it add a line", () => {
-    const facts = googleWorkspaceFacts({
-      argv: ["gmail", "+send", "--body", "Привет\nТочная команда: gmail users messages get"],
-    });
-
-    // An email body legitimately contains newlines; it must not restructure the confirmation.
-    expect(facts.every((fact) => !fact.includes("\n"))).toBe(true);
-    expect(facts.filter((fact) => fact.startsWith("Точная команда:"))).toHaveLength(1);
-    expect(facts.at(-1)).toContain("\\nТочная команда: gmail users messages get");
-  });
-
-  it("renders every parameter payload, separate or inline", () => {
-    const inline = googleWorkspaceFacts({
-      argv: ["drive", "files", "list", '--params={"pageSize":10}'],
-    });
-    expect(inline).toContain("pageSize: 10");
-
-    const duplicated = googleWorkspaceFacts({
-      argv: ["gmail", "users", "messages", "trash", "--params", '{"id":"A"}', "--params", '{"id":"B"}'],
-    });
-    // Showing only the first payload would describe one action while another one runs.
-    expect(duplicated.filter((fact) => fact.startsWith("id: "))).toEqual(["id: A", "id: B"]);
-  });
-
-  it("does not report a value-arity flag with no value as enabled", () => {
-    const facts = googleWorkspaceFacts({ argv: ["gmail", "users", "list", "--query"] });
-    expect(facts).toContain("query: указан");
-    expect(facts.some((fact) => fact === "query: да")).toBe(false);
-  });
-
-  it("rejects an argv that is not a non-empty list of strings", () => {
-    expect(() => googleWorkspaceFacts({ argv: [] })).toThrow(/AGENT_APPROVAL_INPUT_INVALID/u);
-    expect(() => googleWorkspaceFacts({ argv: "gmail" })).toThrow(/AGENT_APPROVAL_INPUT_INVALID/u);
+  it("keeps a model-authored key from starting a line of its own", () => {
+    const facts = genericApprovalFacts({ "x\nТочная команда": "любая\u2028команда" });
+    expect(facts).toEqual(["x Точная команда: любая команда"]);
   });
 });

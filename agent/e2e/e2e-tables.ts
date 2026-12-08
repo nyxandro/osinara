@@ -28,7 +28,7 @@ export async function createE2eTables(db: Pick<Pool, "query">): Promise<void> {
       method text NOT NULL, body jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
     CREATE TABLE ${E2E_TABLES.modelCalls} (
       id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-      marker text NOT NULL, role text NOT NULL, tool_results integer NOT NULL, tools text[] NOT NULL,
+      marker text NOT NULL, role text NOT NULL, tool_results integer NOT NULL, tools text[] NOT NULL, system text NOT NULL,
       created_at timestamptz NOT NULL DEFAULT now());
     CREATE TABLE ${E2E_TABLES.sandboxSessions} (
       sandbox_session_id text NOT NULL, access text NOT NULL, mounts jsonb NOT NULL,

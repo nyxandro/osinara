@@ -5,7 +5,6 @@
  * - `API_KEY_INTAKE_MINUTES`, `API_KEY_INTAKE_GUARD_HOURS`: how long a key is awaited, and how long
  *   after that a key sent anyway is still kept from the model.
  * - `ApiKeyIntakeDependencies`: storage, encryption, publication and Telegram.
- * - `ApiKeyCapture`: what the webhook does with the update next.
  * - `createApiKeyIntake`: decides whether a verified update is the awaited key and takes the key out.
  * - `captureApiKeyMessage`: the production capture used by the Telegram webhook.
  *
@@ -25,6 +24,7 @@
  */
 import { isObject, parseJsonObject, type JsonObject } from "../../runtime/json.js";
 import { parseTelegramUpdate, type TelegramMessage, type TelegramUpdate } from "../../runtime/telegram/inbound.js";
+import type { MessageCaptureOutcome } from "../message-capture.js";
 import { isTelegramUpdateQueued } from "../telegram-ingress-repository.js";
 import { apiKeyDeliveredModelText } from "../telegram-model-placeholders.js";
 import { apiKeyEnvironmentNames, type ApiKeyEncryptedValue } from "./api-key-contract.js";
@@ -55,16 +55,8 @@ export interface ApiKeyIntakeDependencies {
   };
 }
 
-export type ApiKeyCapture =
-  /** Not the intake's message: it goes on to the agent unchanged. */
-  | { readonly kind: "forwarded" }
-  /** Withheld: nothing of it reaches the queue. */
-  | { readonly kind: "consumed" }
-  /** The stored key's message goes on with the application's notice in place of the key. */
-  | { readonly kind: "replaced"; readonly raw: JsonObject; readonly update: TelegramUpdate };
-
-const FORWARDED: ApiKeyCapture = { kind: "forwarded" };
-const CONSUMED: ApiKeyCapture = { kind: "consumed" };
+const FORWARDED: MessageCaptureOutcome = { kind: "forwarded" };
+const CONSUMED: MessageCaptureOutcome = { kind: "consumed" };
 
 type WaitUntil = (work: Promise<unknown>) => void;
 
@@ -96,7 +88,7 @@ function routingFields(raw: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(ROUTING_FIELDS.map((field) => [field, raw[field]]));
 }
 
-function noticeInPlaceOfKey(message: TelegramMessage, updateId: string, name: string, applied: boolean): ApiKeyCapture {
+function noticeInPlaceOfKey(message: TelegramMessage, updateId: string, name: string, applied: boolean): MessageCaptureOutcome {
   const reply = message.raw.reply_to_message;
   const routing = {
     ...routingFields(message.raw),
@@ -162,7 +154,7 @@ export function createApiKeyIntake(dependencies: ApiKeyIntakeDependencies) {
     }
   };
 
-  return async function capture(update: TelegramUpdate, updateId: string, waitUntil: WaitUntil): Promise<ApiKeyCapture> {
+  return async function capture(update: TelegramUpdate, updateId: string, waitUntil: WaitUntil): Promise<MessageCaptureOutcome> {
     if (update.kind !== "message") return FORWARDED;
     const message = update.message;
     if (

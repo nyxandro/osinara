@@ -8,10 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import {
-  DEFAULT_CONSEQUENCE,
-  GOOGLE_WORKSPACE_CONSEQUENCE,
-} from "./approval-consequences.js";
+import { API_KEY_GRANT_CONSEQUENCE, DEFAULT_CONSEQUENCE } from "./approval-consequences.js";
 import { buildApprovalMessage } from "./approval-message.js";
 import { boundSettledPrompt, settledPromptText } from "./settled-prompt.js";
 
@@ -30,12 +27,12 @@ describe("settledPromptText", () => {
 
   it("removes a per-tool consequence too", () => {
     const prompt = buildApprovalMessage({
-      actionLabel: "открытие доступа к данным Google",
-      consequence: GOOGLE_WORKSPACE_CONSEQUENCE,
-      facts: ["Сервис: Gmail"],
+      actionLabel: "доступ к ключу API",
+      consequence: API_KEY_GRANT_CONSEQUENCE,
+      facts: ["Ключ: погода"],
     });
     expect(settledPromptText(prompt)).toBe(
-      "Подтверждение: открытие доступа к данным Google.\n\nСервис: Gmail",
+      "Подтверждение: доступ к ключу API.\n\nКлюч: погода",
     );
   });
 

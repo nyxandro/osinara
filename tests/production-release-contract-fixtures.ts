@@ -2,13 +2,19 @@
  * Production release contract test fixtures.
  *
  * Exports:
- * - `resolvedComposeSecurityFixture`: accepted resolved release Compose security surface.
+ * - `resolvedComposeSecurityFixture`: accepted resolved release Compose security surface; the agent mounts
+ *   each installed connector's volume at `/app/<volume>`.
+ * - `CONNECTOR_VOLUMES`: the installed connectors' volumes.
  * - `executeComposeSecurityPredicate`: invokes the real root deployment jq predicate.
  */
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
+import { CONNECTOR_DECLARATIONS } from "../agent/connectors/declarations.js";
+
 const projectRoot = new URL("../", import.meta.url);
+
+export const CONNECTOR_VOLUMES: readonly string[] = CONNECTOR_DECLARATIONS.flatMap((connector) => connector.infra.volumes);
 
 export function resolvedComposeSecurityFixture(): Record<string, unknown> {
   const logging = { driver: "json-file", options: { "max-file": "5", "max-size": "20m" } };
@@ -28,7 +34,7 @@ export function resolvedComposeSecurityFixture(): Record<string, unknown> {
           migrate: { condition: "service_completed_successfully", required: true },
         },
         volumes: [
-          volume("google-workspace-credentials", "/app/google-workspace-credentials"),
+          ...CONNECTOR_VOLUMES.map((name) => volume(name, `/app/${name}`)),
           volume("network-access", "/app/network-access"),
           volume("workspace-data", "/app/workspaces"),
           volume("/opt/osinara/agent-model-providers.json", "/app/config/agent-model-providers.json", "bind", true),

@@ -115,7 +115,7 @@ async function guestToolCatalog(): Promise<readonly string[]> {
 }
 
 const TOOL_DESCRIPTION = [
-  "The owner's guests: people outside the family who use the agent in their own private chat, with their own separate memory, files, skills and Google, and nothing of the family's except what the owner gives them.",
+  "The owner's guests: people outside the family who use the agent in their own private chat, with their own separate memory, files, skills and connected services, and nothing of the family's except what the owner gives them.",
   "By default a guest has every tool and built-in skill a family member has in a private chat; the owner turns some off per guest, and may give a guest skills of the family library one by one.",
   "List: {\"action\":\"list\"} returns guests (guestUserId, displayName, status, disabledTools, disabledSkills, ownSkills, grantedSkills, apiKeys with their use, skillsNeedingKeys), unused links, toolCatalog, builtInSkills and hostSkills (the library skills that can be given).",
   "Invite: {\"action\":\"invite\"} sends the owner a one-time link valid for a day; whoever opens it first becomes a guest at once, and the owner is told who joined.",
@@ -167,7 +167,12 @@ export default withCallExamples(defineTool({
     }
     if (parsed.action === "configure") {
       const catalog = new Set(await guestToolCatalog());
-      const unknown = (parsed.lists.disabledTools ?? []).filter((name) => !catalog.has(name));
+      const outsideCatalog = (parsed.lists.disabledTools ?? []).filter((name) => !catalog.has(name));
+      // A name already stored for this guest stays valid after its connector is removed: the owner carries
+      // the list over as the description asks, and the name does no harm, since no tool carries it.
+      const stored = outsideCatalog.length === 0 ? new Set<string>() : new Set((await guestRepository.listGuests(scope)).guests
+        .find((guest) => guest.guestUserId === parsed.target.guestUserId)?.disabledTools ?? []);
+      const unknown = outsideCatalog.filter((name) => !stored.has(name));
       if (unknown.length > 0) {
         throw new AppError(
           "AGENT_GUEST_TOOL_UNKNOWN",

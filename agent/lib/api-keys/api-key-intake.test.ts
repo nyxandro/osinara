@@ -23,7 +23,8 @@ import { describe, expect, it, vi } from "vitest";
 import { parseTelegramUpdate, type TelegramMessage, type TelegramUpdate } from "../../runtime/telegram/inbound.js";
 import { prepareMemoryQuery } from "../memory-query-preparation.js";
 import { isApiKeyDeliveredModelText } from "../telegram-model-placeholders.js";
-import { createApiKeyIntake, type ApiKeyCapture, type ApiKeyIntakeDependencies } from "./api-key-intake.js";
+import { createApiKeyIntake, type ApiKeyIntakeDependencies } from "./api-key-intake.js";
+import type { MessageCaptureOutcome } from "../message-capture.js";
 
 const KEY = "sk-live-1234567890abcdefghij";
 const ENCRYPTED = { authTag: "dGFn", ciphertext: "Y2lwaGVy", nonce: "bm9uY2U=" };
@@ -88,7 +89,7 @@ function setup(found: Awaited<ReturnType<ApiKeyIntakeDependencies["find"]>> = OP
   };
 }
 
-function replaced(outcome: ApiKeyCapture) {
+function replaced(outcome: MessageCaptureOutcome) {
   if (outcome.kind !== "replaced") throw new Error(`AGENT_TEST_API_KEY_NOT_REPLACED: outcome ${outcome.kind}`);
   if (outcome.update.kind !== "message") throw new Error("AGENT_TEST_API_KEY_UPDATE_KIND: not a message");
   return { raw: outcome.raw, text: outcome.update.message.text, update: outcome.update };

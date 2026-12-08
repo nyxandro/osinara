@@ -7,7 +7,8 @@
  * - Saving the zone sets the waits in the same transaction, reports the missed and the recently
  *   expired ones, and sends a family wait to its group.
  * - A correction of a zone the agent guessed moves only the person's own reminders created since,
- *   pauses one moved into the past, and leaves family and Google-made reminders alone.
+ *   pauses one moved into the past, and leaves alone family reminders and ones made from a calendar's
+ *   events, by the stored source label or by the event mark.
  * - The agent never replaces a zone that exists; quiet hours stay through a zone change.
  */
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
@@ -210,11 +211,14 @@ describeWithDatabase("reminders and the person's timezone", () => {
       request("shift-2", { kind: "local", local: "2026-12-10T12:20:00" }, { scope: "family" }),
     );
     const google = await createReminderOrWait(auth, request("shift-3", { kind: "local", local: "2026-12-11T15:00:00" }));
+    const calendar = await createReminderOrWait(auth, request("shift-4", { kind: "local", local: "2026-12-12T15:00:00" }));
     const reminderId = (outcome: typeof own) => outcome.kind === "reminder" ? outcome.reminder.id : "";
+    // A calendar's reminder created before #596 carries only its source; a newer one, the event mark.
     await database().query(
       `INSERT INTO audit_events (family_id, actor_user_id, event_type, subject_id, metadata)
-       VALUES ($1, $2, 'reminder.created', $3, '{"source":"google_calendar"}'::jsonb)`,
-      [fixture.familyId, fixture.memberId, reminderId(google)],
+       VALUES ($1, $2, 'reminder.created', $3, '{"source":"google_calendar"}'::jsonb),
+              ($1, $2, 'reminder.created', $4, '{"source":"external_calendar","time":"event"}'::jsonb)`,
+      [fixture.familyId, fixture.memberId, reminderId(google), reminderId(calendar)],
     );
     await expect(reminderRepository.configureNotifications(auth, { basis: "геолокация", source: "agent", timezone: "Asia/Yerevan" }))
       .rejects.toThrowError(/AGENT_NOTIFICATION_TIMEZONE_ALREADY_SET/);
@@ -225,6 +229,7 @@ describeWithDatabase("reminders and the person's timezone", () => {
     expect(await reminderRow(reminderId(own))).toMatchObject({ timezone: "Asia/Yerevan" });
     expect((await reminderRow(reminderId(family))).due_at.toISOString()).toBe("2026-12-10T09:20:00.000Z");
     expect(await reminderRow(reminderId(google))).toMatchObject({ timezone: "Europe/Moscow" });
+    expect(await reminderRow(reminderId(calendar))).toMatchObject({ timezone: "Europe/Moscow" });
     const again = await reminderRepository.configureNotifications(auth, { basis: null, source: "person", timezone: "Europe/Moscow" });
     expect(again.shifted).toEqual([]);
   });

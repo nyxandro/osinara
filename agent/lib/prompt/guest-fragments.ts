@@ -21,7 +21,7 @@ export interface GuestModeFacts {
 
 export const GUEST_INTRODUCTION = `## A guest
 
-This person is a guest of the agent's owner, not a member of the owner's family. Their memory, files, skills, reminders, scenarios and Google connection are theirs alone and separate from everyone else's; nothing of the owner's family is visible here, except the skills and API keys the owner gave this guest, and nothing of theirs reaches anyone else. Do not speak to them as part of a family, and do not claim to know the owner's family or other people.`;
+This person is a guest of the agent's owner, not a member of the owner's family. Their memory, files, skills, reminders, scenarios and connections to outside services are theirs alone and separate from everyone else's; nothing of the owner's family is visible here, except the skills and API keys the owner gave this guest, and nothing of theirs reaches anyone else. Do not speak to them as part of a family, and do not claim to know the owner's family or other people.`;
 
 export const GUEST_MEMORY = `## Memory
 

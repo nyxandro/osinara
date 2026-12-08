@@ -39,6 +39,10 @@ import { localizeTelegramInputRequest, type TelegramInputRequest } from "../tele
 
 const context = { abortSignal: new AbortController().signal, callId: "call-1" } as ToolContext;
 const GUEST = { guestDisplayName: "Пётр", guestUserId: "00000000-0000-4000-8000-000000000007" };
+const GUEST_SUMMARY = {
+  apiKeys: [], disabledSkills: [], disabledTools: [], displayName: "Пётр", grantedSkills: [], guestUserId: GUEST.guestUserId,
+  joinedAt: "2026-11-07T10:00:00.000Z", ownSkills: [], revokedAt: null, skillsNeedingKeys: [], status: "active", username: null,
+};
 
 function approvalFor(input: Record<string, unknown>) {
   return (manageGuestAccess.approval as (context: never) => unknown)({ toolInput: input } as never);
@@ -101,6 +105,7 @@ describe("manage_guest_access", () => {
   });
 
   it("refuses a tool the guest's chat cannot carry before any change", async () => {
+    repository.listGuests.mockResolvedValue({ guests: [GUEST_SUMMARY], hostSkills: [], openInvitations: [] });
     await expect(manageGuestAccess.execute({ action: "configure", ...GUEST, disabledSkills: [], disabledTools: ["owner_settings"] } as never, context))
       .rejects.toMatchObject({ code: "AGENT_GUEST_TOOL_UNKNOWN" });
     expect(repository.configureGuest).not.toHaveBeenCalled();
@@ -114,6 +119,20 @@ describe("manage_guest_access", () => {
       hostFamilyId: "family-1",
       ownerUserId: "owner-1",
     }));
+  });
+
+  it("keeps a turned-off tool already stored for the guest after its connector is gone, and refuses a new unknown one", async () => {
+    repository.listGuests.mockResolvedValue({
+      guests: [{ ...GUEST_SUMMARY, disabledTools: ["removed_connector_tool"] }], hostSkills: [], openInvitations: [],
+    });
+    repository.configureGuest.mockResolvedValue({ disabledSkills: [], disabledTools: ["bash", "removed_connector_tool"] });
+    await manageGuestAccess.execute({ action: "configure", ...GUEST, disabledTools: ["bash", "removed_connector_tool"] } as never, context);
+    expect(repository.configureGuest).toHaveBeenCalledWith(expect.objectContaining({ disabledTools: ["bash", "removed_connector_tool"] }));
+
+    repository.configureGuest.mockReset();
+    await expect(manageGuestAccess.execute({ action: "configure", ...GUEST, disabledTools: ["removed_connector_tool", "never_existed"] } as never, context))
+      .rejects.toMatchObject({ code: "AGENT_GUEST_TOOL_UNKNOWN", message: expect.stringContaining("never_existed") });
+    expect(repository.configureGuest).not.toHaveBeenCalled();
   });
 
   it("changes only the lists it is given", async () => {

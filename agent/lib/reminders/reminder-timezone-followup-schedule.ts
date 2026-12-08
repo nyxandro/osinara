@@ -12,7 +12,7 @@
  * least. A one-time wait ends when its clock time has passed in every zone, a repeating one after a
  * week, both without guessing the zone.
  */
-import { addLocalDays, instantToLocal, localParts } from "../calendar-mirror/calendar-mirror-local-time.js";
+import { addLocalDays, instantToLocal, localParts } from "../scheduling/wall-clock.js";
 import {
   REMINDER_TZ_FOLLOWUP_DELAY_MINUTES,
   REMINDER_TZ_FOLLOWUP_GROUP_DELAY_MINUTES,

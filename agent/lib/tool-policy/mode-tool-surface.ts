@@ -59,8 +59,9 @@ import { authorizeExternalGroupRight, externalMemoryTools, FOLDED_MEMORY_RIGHTS 
 import { EXTERNAL_GROUP_REMINDER_TOOLS } from "./external-group-reminder-tools.js";
 import { scheduledExternalTool, scheduledSendTool } from "./scheduled-external-tool.js";
 import { SUBAGENT_TOOL_ACTIONS, SUBAGENT_TOOL_NAMES } from "./subagent-tool-names.js";
+import { assertNoCoreToolNameConflict, CONNECTOR_TOOL_SLOTS as CONNECTORS } from "./connector-tool-surface.js";
 import { withTurnInterjectionSurface } from "../turn-interjection/turn-interjection-surface.js";
-import { BASELINE_EXTERNAL_GROUP_GRANTS, isExternalGroupToolName, type ExternalGroupToolName } from "./group-tool-catalog.js";
+import { BASELINE_EXTERNAL_GROUP_GRANTS, EXTERNAL_GROUP_CAPABILITY_CATALOG, isExternalGroupToolName, type ExternalGroupToolName } from "./group-tool-catalog.js";
 import {
   FAMILY_ONLY_TOOLS,
   OWNER_ONLY_TOOLS,
@@ -262,21 +263,25 @@ const TRUSTED_BUILT_IN_TOOLS: ToolMap = {
 // administration, kept in name order so the owner's tool set reaches the model as before.
 type TrustedSurfaceKey = "family" | "owner" | "private";
 
+// Each surface is the core's, then the connectors' tools of that zone (`connector-tool-surface.ts`).
 const TRUSTED_APPLICATION_SURFACES: Readonly<Record<TrustedSurfaceKey, ToolMap>> = {
   family: wrapModelFacingToolMap({
     ...TRUSTED_MODE_TOOLS,
     ...FAMILY_ONLY_TOOLS,
     // The silent review reads every message of the group; the turn saves only on request (#569).
     remember: familyGroupRemember as unknown as AnyToolDefinition,
+    ...CONNECTORS.tools.family,
   }),
   owner: wrapModelFacingToolMap({
     ...TRUSTED_MODE_TOOLS,
     ...Object.fromEntries(Object.entries({ ...PRIVATE_ONLY_TOOLS, ...OWNER_ONLY_TOOLS })
       .sort(([left], [right]) => (left < right ? -1 : 1))),
+    ...CONNECTORS.tools.owner,
   }),
   private: wrapModelFacingToolMap({
     ...TRUSTED_MODE_TOOLS,
     ...PRIVATE_ONLY_TOOLS,
+    ...CONNECTORS.tools.private,
   }),
 };
 
@@ -322,10 +327,13 @@ const TRUSTED_SCHEDULED_SURFACES: Readonly<Record<TrustedSurfaceKey, ToolMap>> =
       update_widget: _updateWidget,
       ...readOnlyPromptSurface
     } = surface;
+    // A connector's tool marked not for scenarios stays with the live chat.
+    const scenarioSurface = Object.fromEntries(Object.entries(readOnlyPromptSurface)
+      .filter(([name]) => !CONNECTORS.notForScenarios.has(name)));
     return [environment, {
       ...TRUSTED_BUILT_IN_TOOLS,
-      ...readOnlyPromptSurface,
-      ...authorizedScenarioSends(readOnlyPromptSurface),
+      ...scenarioSurface,
+      ...authorizedScenarioSends(scenarioSurface),
       ...(ownerSettings === undefined ? {} : {
         owner_settings: wrapModelFacingTool("owner_settings", createOwnerSettingsTool(OWNER_SETTINGS_SCHEDULED_SECTIONS)),
       }),
@@ -404,8 +412,26 @@ export function buildSubagentToolSurface(input: ModeToolSurfaceInput): ToolMap {
     return Object.fromEntries(Object.entries(surface)
       .filter(([name]) => SUBAGENT_TOOL_NAMES.has(name) || Object.hasOwn(SUBAGENT_TOOL_ACTIONS, name)));
   }
+  // A child of a scheduled run is still the run: a connector's tool marked not for scenarios stays out of it.
+  const childViews = Object.entries(CONNECTORS.childViews[trustedSurfaceKey(input)])
+    .filter(([name]) => input.scheduledRun !== true || !CONNECTORS.notForScenarios.has(name));
   return {
-    ...Object.fromEntries(Object.entries(buildModeToolSurface(input)).filter(([name]) => SUBAGENT_TOOL_NAMES.has(name))),
+    ...Object.fromEntries(Object.entries(buildModeToolSurface(input))
+      .filter(([name]) => SUBAGENT_TOOL_NAMES.has(name) || CONNECTORS.childFull.has(name))),
     ...TRUSTED_SUBAGENT_VIEWS[input.environment],
+    ...Object.fromEntries(childViews),
   };
 }
+
+// Every name the core offers anywhere: its built-ins, its trusted tools, and an external group's full set
+// (connectors give an external group no static tools).
+assertNoCoreToolNameConflict([
+  ...Object.keys(TRUSTED_BUILT_IN_TOOLS),
+  ...Object.keys(withTurnInterjectionSurface({})),
+  ...Object.keys(RAW_TRUSTED_TOOLS),
+  ...Object.keys(buildModeToolSurface({
+    capabilities: new Set(EXTERNAL_GROUP_CAPABILITY_CATALOG
+      .map((right) => (typeof right === "string" ? right : right.name)) as ExternalGroupToolName[]),
+    environment: "external",
+  })),
+], CONNECTORS);

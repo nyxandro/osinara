@@ -124,9 +124,10 @@ export function createScriptedModel(db: Pick<Pool, "query">): MockLanguageModelV
       const marker = [...user.matchAll(MARKER_PATTERN)].at(-1)?.[0];
       if (marker === undefined) throw new Error("TEST_CURRENT_MESSAGE_MISSING");
       const tools = (options.tools ?? []).map((tool) => tool.name);
+      const system = options.prompt.filter((message) => message.role === "system").map(messageText).join("\n");
       await db.query(
-        `INSERT INTO ${E2E_TABLES.modelCalls} (marker, role, tool_results, tools) VALUES ($1, $2, $3, $4)`,
-        [marker, child ? "child" : "root", results.length, tools],
+        `INSERT INTO ${E2E_TABLES.modelCalls} (marker, role, tool_results, tools, system) VALUES ($1, $2, $3, $4, $5)`,
+        [marker, child ? "child" : "root", results.length, tools, system],
       );
       if (child && (tools.includes("agent") || tools.includes("remember"))) throw new Error("TEST_CHILD_ROOT_AUTHORITY_LEAK");
       const step = child ? { text: `child-${marker}` } : await rootStep(db, marker, user, results);

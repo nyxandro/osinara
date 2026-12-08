@@ -3,12 +3,14 @@
  *
  * Exports:
  * - `startAgent`, `stopAgent`, `killAgent`: runs `application-under-test.ts` as a child process,
- *   waits until it serves `/v1/health`, stops it with SIGTERM or kills it with SIGKILL.
+ *   waits until it serves `/v1/health`, stops it with SIGTERM or kills it with SIGKILL. With
+ *   `withoutConnectors` the process starts as if no connector were installed (`without-connectors.ts`).
  * - `postUpdate`, `drain`: the webhook and the internal drain, as Telegram and the ingress worker
  *   call them.
  * - `waitForIngress`, `waitUntil`: polling the database until the application got there.
  * - `seedFamily`, `CHATS`: the family, its owner and the three kinds of chat the runs talk in.
- * - `deliveredTexts`, `modelCalls`: what Telegram and the model saw; `diagnose`: the recent journal.
+ * - `deliveredTexts`, `modelCalls`: what Telegram and the model saw (tools and the system prompt);
+ *   `diagnose`: the recent journal.
  * - `E2E_APPLICATION_NAME`: the PostgreSQL `application_name` of the application's connections.
  *
  * Test-only.
@@ -40,10 +42,11 @@ export interface RunningAgent {
 
 let started = 0;
 
-export async function startAgent(): Promise<RunningAgent> {
+export async function startAgent(options: { readonly withoutConnectors?: boolean } = {}): Promise<RunningAgent> {
   started += 1;
   const sandboxRoot = await mkdtemp(join(tmpdir(), "osinara-e2e-sandbox-"));
-  const child = spawn(process.execPath, ["--import", "tsx", "agent/e2e/application-under-test.ts"], {
+  const hooks = options.withoutConnectors === true ? ["--import", "./agent/e2e/without-connectors.ts"] : [];
+  const child = spawn(process.execPath, ["--import", "tsx", ...hooks, "agent/e2e/application-under-test.ts"], {
     env: {
       ...process.env,
       E2E_RUNNER_ID: `e2e-runner-${process.pid}-${started}`,
@@ -181,9 +184,9 @@ export async function deliveredTexts(): Promise<Array<{ readonly chatId: number;
   }));
 }
 
-export async function modelCalls(marker: string): Promise<Array<{ readonly role: string; readonly tool_results: number; readonly tools: string[] }>> {
-  return (await database().query<{ role: string; tool_results: number; tools: string[] }>(
-    `SELECT role, tool_results, tools FROM ${E2E_TABLES.modelCalls} WHERE marker = $1 ORDER BY id`, [marker],
+export async function modelCalls(marker: string): Promise<Array<{ readonly role: string; readonly system: string; readonly tool_results: number; readonly tools: string[] }>> {
+  return (await database().query<{ role: string; system: string; tool_results: number; tools: string[] }>(
+    `SELECT role, system, tool_results, tools FROM ${E2E_TABLES.modelCalls} WHERE marker = $1 ORDER BY id`, [marker],
   )).rows;
 }
 

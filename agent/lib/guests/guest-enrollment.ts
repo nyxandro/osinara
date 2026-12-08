@@ -7,7 +7,7 @@
  *   same owner back into theirs.
  *
  * A guest is a `member` of a family of their own with no owner (#471): every check that separates families
- * already separates the guest's memory, files, skills and Google from the inviting family, and no owner-only
+ * already separates the guest's memory, files, skills and connected services from the inviting family, and no owner-only
  * capability reaches them. `guest_accounts` links the guest to the family that invited them.
  */
 import type { PoolClient } from "pg";

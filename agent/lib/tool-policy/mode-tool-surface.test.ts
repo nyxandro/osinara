@@ -40,6 +40,9 @@ vi.mock("./external-group-live-policy.js", () => ({
 
 vi.mock("../attachments/telegram-attachment-materializer.js", () => ({ materializeTelegramAttachment }));
 
+// The core's own surfaces; where a connector's tools show is covered by `connector-tool-surface.test.ts`.
+vi.mock("../../connectors/installed.js", () => ({ INSTALLED_CONNECTORS: [] }));
+
 import { FAMILY_ONLY_TOOL_NAMES, OWNER_ONLY_TOOL_NAMES, PRIVATE_ONLY_TOOL_NAMES, TRUSTED_MODE_TOOL_NAMES, buildModeToolSurface, buildSubagentToolSurface } from "./mode-tool-surface.js";
 import { agentTool } from "../../runtime/tools/delegate.js";
 import remember, { familyGroupRemember, groupRememberLead } from "../tools/remember.js";
@@ -281,7 +284,7 @@ describe("trusted mode tool surfaces", () => {
   it("keeps HITL approval configuration after dynamic emission", () => {
     const surface = buildModeToolSurface({ environment: "private", owner: true });
 
-    for (const toolName of ["execute_google_workspace", "owner_settings"]) {
+    for (const toolName of ["owner_settings"]) {
       expect((surface[toolName] as unknown as { approval?: unknown }).approval, `${toolName} must keep its approval policy`).toBeDefined();
     }
   });
@@ -322,7 +325,7 @@ describe("subagent tool surface", () => {
   it("gives a delegated task in a private chat exactly the research and sandbox tools", () => {
     // Pinned by name, so widening the subagent list is a decision a reviewer sees in this test.
     expect(Object.keys(subagentSurfaces().private).sort()).toEqual([
-      "bash", "execute_google_workspace", "get_current_time", "get_memory_source", "glob",
+      "bash", "get_current_time", "get_memory_source", "glob",
       "grep", "inspect_workspace_image", "list_proactive_deliveries", "load_skill", "manage_agent_schedule",
       "manage_memory", "manage_memory_thread", "read_file", "read_profile_view",
       "search_memories", "todo", "web_fetch", "web_search", "write_file",
@@ -338,8 +341,7 @@ describe("subagent tool surface", () => {
     // edit memory, reset the conversation or post into the chat in the person's name.
     const { external, family, private: personal } = subagentSurfaces();
     for (const name of [
-      "export_memory", "manage_gmail_message", "manage_google_workspace_connection", "notification_settings",
-      "owner_settings", "start_new_context",
+      "export_memory", "notification_settings", "owner_settings", "start_new_context",
     ]) {
       expect(buildModeToolSurface({ environment: "private", owner: true }), `root ${name}`).toHaveProperty(name);
       expect(personal, name).not.toHaveProperty(name);
@@ -377,7 +379,7 @@ describe("subagent tool surface", () => {
   it("keeps the tools a delegated research or document task works with", () => {
     const { external, family, private: personal } = subagentSurfaces();
     for (const name of [
-      "bash", "execute_google_workspace", "get_current_time", "glob", "grep",
+      "bash", "get_current_time", "glob", "grep",
       "load_skill", "manage_memory", "manage_memory_thread", "read_file", "search_memories", "todo",
       "web_fetch", "web_search", "write_file",
     ]) {

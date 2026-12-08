@@ -12,11 +12,13 @@ import { describe, expect, it, vi } from "vitest";
 import {
   GROUP_SAFE_SKILL_NAMES,
   parseGroupSkillAllowlist,
+  skillNeedsConnection,
 } from "./group-skill-catalog.js";
 import { GROUP_SAFE_SKILL_DEFINITIONS } from "./group-skill-definitions.js";
 import { resolveConversationSkills } from "./group-skill-resolver.js";
 const NO_TOOLS = { toolNames: new Set<string>() };
-const TRUSTED_GOOGLE_WORKSPACE_SKILL_NAMES = GROUP_SAFE_SKILL_NAMES.filter((name) => name.startsWith("gws-"));
+// The installed connectors' skills that an external group cannot use.
+const CONNECTION_SKILL_NAMES = GROUP_SAFE_SKILL_NAMES.filter(skillNeedsConnection);
 
 function auth(
   environment: "external" | "family" | "private",
@@ -88,16 +90,16 @@ describe("group skill policy", () => {
 
     await expect(resolve(auth("private"), NO_TOOLS)).resolves.toHaveProperty("behavior-preferences");
     const skills = await resolve(auth("private"), NO_TOOLS);
-    for (const name of TRUSTED_GOOGLE_WORKSPACE_SKILL_NAMES) expect(skills).toHaveProperty(name);
+    for (const name of CONNECTION_SKILL_NAMES) expect(skills).toHaveProperty(name);
   });
 
-  it("does not advertise trusted-only Google Workspace skills to an external group", async () => {
+  it("does not advertise trusted-only connector skills to an external group", async () => {
     const resolve = resolveConversationSkills;
 
     const skills = await resolve(auth("external", ["behavior-preferences"]), NO_TOOLS);
 
     expect(skills).toHaveProperty("behavior-preferences");
-    for (const name of TRUSTED_GOOGLE_WORKSPACE_SKILL_NAMES) {
+    for (const name of CONNECTION_SKILL_NAMES) {
       expect(skills).not.toHaveProperty(name);
     }
   });

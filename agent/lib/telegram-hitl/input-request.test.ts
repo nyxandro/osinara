@@ -26,8 +26,8 @@ describe("createTelegramInputRequestHandler", () => {
       code: "AGENT_EXTERNAL_APPROVAL_FORBIDDEN",
       groupType: "family_private",
       kind: "tool-approval",
-      signal: "a Google Workspace access grant in the family group",
-      toolName: "execute_google_workspace",
+      signal: "a connector tool's approval in the family group",
+      toolName: "fixture_owner",
     },
   ])("rejects a $groupType group prompt: $signal, before side effects", async ({
     code,

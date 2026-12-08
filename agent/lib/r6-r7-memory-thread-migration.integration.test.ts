@@ -5,11 +5,12 @@
  * and safe deletion of external and family Telegram conversation state.
  * Cascade graph setup and assertions live in the colocated integration scenario module.
  */
-import { readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
+import { migrationFiles } from "../../scripts/migration-files.js";
 import { closeDatabase, database } from "./database.js";
 import { verifyR6CascadeDeletion } from "./r6-r7-memory-thread-migration.integration-scenarios.js";
 
@@ -20,11 +21,9 @@ const TEST_SCHEMA = "test_r6_r7_memory_threads";
 const MIGRATION_NAME = "054_r6_r7_memory_threads.sql";
 
 async function applyEarlierMigrations(client: import("pg").PoolClient): Promise<void> {
-  const names = (await readdir(resolve("migrations")))
-    .filter((name) => name.endsWith(".sql") && name < MIGRATION_NAME)
-    .sort();
-  for (const name of names) {
-    await client.query(await readFile(resolve("migrations", name), "utf8"));
+  const files = migrationFiles(process.cwd()).filter(({ name }) => name < MIGRATION_NAME);
+  for (const { path } of files) {
+    await client.query(await readFile(path, "utf8"));
   }
 }
 

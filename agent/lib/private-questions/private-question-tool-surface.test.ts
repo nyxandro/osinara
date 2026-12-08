@@ -18,7 +18,7 @@ function tool(name: string, execute: (...args: unknown[]) => Promise<unknown> = 
 }
 
 const GROUP_SURFACE_NAMES = [
-  "agent", "bash", "execute_google_workspace", "get_current_time", "glob", "grep", "import_telegram_attachment",
+  "agent", "bash", "connector_tool", "get_current_time", "glob", "grep", "import_telegram_attachment",
   "list_group_history", "load_skill", "manage_behavior_preference", "manage_memory", "manage_memory_thread",
   "manage_reminder", "read_file", "read_profile_view", "remember", "remove_group_file", "search_memories",
   "send_contact", "send_location", "send_poll", "send_voice_message", "todo", "web_fetch", "web_search", "write_file",

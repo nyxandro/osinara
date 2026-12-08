@@ -17,8 +17,8 @@
  * `{"turnId", "memoryRef"}` line per record a turn needed that no branch put into its pool; it
  * must exist, empty when there were none, so a forgotten file cannot pass for a perfect pool.
  */
-import { appendFileSync, existsSync, readdirSync, renameSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { appendFileSync, existsSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { AppError } from "../../../agent/lib/app-error.js";
 import { closeDatabase } from "../../../agent/lib/database.js";
@@ -28,6 +28,7 @@ import {
   memoryRetrievalSearchParameters,
   memoryRetrievalSearchStatement,
 } from "../../../agent/lib/memory-retrieval-repository.js";
+import { migrationFiles } from "../../migration-files.js";
 import {
   collectGatedCandidates,
   collectTurnCandidates,
@@ -68,7 +69,7 @@ async function pools(): Promise<void> {
     familyId: "layout-check", groupId: null, role: "owner", scopes: ["personal"], telegramActorId: "layout-check",
     telegramActorKind: "telegram_user", telegramUserId: "layout-check", userId: "layout-check",
   }, "проверка раскладки", [Array.from({ length: MEMORY_EMBEDDING_DIMENSIONS }, () => 0)]));
-  await requireDisposableCopy(readdirSync(resolve("migrations")).filter((name) => name.endsWith(".sql")).sort());
+  await requireDisposableCopy(migrationFiles(process.cwd()).map(({ name }) => name));
   // Read before the rewind: the journal names records it is about to hide.
   const journal = await loadShowJournal();
   const questions = await loadTurnQuestions();
@@ -99,7 +100,7 @@ async function candidates(): Promise<void> {
       `В ${directory} уже есть candidates.jsonl или его незаконченная часть. Новый прогон пишите в новую папку данных`,
     );
   }
-  await requireDisposableCopy(readdirSync(resolve("migrations")).filter((name) => name.endsWith(".sql")).sort());
+  await requireDisposableCopy(migrationFiles(process.cwd()).map(({ name }) => name));
   const questions = await loadTurnQuestions();
   writeFileSync(partialPath, "", { mode: PRIVATE_FILE_MODE });
   for (const question of questions) {

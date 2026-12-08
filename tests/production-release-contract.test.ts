@@ -16,6 +16,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
+  CONNECTOR_VOLUMES,
   executeComposeSecurityPredicate,
   resolvedComposeSecurityFixture,
 } from "./production-release-contract-fixtures.js";
@@ -119,8 +120,9 @@ describe("production container contract", () => {
     };
 
     expect(dockerfile).not.toContain("npm run postinstall");
-    expect(dockerfile).toContain("RUN npm ci --ignore-scripts \\\n    && npm run install:gws");
-    expect(dockerfile).toContain("RUN npm ci --omit=dev --ignore-scripts \\\n    && npm run install:gws");
+    // A connector may add its own install step after the flag (Google installs its program).
+    expect(dockerfile).toMatch(/^RUN npm ci --ignore-scripts\b/mu);
+    expect(dockerfile).toMatch(/^RUN npm ci --omit=dev --ignore-scripts\b/mu);
     expect(packageJson.scripts).not.toHaveProperty("postinstall");
     expect(packageJson.scripts["migrate:runtime"]).toBe("node .runtime/scripts/migrate.js");
   });
@@ -194,10 +196,10 @@ describe("production container contract", () => {
     for (const volume of [
       "postgres-data",
       "memory-embedding-model-e5",
-      "google-workspace-credentials",
       "network-access",
       "tool-environments",
       "workspace-data",
+      ...CONNECTOR_VOLUMES,
     ]) {
       const physicalName = `osinara-production-${volume}`;
       expect(compose).toMatch(new RegExp(`  ${volume}:\\n    name: ${physicalName}\\n`));
@@ -225,9 +227,11 @@ describe("production container contract", () => {
 
     expect(compose.match(/\/var\/run\/docker\.sock/g)).toHaveLength(2);
     expect(agent).not.toContain("/var/run/docker.sock");
-    expect(agent).toContain("google-workspace-credentials:/app/google-workspace-credentials");
+    for (const volume of CONNECTOR_VOLUMES) {
+      expect(agent).toContain(`${volume}:/app/${volume}`);
+      expect(runner).not.toContain(volume);
+    }
     expect(runner).toContain("/var/run/docker.sock:/var/run/docker.sock");
-    expect(runner).not.toContain("google-workspace-credentials");
     expect(runner).toContain("      - sandbox-control");
     expect(runner).not.toContain("      - sandbox-egress");
     expect(compose).toContain(

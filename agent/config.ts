@@ -6,7 +6,6 @@
  * - Internal service locations and sandbox runner execution limits.
  * - Telegram group journal and proactive delivery model-context limits.
  * - Cross-process advisory-lock namespaces for sensitive workspace state.
- * - Bounded credentialed Google Workspace command execution.
  * - `requireRuntimeEnvironment`: reads required environment-specific values.
  */
 import { z } from "zod";
@@ -18,12 +17,12 @@ export const AGENT_COMPACTION_THRESHOLD = 0.5;
 // The model may perform substantial tool work, but one turn must never consume unbounded calls.
 export const AGENT_MAX_MODEL_STEPS_PER_TURN = 100;
 export const GROQ_TRANSCRIPTION_TIMEOUT_MS = 60_000;
-export const GOOGLE_WORKSPACE_PROFILE_LOCK_HASH_SEED = 2;
-export const GOOGLE_WORKSPACE_COMMAND_TIMEOUT_MS = 60_000;
 export const SANDBOX_RUNNER_BASE_URL = "http://sandbox-runner:8080";
 export const SESSION_INACTIVITY_DAYS = 30;
 export const SESSION_GROUP_ROTATION_LOCK_HASH_SEED = 3;
 export const FAMILY_SKILLS_LOCK_HASH_SEED = 4;
+// A connector's locks: the key carries the connector's name, so two connectors never share one.
+export const CONNECTOR_LOCK_HASH_SEED = 5;
 export const SESSION_RETENTION_LEASE_MS = 15 * 60 * 1_000;
 export const SESSION_RETENTION_DAYS = 1;
 export const SESSION_TASK_ABANDONED_DAYS = 7;

@@ -70,6 +70,8 @@ import {
 import { transcribeTelegramVoice } from "../lib/groq-voice-transcription.js";
 import { telegramIngressRepository } from "../lib/telegram-ingress-repository.js";
 import { captureApiKeyMessage } from "../lib/api-keys/api-key-intake.js";
+import { captureConnectorSecret } from "../lib/connector-secret-capture.js";
+import { captureInOrder } from "../lib/message-capture.js";
 import { answerCallbackQuietly } from "../lib/telegram-quiet-callback-answer.js";
 import {
   disconnectedGroupApprovalRefusal,
@@ -349,7 +351,7 @@ export function createTelegramIngress(runtime: Pick<DurableIngressDependencies, 
     answerCallbackQuietly,
     authorizeVoice: authorizeTelegramVoice,
     botUsername: requiredBotUsername(),
-    captureApiKey: captureApiKeyMessage,
+    captureMessage: captureInOrder([captureApiKeyMessage, captureConnectorSecret]),
     dismissReplyButtons: dismissReplyButtonsOnMessage,
     handleReplyButtonPress,
     replyButtonsOnArrival,

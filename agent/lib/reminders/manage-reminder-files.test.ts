@@ -23,8 +23,9 @@ vi.mock("./reminder-create.js", () => ({
 vi.mock("./reminder-timezone-wait-repository.js", () => ({
   timezoneWaitRepository: { operationRecorded: vi.fn(async () => false), scopeOf: vi.fn(async () => null) },
 }));
-vi.mock("../calendar-mirror/calendar-mirror-outlook.js", () => ({ calendarCopyOutlook: vi.fn(async () => "no_google") }));
 vi.mock("./reminder-context.js", () => ({ requireReminderAuthorization: vi.fn(() => ({ familyId: "family-1" })) }));
+// The reminder tool alone: the calendar copy a connector adds is covered by `reminder-copy.test.ts`.
+vi.mock("../../connectors/installed.js", () => ({ INSTALLED_CONNECTORS: [] }));
 
 const { default: manageReminder } = await import("../tools/manage_reminder.js");
 
@@ -82,9 +83,9 @@ describe("manage_reminder files", () => {
     await expect(manageReminder.execute({
       action: "create", content: PERSONAL_FILE, firstRunAt: "2026-11-05T10:00:00+03:00",
       recurrence: null, scope: "family", timezone: "Europe/Moscow",
-    } as never, CONTEXT)).resolves.toEqual({ calendarCopy: "no_google", id: ID });
+    } as never, CONTEXT)).resolves.toEqual({ id: ID });
     await expect(manageReminder.execute({ action: "update", content: PERSONAL_FILE, id: ID } as never, CONTEXT))
-      .resolves.toEqual({ calendarCopy: "no_google", id: ID });
+      .resolves.toEqual({ id: ID });
     expect(repository.operationRecorded).toHaveBeenCalledWith({ familyId: "family-1" }, "call-1");
     expect(repository.create).toHaveBeenCalledTimes(1);
     expect(repository.update).toHaveBeenCalledTimes(1);

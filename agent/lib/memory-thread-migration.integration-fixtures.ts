@@ -6,10 +6,11 @@
  * - `seedEvidencedThread`: one family group, an evidenced claim and a thread entry built from it,
  *   written with raw SQL against the schema the earlier migrations produced.
  */
-import { readFile, readdir } from "node:fs/promises";
-import { resolve } from "node:path";
+import { readFile } from "node:fs/promises";
 
 import type { PoolClient } from "pg";
+
+import { migrationFiles } from "../../scripts/migration-files.js";
 
 export interface SeededThread {
   readonly claim: string;
@@ -20,11 +21,9 @@ export interface SeededThread {
 }
 
 export async function applyMigrationsBefore(client: PoolClient, migrationName: string): Promise<void> {
-  const names = (await readdir(resolve("migrations")))
-    .filter((name) => name.endsWith(".sql") && name < migrationName)
-    .sort();
-  for (const name of names) {
-    await client.query(await readFile(resolve("migrations", name), "utf8"));
+  const files = migrationFiles(process.cwd()).filter(({ name }) => name < migrationName);
+  for (const { path } of files) {
+    await client.query(await readFile(path, "utf8"));
   }
 }
 

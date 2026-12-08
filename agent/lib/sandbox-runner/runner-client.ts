@@ -2,13 +2,13 @@
  * Typed HTTP client for the internal sandbox runner.
  *
  * Export:
- * - `SandboxRunnerClient`: session, file, process, and isolated GWS operations.
+ * - `SandboxRunnerClient`: session, file, process, and one-shot connector command operations.
  */
 import { Agent, fetch } from "undici";
 import type { SkillSyncRequest, SkillSyncResult } from "./skill-sync-contract.js";
 
 import type {
-  GoogleWorkspaceExecutionRequest,
+  ConnectorExecutionRequest,
   SandboxRunnerCreateRequest,
   SandboxRunnerProcessRequest,
   SandboxRunnerProcessResponse,
@@ -129,12 +129,12 @@ export class SandboxRunnerClient {
     return result;
   }
 
-  async runGoogleWorkspace(
-    request: GoogleWorkspaceExecutionRequest,
+  async runConnector(
+    request: ConnectorExecutionRequest,
     signal?: AbortSignal,
   ): Promise<SandboxRunnerProcessResponse> {
     const response = await requireSuccess(await fetch(
-      `${this.#baseUrl}${SANDBOX_RUNNER_API_PREFIX}/google-workspace/executions`,
+      `${this.#baseUrl}${SANDBOX_RUNNER_API_PREFIX}/connector-executions`,
       {
         body: JSON.stringify(request),
         dispatcher: runnerDispatcher,

@@ -28,7 +28,7 @@ vi.mock("./family-skills/family-skill-repository.js", () => ({
 import manageTelegramGroup from "./tools/manage_telegram_group.js";
 import { serviceSkillsFor } from "./family-skills/service-skills.js";
 import { modeInstructions } from "./prompt/mode-instructions.js";
-import { GROUP_SAFE_SKILL_NAMES } from "./group-skills/group-skill-catalog.js";
+import { GROUP_SAFE_SKILL_NAMES, skillNeedsConnection } from "./group-skills/group-skill-catalog.js";
 import { MODEL_VISION_AVAILABLE } from "./model-vision-availability.js";
 
 // What every external group sees without a grant; images follow the active model.
@@ -93,7 +93,9 @@ describe("manage_telegram_group.status", () => {
       skillRequirements: expect.objectContaining({
         "agent-browser": { tools: ["bash"] },
         "behavior-preferences": { tools: [] },
-        "gws-gmail": { tools: [], connectionRequired: true, externalConnectionAvailable: false },
+        // An installed connector's skill needs its connection, which an external group cannot have.
+        ...Object.fromEntries(GROUP_SAFE_SKILL_NAMES.filter(skillNeedsConnection)
+          .map((name) => [name, { tools: [], connectionRequired: true, externalConnectionAvailable: false }])),
       }),
       groups: [
         expect.objectContaining({

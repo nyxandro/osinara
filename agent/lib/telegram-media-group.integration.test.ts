@@ -29,7 +29,7 @@ const lease = 60_000;
 async function drain(dispatch: DurableIngressDependencies["dispatch"], notifyTimeout = vi.fn()) {
   const ingress = createTelegramDurableIngress({ reportFailure: notifyTimeout, repository, botUsername: "osinara_bot", leaseMilliseconds: lease,
  privateQuestions: NO_PRIVATE_QUESTIONS,
-    acceptChatUpdate: vi.fn(async () => true), answerCallbackQuietly: vi.fn(async () => undefined), authorizeVoice: vi.fn(), captureApiKey: vi.fn(async () => ({ kind: "forwarded" as const })), dispatch, dismissReplyButtons: vi.fn(async () => undefined), handleReplyButtonPress: vi.fn(), replyButtonsOnArrival: vi.fn(async () => undefined), answerResendOnArrival: vi.fn(async () => undefined), handleAnswerResendCallback: vi.fn(async () => false), handleSoftwareUpdateCallback: vi.fn(),
+    acceptChatUpdate: vi.fn(async () => true), answerCallbackQuietly: vi.fn(async () => undefined), authorizeVoice: vi.fn(), captureMessage: vi.fn(async () => ({ kind: "forwarded" as const })), dispatch, dismissReplyButtons: vi.fn(async () => undefined), handleReplyButtonPress: vi.fn(), replyButtonsOnArrival: vi.fn(async () => undefined), answerResendOnArrival: vi.fn(async () => undefined), handleAnswerResendCallback: vi.fn(async () => false), handleSoftwareUpdateCallback: vi.fn(),
     runTurn: vi.fn().mockResolvedValue({ status: "completed", text: "готово" }), transcribeVoice: vi.fn(),
   });
   const tasks: Promise<unknown>[] = [];

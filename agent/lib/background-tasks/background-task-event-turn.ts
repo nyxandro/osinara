@@ -11,7 +11,7 @@
  * - The turn runs in the chat's current conversation, whichever it is now: the event carries the title and
  *   the task text, so the agent understands it in a new conversation too.
  * - It is a wake-up turn of that conversation (kind and Telegram dispatch alike), marked as the task's
- *   report: no intermediate text, no reaction, no memory write, Google only read.
+ *   report: no intermediate text, no reaction, no memory write, connectors only read.
  * - The task's result is the task's own text, built from untrusted pages: it is data for the retelling.
  */
 import type { Pool, PoolClient } from "pg";
