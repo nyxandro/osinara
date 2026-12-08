@@ -1,6 +1,6 @@
 {
   "name": "osinara-family-agent",
-  "version": "0.84.0",
+  "version": "0.85.0",
   "private": true,
   "type": "module",
   "imports": {
@@ -31,6 +31,7 @@
     "ai": "7.0.60",
     "async-sema": "3.1.1",
     "dockerode": "5.0.1",
+    "fflate": "0.8.3",
     "file-type": "22.0.1",
     "mdast-util-from-markdown": "2.1.0",
     "mdast-util-gfm": "3.1.0",

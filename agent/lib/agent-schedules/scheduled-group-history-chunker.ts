@@ -5,11 +5,12 @@
  * - `ScheduledGroupHistoryEntry`: model-safe timeline entry without transport/database identities.
  * - `chunkScheduledGroupHistory`: lossless chronological chunks within hard model limits.
  * - `serializeScheduledGroupHistoryChunk`: exact escaped timeline representation passed to the model.
+ * - `mergeScheduledGroupHistoryParts`: the inverse of splitting: stored parts back into whole messages.
  */
 import { AppError } from "../app-error.js";
 import { escapeUntrustedContextJson } from "../untrusted-context-json.js";
 
-const SNAPSHOT_MAX_ENTRIES = 1_000;
+const SNAPSHOT_MAX_ENTRIES = 10_000;
 const SNAPSHOT_MAX_CONTENT_CHARACTERS = 4_500_000;
 const CHUNK_MAX_ENTRIES = 50;
 const CHUNK_MAX_CHARACTERS = 9_000;
@@ -21,7 +22,7 @@ const TIMELINE_OPENING = [
 const TIMELINE_CLOSING = "</untrusted_telegram_group_timeline>";
 
 export interface ScheduledGroupHistoryEntry {
-  actor: "agent_self" | "user";
+  actor: "agent_self" | "telegram_bot" | "telegram_channel" | "user";
   content: string | null;
   contentPart?: { index: number; total: number };
   displayName: string | null;
@@ -135,4 +136,40 @@ export function chunkScheduledGroupHistory(
   }
   if (current.length > 0) chunks.push(current);
   return chunks;
+}
+
+function brokenSnapshot(): AppError {
+  return new AppError(
+    "AGENT_SCHEDULE_HISTORY_SNAPSHOT_INVALID",
+    "Снимок истории группы повреждён: часть сообщения потеряна",
+  );
+}
+
+/** Joins the parts of each split message in stored order; a missing or foreign part fails closed. */
+export function mergeScheduledGroupHistoryParts(
+  entries: readonly ScheduledGroupHistoryEntry[],
+): ScheduledGroupHistoryEntry[] {
+  const merged: ScheduledGroupHistoryEntry[] = [];
+  let parts: ScheduledGroupHistoryEntry[] = [];
+  for (const entry of entries) {
+    if (entry.contentPart === undefined) {
+      if (parts.length > 0) throw brokenSnapshot();
+      merged.push(entry);
+      continue;
+    }
+    const first = parts[0];
+    if (entry.contentPart.index !== parts.length + 1 || (first !== undefined && (
+      first.sequence !== entry.sequence || first.contentPart!.total !== entry.contentPart.total
+    ))) {
+      throw brokenSnapshot();
+    }
+    parts.push(entry);
+    if (entry.contentPart.index === entry.contentPart.total) {
+      const { contentPart: _part, ...whole } = parts[0]!;
+      merged.push({ ...whole, content: parts.map((part) => part.content).join("") });
+      parts = [];
+    }
+  }
+  if (parts.length > 0) throw brokenSnapshot();
+  return merged;
 }

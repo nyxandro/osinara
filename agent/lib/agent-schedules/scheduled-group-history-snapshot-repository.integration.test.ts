@@ -5,6 +5,8 @@
  * - A claimed owner-approved external schedule reads one fixed retained-history window.
  * - Subsequent timeline writes cannot change already materialized chunks.
  * - Terminal failure removes run-bound snapshot data.
+ * - A busy day reads back whole for saving, with each message's topic and file; only inside a live run.
+ * - The 10 000-message cap is accepted (its preparation time is logged for V8), one more is refused.
  */
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -12,6 +14,8 @@ import { closeDatabase, database } from "../database.js";
 import { sessionRepository } from "../sessions/session-repository.js";
 import { agentScheduleDispatchRepository } from "./agent-schedule-dispatch-repository.js";
 import { externalAgentScheduleRepository } from "./external-agent-schedule-repository.js";
+import { mergeScheduledGroupHistoryParts } from "./scheduled-group-history-chunker.js";
+import { saveScheduledGroupHistory } from "./scheduled-group-history-save.js";
 import { scheduledGroupHistorySnapshotRepository } from "./scheduled-group-history-snapshot-repository.js";
 
 const enabled = process.env.RUN_DATABASE_INTEGRATION_TESTS === "true";
@@ -87,6 +91,20 @@ async function insertTimelineEntry(input: {
      VALUES ($1, $2, 'history-user', 'Участник', false, 'text', $3, $4, $2, 'user',
              'telegram:history-user')`,
     [input.groupId, input.sequence, input.content, input.sentAt],
+  );
+}
+
+// One message per second from the start of the day before the run, all inside the 7-day window.
+async function insertDay(groupId: string, count: number, content: string): Promise<void> {
+  await database().query(
+    `INSERT INTO telegram_group_messages
+       (group_id, telegram_message_id, telegram_user_id, sender_display_name,
+        sender_is_bot, message_kind, content_text, sent_at, sequence_id, actor_kind, actor_id)
+     SELECT $1, n, 'history-user', 'Участник', false, 'text', $3::text || ' ' || n,
+            '2026-08-16T00:00:00Z'::timestamptz + make_interval(secs => n), n, 'user',
+            'telegram:history-user'
+       FROM generate_series(1, $2::int) AS n`,
+    [groupId, count, content],
   );
 }
 
@@ -170,5 +188,99 @@ describeWithDatabase("scheduled group history snapshot repository", () => {
     )).resolves.toMatchObject({
       rows: [{ error_code: "AGENT_SCHEDULE_DESTINATION_REVOKED", status: "failed" }],
     });
+  });
+
+  it("reads a busy day back whole for saving, with each message's topic and file", async () => {
+    const { groupId, job, sessionId } = await createClaimedSchedule();
+    await insertDay(groupId, 2_278, "Сообщение");
+    const longText = "я".repeat(20_000);
+    await database().query(
+      "UPDATE telegram_group_messages SET content_text = $2 WHERE group_id = $1 AND sequence_id = 3",
+      [groupId, longText],
+    );
+    await database().query(
+      `UPDATE telegram_group_messages
+          SET message_kind = 'document', attachment_kind = 'document',
+              attachment_file_id = 'file-' || sequence_id, attachment_file_name = 'doc-' || sequence_id || '.pdf',
+              attachment_media_type = 'application/pdf', attachment_size = 1000
+        WHERE group_id = $1 AND sequence_id % 20 = 0`,
+      [groupId],
+    );
+    await database().query(
+      "UPDATE telegram_group_messages SET message_thread_id = 7 WHERE group_id = $1 AND sequence_id = 6",
+      [groupId],
+    );
+    await expect(scheduledGroupHistorySnapshotRepository.prepare({ groupId, runId: job.runId, scheduleId: job.id }))
+      .resolves.toMatchObject({ entryCount: 2_278 });
+    await agentScheduleDispatchRepository.markDispatchStarted(job, { applicationSessionId: sessionId });
+
+    const window = await scheduledGroupHistorySnapshotRepository.readWindowForSave({ groupId, runId: job.runId });
+
+    expect(window).toMatchObject({ entryCount: 2_278, timeZone: "Europe/Moscow" });
+    const messages = mergeScheduledGroupHistoryParts(window.entries);
+    expect(messages.map((message) => message.sequence)).toEqual(
+      Array.from({ length: 2_278 }, (_, index) => String(index + 1)),
+    );
+    expect(messages[2]!.content).toBe(longText);
+    expect(window.details.get("20")).toEqual({
+      attachment: {
+        fileId: "file-20",
+        fileName: "doc-20.pdf",
+        fileUniqueId: null,
+        kind: "document",
+        mediaType: "application/pdf",
+        size: 1_000,
+      },
+      threadId: null,
+    });
+    expect(window.details.get("6")).toEqual({ attachment: null, threadId: "7" });
+    expect(window.details.has("1")).toBe(false);
+
+    const written: string[] = [];
+    const result = await saveScheduledGroupHistory("archive/2026-08-16", {
+      download: async (attachment) => Buffer.from(attachment.fileId),
+      readWindow: async () => window,
+      write: async (file) => {
+        written.push(file.path);
+      },
+    });
+    expect(result).toMatchObject({ filesSaved: 113, filesSkipped: 0, messages: 2_278 });
+    expect(written.at(-1)).toBe("archive/2026-08-16/chat.txt");
+  });
+
+  it("does not read the window for saving outside its live run or for another group", async () => {
+    const { groupId, job, sessionId } = await createClaimedSchedule();
+    await insertDay(groupId, 3, "Сообщение");
+    await scheduledGroupHistorySnapshotRepository.prepare({ groupId, runId: job.runId, scheduleId: job.id });
+
+    // Prepared but not yet handed to the model: the run is only claimed.
+    await expect(scheduledGroupHistorySnapshotRepository.readWindowForSave({ groupId, runId: job.runId }))
+      .rejects.toMatchObject({ code: "AGENT_SCHEDULE_HISTORY_SCOPE_DENIED" });
+    await agentScheduleDispatchRepository.markDispatchStarted(job, { applicationSessionId: sessionId });
+    await expect(scheduledGroupHistorySnapshotRepository.readWindowForSave({
+      groupId: "00000000-0000-4000-8000-000000000000",
+      runId: job.runId,
+    })).rejects.toMatchObject({ code: "AGENT_SCHEDULE_HISTORY_SCOPE_DENIED" });
+  });
+
+  it("takes a window at the 10 000-message cap", async () => {
+    const { groupId, job } = await createClaimedSchedule();
+    // Peak-day messages average about 115 characters (262 thousand over 2278).
+    await insertDay(groupId, 10_000, "я".repeat(110));
+    const started = performance.now();
+    await expect(scheduledGroupHistorySnapshotRepository.prepare({ groupId, runId: job.runId, scheduleId: job.id }))
+      .resolves.toMatchObject({ entryCount: 10_000 });
+    console.info(JSON.stringify({
+      code: "TEST_SCHEDULE_HISTORY_SNAPSHOT_TIMING",
+      entries: 10_000,
+      milliseconds: Math.round(performance.now() - started),
+    }));
+  });
+
+  it("refuses a window one message over the cap instead of cutting it short", async () => {
+    const { groupId, job } = await createClaimedSchedule();
+    await insertDay(groupId, 10_001, "Сообщение");
+    await expect(scheduledGroupHistorySnapshotRepository.prepare({ groupId, runId: job.runId, scheduleId: job.id }))
+      .rejects.toMatchObject({ code: "AGENT_SCHEDULE_HISTORY_SNAPSHOT_TOO_LARGE" });
   });
 });
