@@ -77,7 +77,10 @@ export type { ConnectorCaller };
 export type ConnectorToolZone = "family_group" | "member" | "owner";
 
 /** Who reads a trusted chat's "Where to go" block: a tool's zones and a guest, who sees a member's tools. */
-export type ConnectorPromptReader = ConnectorToolZone | "guest";
+export type ConnectorTrustedReader = ConnectorToolZone | "guest";
+
+/** Who reads a connector's line: a trusted chat, or a live turn of an external group, which has no such block. */
+export type ConnectorPromptReader = ConnectorTrustedReader | "external_group";
 
 /** What a delegated child or a private question (`/me`) sees of a tool: nothing, its reading actions, or all of it. */
 export type ConnectorView = "full" | "none" | "read";

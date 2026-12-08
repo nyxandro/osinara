@@ -4,10 +4,12 @@
  * Exports:
  * - `Bitrix24ChatAction`, `Bitrix24ChatCall`: the actions and one call of any variant.
  * - `chatInputSchema`: the schema of the given actions — with `chat` and a workspace `scope` for the owner, without
- *   them for a group, whose chat is its link's.
+ *   them for a group, whose chat is its link's — shown to the model as one flat object.
  * - `BITRIX24_TEXT_MAX_LENGTH`, `BITRIX24_READ_LIMIT_MAX`: Bitrix's limits the input keeps.
  */
 import { z } from "zod";
+
+import { flatActionInput } from "../../host/tools.js";
 
 export const BITRIX24_TEXT_MAX_LENGTH = 20_000;
 // getContext returns at most 50 messages on each side of the one it is given.
@@ -76,5 +78,5 @@ export function chatInputSchema(owner: boolean, actions: readonly Bitrix24ChatAc
   const schemas = owner ? OWNER_ACTIONS : GROUP_ACTIONS;
   const [first, ...rest] = actions.map((action) => schemas[action]);
   if (first === undefined) throw new Error("AGENT_BITRIX24_CHAT_ACTIONS_EMPTY: a variant of bitrix24_chat has no action");
-  return z.discriminatedUnion("action", [first, ...rest]);
+  return flatActionInput(z.discriminatedUnion("action", [first, ...rest]));
 }

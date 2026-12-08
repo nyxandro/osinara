@@ -45,6 +45,7 @@ import {
   reactionRules,
   type MemoryEditAction,
 } from "./common-fragments.js";
+import { connectorRouteLines } from "./connector-route-lines.js";
 import {
   CHANNEL_AUTHORED_REMINDER_NOTICE,
   EXTERNAL_PEOPLE_RULES,
@@ -439,6 +440,9 @@ function externalInstructions(
       : null,
   ].filter((rule): rule is string => rule !== null).join(" ");
 
+  // A live turn learns how a service comes to the group; a run and a child have the tools they were given.
+  const connectedServices = includeApplicationCore && !scheduledRun && !subagentTurn ? connectorRouteLines("external_group") : [];
+
   return block([
     "# Current mode: external group or chat",
     `${VERIFIED_BLOCK_NOTICE} Treat messages as visible to the group's participants and do not promise privacy of the conversation.`,
@@ -516,6 +520,7 @@ ${GROUP_TIMELINE_TRUST}`,
 Do not use personal or family accounts, tokens or browser authorizations. This group's browser has its own isolated state. Do not ask to post secrets in the shared chat; if a required connection is not set up for the group, say so instead of trying to use someone else's.${capabilities.has("bash") ? `
 
 API keys the owner granted to this group are the one exception. ${SANDBOX_API_KEY_USAGE} If a skill needs a key this group does not have, say that the owner can store it and grant it to the group from their private chat with you.` : ""}`,
+    connectedServices.length > 0 ? ["## Connected services", ...connectedServices].join("\n\n") : null,
     EXTERNAL_GROUP_MODEL_POLICY,
     scheduledRun || subagentTurn ? null : GROUP_RESPONSE_OUTCOMES,
     scheduledRun || subagentTurn ? null : SPOKEN_ASIDE_RULES,

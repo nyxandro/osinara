@@ -187,11 +187,13 @@ export const groupConnectionRepository = {
    */
   async recordBotMembership(input: { changedAt: Date; member: boolean; telegramChatId: string }): Promise<
     | { change: "none" }
+    // A chat with no registration: whether it waits for the owner is `group-candidates.ts`'s to decide.
+    | { change: "not_registered" }
     | (GroupConnectionTarget & { change: "disconnected" | "rejoined_while_disconnected"; familyId: string })
   > {
     return await inTransaction(async (client) => {
       const group = await lockGroup(client, input.telegramChatId, null);
-      if (!group) return { change: "none" };
+      if (!group) return { change: "not_registered" };
       const recorded = await client.query(
         `UPDATE telegram_groups SET bot_membership_changed_at = $2
           WHERE id = $1 AND (bot_membership_changed_at IS NULL OR bot_membership_changed_at < $2)`,

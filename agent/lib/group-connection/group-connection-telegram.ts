@@ -3,7 +3,7 @@
  *
  * Exports:
  * - `groupDisconnectedNotice`, `groupReconnectedNotice`, `groupRemovedNotice`, `botRemovedNotice`,
- *   `botRejoinedNotice`: the owner's texts, fixed by the application so every warning arrives whole.
+ *   `botRejoinedNotice`, `groupWaitingNotice`: the owner's texts, fixed by the application so every warning arrives whole.
  * - `GroupConnectionTelegram`: what the connection changes need from Telegram.
  * - `groupConnectionTelegram`: sends to the owner's private chat; asks whether the bot is in a group.
  *
@@ -41,6 +41,15 @@ export function botRemovedNotice(title: string): string {
 
 export function botRejoinedNotice(title: string): string {
   return `Меня снова добавили в группу «${title}». Пока я её не слушаю. Чтобы подключить с прежними историей и памятью, попросите меня подключить группу.`;
+}
+
+/** The bot was added to a group that is not connected; `addedBy` is null when the owner added it. */
+export function groupWaitingNotice(title: string, addedBy: string | null): string {
+  return [
+    `Меня добавили в группу «${title}».${addedBy === null ? "" : ` Добавил участник семьи: ${addedBy}.`}`,
+    "Пока группа не подключена, я там ничего не читаю и не отвечаю.",
+    `Чтобы подключить её, напишите мне здесь, например: «подключи группу ${title}». Я спрошу, как мне там отвечать и что можно, и пришлю кнопку подтверждения.`,
+  ].join(" ");
 }
 
 export interface GroupConnectionTelegram {

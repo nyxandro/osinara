@@ -40,7 +40,8 @@ export interface PrepareSoftwareUpdateProposalInput {
 }
 
 export type PrepareSoftwareUpdateProposalResult =
-  | { proposalId: string; status: "created" }
+  // undeliveredBefore: earlier proposals of this version that never reached the owner (#604).
+  | { proposalId: string; status: "created"; undeliveredBefore: number }
   | { status: "duplicate" };
 
 export interface BindSoftwareUpdateTelegramMessageInput {

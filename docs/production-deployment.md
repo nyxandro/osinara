@@ -841,6 +841,12 @@ request and prints each retry (`Warning: Problem : HTTP error. Will retry in 30 
 a definite answer such as 404 fails at once. On 25.11.2026 GitHub's API answered 504 for about four minutes
 and failed v0.82.0 at its first step, and a version once proposed is never proposed again (#577).
 
+The one exception is a proposal that never reached the owner. When Telegram refused it
+(`delivery_failed`) or its outcome stayed unknown (`delivery_ambiguous`), the next six-hourly check —
+or a manual `runSoftwareUpdateCheck` — offers the same version again with new buttons and logs
+`AGENT_SOFTWARE_UPDATE_REDELIVERY`. The old row keeps its status and its buttons stay dead: a decision
+needs `pending` (#604).
+
 Validation, pull, dump, or snapshot failures before migration are stored as `failed`. If current
 services were already stopped, the script first restarts the current release and requires its
 health check to pass; failed recovery becomes `ambiguous`. Once candidate migration begins, every
