@@ -47,6 +47,10 @@ function chatList(titles: readonly string[]): string {
 export function outcomeText(outcome: Exclude<Bitrix24Outcome, { kind: "repeat" }>): string {
   const bot = `бот «${AGENT_DISPLAY_NAME}»`;
   if (outcome.kind === "refused") return `Битрикс24 не подключён. ${errorText(outcome.error)}`;
+  if (outcome.kind === "unchecked") {
+    return `Портал не ответил на проверку нового вебхука — ничего не изменено: ${bot} на портале ${outcome.activePortal} `
+      + `работает как прежде. Пришлите вебхук ещё раз чуть позже. ${errorText(outcome.error)}`;
+  }
   if (outcome.kind === "pending") {
     return `Вебхук Битрикс24 сохранён, но портал ${outcome.portal} не ответил — ${bot} ещё не создан. `
       + `Попросите подключить Битрикс24 чуть позже: регистрация повторится без нового вебхука. ${errorText(outcome.error)}`;

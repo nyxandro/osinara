@@ -6,7 +6,7 @@
  * - At most 2 calls a second per portal, shared by every caller; another portal does not wait.
  * - Bitrix's errors become the connector's codes, with no automatic repeat.
  * - A write that may have happened is "outcome unknown"; a read that failed is "portal unavailable".
- * - Neither the webhook token, nor the bot token, nor a one-time download address reaches a log or an error.
+ * - Neither the webhook token nor the bot token reaches a log or an error.
  *
  * What a fake cannot catch — the real shape of Bitrix's answers — is step 0 and the live check.
  */
@@ -17,7 +17,6 @@ import { createBitrix24Client, type Bitrix24Bot, type Bitrix24Webhook } from "./
 const WEBHOOK: Bitrix24Webhook = { host: "example.bitrix24.ru", token: "webhooksecret0123", userId: 1 };
 const BOT: Bitrix24Bot = { id: 456, token: "botsecret0123456789" };
 const CHAT = { dialogId: "chat12", title: "Проект" };
-const DOWNLOAD_URL = "https://example.bitrix24.ru/disk/one-time/downloadsecret999/";
 
 type FakeFetch = ReturnType<typeof vi.fn<(url: string, init?: RequestInit) => Promise<Response>>>;
 
@@ -145,7 +144,7 @@ describe("bitrix24 client", () => {
       .rejects.toMatchObject({ code: "AGENT_BITRIX24_REST_UNAVAILABLE" });
   });
 
-  it("names a full Drive, a refused webhook and a removed bot", async () => {
+  it("names a full Drive, a refused webhook, a bot code held elsewhere and a removed bot", async () => {
     const full: FakeFetch = vi.fn(async () => json({ error: "STORAGE_QUOTA_EXCEEDED", error_description: "Not enough space on the Drive" }, 400));
     await expect(client(full).uploadFile(WEBHOOK, BOT, { chat: CHAT, content: Buffer.from("zip"), name: "a.zip" }))
       .rejects.toMatchObject({ code: "AGENT_BITRIX24_STORAGE_FULL" });
@@ -154,6 +153,9 @@ describe("bitrix24 client", () => {
       const refused: FakeFetch = vi.fn(async () => json({ error, error_description: "refused" }, 401));
       await expect(client(refused).scopes(WEBHOOK)).rejects.toMatchObject({ code: "AGENT_BITRIX24_WEBHOOK_INVALID" });
     }
+    const taken: FakeFetch = vi.fn(async () => json({ error: "BOT_CODE_ALREADY_TAKEN", error_description: "Bot code is already taken" }, 400));
+    await expect(client(taken).registerBot(WEBHOOK, { code: "osinara", name: "Осинара", token: BOT.token, type: "supervisor" }))
+      .rejects.toMatchObject({ code: "AGENT_BITRIX24_BOT_CODE_TAKEN" });
     const removed: FakeFetch = vi.fn(async () => json({ error: "BOT_NOT_FOUND", error_description: "Bot not found" }, 400));
     await expect(client(removed).events(WEBHOOK, BOT, { limit: 100, offset: 0 }))
       .rejects.toMatchObject({ code: "AGENT_BITRIX24_BOT_MISSING" });
@@ -188,21 +190,15 @@ describe("bitrix24 client", () => {
       .rejects.toMatchObject({ code: "AGENT_BITRIX24_OUTCOME_UNKNOWN" });
   });
 
-  it("keeps the webhook token, the bot token and a download address out of logs and errors", async () => {
+  it("keeps the webhook token and the bot token out of logs and errors", async () => {
     // A transport error may echo whatever the request carried: its address and its body.
     const dropped: FakeFetch = vi.fn(async (url: string, init?: RequestInit) => {
       throw new TypeError("fetch failed", { cause: new Error(`connect ECONNRESET ${url} body ${String(init?.body)}`) });
     });
-    const download: FakeFetch = vi.fn(async (url: string) => url === DOWNLOAD_URL
-      ? (() => {
-          throw new TypeError("fetch failed", { cause: new Error(`socket hang up ${DOWNLOAD_URL}`) });
-        })()
-      : json({ result: { downloadUrl: DOWNLOAD_URL } }));
 
     const failures = [
       await client(dropped).sendMessage(WEBHOOK, BOT, { chat: CHAT, text: "a" }).catch((error: unknown) => error),
       await client(dropped).scopes(WEBHOOK).catch((error: unknown) => error),
-      await client(download).downloadFile(WEBHOOK, BOT, { fileId: 77, maxBytes: 1_000 }).catch((error: unknown) => error),
     ];
 
     const chain = (error: unknown): string => {
@@ -212,33 +208,12 @@ describe("bitrix24 client", () => {
     };
     for (const failure of failures) {
       expect(failure).toBeInstanceOf(Error);
-      for (const secret of [WEBHOOK.token, BOT.token, "downloadsecret999"]) {
+      for (const secret of [WEBHOOK.token, BOT.token]) {
         expect(chain(failure)).not.toContain(secret);
         expect(JSON.stringify((failure as { details?: unknown }).details ?? {})).not.toContain(secret);
       }
     }
     expect(logged.length).toBeGreaterThan(0);
-    for (const secret of [WEBHOOK.token, BOT.token, "downloadsecret999"]) expect(logged.join("\n")).not.toContain(secret);
-  });
-
-  it("downloads a file through its one-time address and refuses one over the limit", async () => {
-    const fetch: FakeFetch = vi.fn(async (url: string) => url === DOWNLOAD_URL
-      ? new Response(Buffer.from("0123456789"))
-      : json({ result: { downloadUrl: DOWNLOAD_URL } }));
-
-    await expect(client(fetch).downloadFile(WEBHOOK, BOT, { fileId: 77, maxBytes: 10 }))
-      .resolves.toEqual(Buffer.from("0123456789"));
-    expect(body(fetch)).toEqual({ botId: 456, botToken: BOT.token, fileId: 77 });
-    await expect(client(fetch).downloadFile(WEBHOOK, BOT, { fileId: 77, maxBytes: 9 }))
-      .rejects.toMatchObject({ code: "AGENT_BITRIX24_FILE_TOO_LARGE" });
-  });
-
-  it("does not follow a download address outside the portal", async () => {
-    for (const downloadUrl of ["https://elsewhere.example/file", "http://example.bitrix24.ru/rest/download.json?token=x"]) {
-      const fetch: FakeFetch = vi.fn(async () => json({ result: { downloadUrl } }));
-      await expect(client(fetch).downloadFile(WEBHOOK, BOT, { fileId: 77, maxBytes: 10 }))
-        .rejects.toMatchObject({ code: "AGENT_BITRIX24_RESPONSE_INVALID" });
-      expect(fetch).toHaveBeenCalledTimes(1);
-    }
+    for (const secret of [WEBHOOK.token, BOT.token]) expect(logged.join("\n")).not.toContain(secret);
   });
 });

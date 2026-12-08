@@ -5,7 +5,8 @@
  * - `ChatTarget`: the chat a call acts on, with its connection and, for a group, its link.
  * - `createChatAccess`: the checks over injected storage, for tests; `chatAccess`: over the connector's.
  * - `requireRight`, `requireWriter`: refusals of an action the link or the kind of turn does not allow.
- * - `signature`: the line a written message ends with.
+ * - `mayWrite`: whether the kind of turn may write at all.
+ * - `signature`: the line a written message ends with, its names stripped of Bitrix's markup.
  *
  * Key constructs:
  * - A group acts only on its link's chat; the owner in the private chat names any chat of the bot.
@@ -94,31 +95,51 @@ export function requireRight(target: ChatTarget, right: "read" | "write"): void 
   throw rightMissing(right, target.chat.title);
 }
 
+/** A person in the conversation, or a run of an automation the owner made; nothing else writes [OWN-1]. */
+export function mayWrite(caller: ConnectorCaller): boolean {
+  return caller.presence === "live" || caller.scenario?.kind === "schedule";
+}
+
 export function requireWriter(caller: ConnectorCaller): void {
-  if (caller.presence === "live" || caller.scenario?.kind === "schedule") return;
+  if (mayWrite(caller)) return;
   throw new AppError(
     "AGENT_BITRIX24_BACKGROUND_WRITE_DENIED",
-    "Писать в Битрикс24 можно по просьбе человека или из автоматизации, которую подтвердил владелец.",
+    "Писать в Битрикс24 можно по просьбе человека в разговоре или из автоматизации, которую создал владелец. "
+      + "Пробуждения, фоновые задачи и подагенты только читают.",
     { isExpectedRefusal: true },
   );
 }
 
+// Bitrix reads [..] as markup — a link, a mention, a button — and a name with «(@…)» would pass for another person.
+const NAME_MARKUP = /[@()[\]\p{Cc}]/gu;
+const TITLE_MARKUP = /[[\]\p{Cc}]/gu;
+
+function cleaned(text: string | null | undefined, markup: RegExp): string | null {
+  if (text === null || text === undefined) return null;
+  const plain = text.replace(markup, " ").replace(/\s+/gu, " ").trim();
+  return plain === "" ? null : plain;
+}
+
 /**
  * «— по просьбе {имя} (@{ник}) из Telegram «{группа}»», «— автоматизация «{сценарий}» из Telegram «{группа}»» or,
- * for the owner, «— по просьбе владельца». Names are labels only: a missing one is left out, never invented.
+ * for the owner, «— по просьбе владельца». Names are labels only: a missing one is left out, never invented, and
+ * people choose them, so what Bitrix would read as markup is taken out.
  */
 export function signature(
   caller: ConnectorCaller,
   names: { readonly author: { readonly displayName: string | null; readonly username: string | null } | null; readonly groupTitle: string | null },
 ): string {
   if (!isGroupCaller(caller)) return "— по просьбе владельца";
-  const group = names.groupTitle === null ? "из Telegram" : `из Telegram «${names.groupTitle}»`;
+  const groupTitle = cleaned(names.groupTitle, TITLE_MARKUP);
+  const group = groupTitle === null ? "из Telegram" : `из Telegram «${groupTitle}»`;
   if (caller.scenario?.kind === "schedule") {
-    return caller.scenario.title === null ? `— автоматизация ${group}` : `— автоматизация «${caller.scenario.title}» ${group}`;
+    const title = cleaned(caller.scenario.title, TITLE_MARKUP);
+    return title === null ? `— автоматизация ${group}` : `— автоматизация «${title}» ${group}`;
   }
-  const author = names.author;
-  const nick = author?.username ? `@${author.username}` : null;
-  const who = author?.displayName ? (nick === null ? author.displayName : `${author.displayName} (${nick})`) : nick;
+  // A Telegram username is letters, digits and underscores only.
+  const nick = names.author?.username ? `@${names.author.username}` : null;
+  const name = cleaned(names.author?.displayName, NAME_MARKUP);
+  const who = name === null ? nick : (nick === null ? name : `${name} (${nick})`);
   return who === null ? `— ${group}` : `— по просьбе ${who} ${group}`;
 }
 

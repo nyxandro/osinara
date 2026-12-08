@@ -34,7 +34,12 @@ const BOT_SCOPE = "imbot";
 // The portal may answer in a moment: the stored webhook waits for a retry instead of being sent again.
 const TRANSIENT = new Set(["AGENT_BITRIX24_PORTAL_UNAVAILABLE", "AGENT_BITRIX24_RATE_LIMITED"]);
 // The webhook itself is refused: retrying it cannot help, a new one is needed.
-const WEBHOOK_REFUSED = new Set(["AGENT_BITRIX24_REST_UNAVAILABLE", "AGENT_BITRIX24_WEBHOOK_INVALID", "AGENT_BITRIX24_WEBHOOK_SCOPE_TOO_WIDE"]);
+const WEBHOOK_REFUSED = new Set([
+  "AGENT_BITRIX24_BOT_CODE_TAKEN",
+  "AGENT_BITRIX24_REST_UNAVAILABLE",
+  "AGENT_BITRIX24_WEBHOOK_INVALID",
+  "AGENT_BITRIX24_WEBHOOK_SCOPE_TOO_WIDE",
+]);
 
 const log = connectorLog(CONNECTOR);
 
@@ -51,8 +56,13 @@ export type Bitrix24Outcome =
   | { readonly kind: "pending"; readonly error: AppError; readonly portal: string }
   /** Nothing of this webhook is kept; a stored one that Bitrix refused is marked `rejected`. */
   | { readonly kind: "refused"; readonly error: AppError }
+  /** The portal did not answer the check of a new webhook; the working connection to `activePortal` is untouched. */
+  | { readonly kind: "unchecked"; readonly activePortal: string; readonly error: AppError }
   /** A second delivery of the message already taken. */
   | { readonly kind: "repeat" };
+
+/** What a registration can come to: the repeat and the unchecked webhook are `accept`'s alone. */
+type Registered = Exclude<Bitrix24Outcome, { kind: "repeat" | "unchecked" }>;
 
 type Repository = Pick<
   typeof bitrix24Repository,
@@ -89,7 +99,7 @@ export function createBitrix24Registration(dependencies: Dependencies) {
     connection: Bitrix24Connection,
     webhook: Bitrix24Webhook,
     previous: { renewed: boolean; replacedPortal: string | null },
-  ): Promise<Bitrix24Outcome> {
+  ): Promise<Registered> {
     let botId: number;
     try {
       ({ botId } = await client.registerBot(webhook, {
@@ -120,7 +130,10 @@ export function createBitrix24Registration(dependencies: Dependencies) {
       } catch (error) {
         if (!bitrixAnswer(error)) throw error;
         if (!TRANSIENT.has(error.code)) return { error, kind: "refused" };
-        // The webhook is kept unchecked: the retry checks its rights before registering.
+        // An unchecked webhook may carry more rights than imbot: it never replaces one that works.
+        const working = await repository.connection(input.familyId);
+        if (working?.status === "active") return { activePortal: working.portalHost, error, kind: "unchecked" };
+        // Nothing works yet: the webhook is kept unchecked, and the retry checks its rights before registering.
         pending = error;
       }
       const begun = await locked(input.familyId, async (tx) => {
@@ -142,7 +155,7 @@ export function createBitrix24Registration(dependencies: Dependencies) {
     },
 
     /** The owner's "connect": finishes a registration the portal did not answer; null when nothing is stored. */
-    async retry(familyId: string): Promise<Bitrix24Outcome | { readonly kind: "active" | "webhook_needed"; readonly portal: string } | null> {
+    async retry(familyId: string): Promise<Registered | { readonly kind: "active" | "webhook_needed"; readonly portal: string } | null> {
       const connection = await repository.connection(familyId);
       if (connection === null) return null;
       if (connection.status === "active") return { kind: "active", portal: connection.portalHost };
@@ -161,13 +174,20 @@ export function createBitrix24Registration(dependencies: Dependencies) {
 
     /**
      * Removes the bot in Bitrix, then the connection with its chats and links. When Bitrix does not take the
-     * removal, everything here is removed all the same and `botLeft` carries Bitrix's refusal.
+     * removal, everything here is removed all the same and `botLeft` carries Bitrix's refusal; a bot whose
+     * registration the portal never confirmed may exist there, and `botLeft` says it is unknown.
      */
     async disconnect(familyId: string): Promise<{ botLeft: AppError | null; portal: string } | null> {
       const connection = await repository.connection(familyId);
       if (connection === null) return null;
       let botLeft: AppError | null = null;
-      if (connection.botId !== null) {
+      if (connection.botId === null) {
+        botLeft = new AppError(
+          "AGENT_BITRIX24_BOT_STATE_UNKNOWN",
+          `Портал не подтвердил создание бота «${AGENT_DISPLAY_NAME}». Если он есть в Битрикс24, его можно удалить там вручную.`,
+          { isExpectedRefusal: true },
+        );
+      } else {
         try {
           await client.unregisterBot(webhookOf(connection), botOf(connection));
         } catch (error) {

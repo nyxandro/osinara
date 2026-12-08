@@ -88,6 +88,7 @@ describe("bitrix24 webhook capture", () => {
     const outcomes: Bitrix24Outcome[] = [
       { error: new AppError("AGENT_BITRIX24_WEBHOOK_SCOPE_TOO_WIDE", "Лишние права."), kind: "refused" },
       { error: new AppError("AGENT_BITRIX24_PORTAL_UNAVAILABLE", "Не отвечает."), kind: "pending", portal: "example.bitrix24.ru" },
+      { activePortal: "example.bitrix24.ru", error: new AppError("AGENT_BITRIX24_PORTAL_UNAVAILABLE", "Не отвечает."), kind: "unchecked" },
       { chatsToReAdd: ["Проект"], kind: "connected", portal: "example.bitrix24.ru", renewed: true, replacedPortal: null },
       { chatsToReAdd: [], kind: "connected", portal: "example.bitrix24.ru", renewed: false, replacedPortal: "old.bitrix24.ru" },
     ];
@@ -97,7 +98,10 @@ describe("bitrix24 webhook capture", () => {
 
       expect(notices).toHaveLength(1);
       expect(notices[0]!.text).not.toContain(TOKEN);
-      if (outcome.kind === "refused" || outcome.kind === "pending") expect(notices[0]!.text).toContain(outcome.error.code);
+      if (outcome.kind === "refused" || outcome.kind === "pending" || outcome.kind === "unchecked") {
+        expect(notices[0]!.text).toContain(outcome.error.code);
+      }
+      if (outcome.kind === "unchecked") expect(notices[0]!.text).toContain("ничего не изменено");
     }
   });
 

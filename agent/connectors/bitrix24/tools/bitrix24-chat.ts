@@ -7,7 +7,8 @@
  *
  * Key constructs:
  * - `build` runs before every model step: the owner in the private chat gets every action and names a chat; a group
- *   with a link gets its status, reading with «read» and writing with «write»; anyone else gets nothing.
+ *   with a link gets its status, reading with «read» and writing with «write»; anyone else gets nothing. A turn
+ *   that may not write (a wake-up, a background task's result) is not shown writing at all.
  * - `execute` checks it all again at the call: the link, the right and whether this turn may write.
  * - A delegated child and a private question see only status and reading (`readView`).
  * - A write is signed with who asked, from the turn's verified records, never from the model.
@@ -15,7 +16,7 @@
 import type { DynamicConnectorTool } from "../../host/contract.js";
 import { callerNames, type CallerNames, type ConnectorCaller, connectorCaller } from "../../host/caller.js";
 import { defineTool, type ToolContext } from "../../host/tools.js";
-import { chatAccess, isGroupCaller, isOwnerCaller, requireRight, requireWriter, signature } from "../bitrix24-chat-access.js";
+import { chatAccess, isGroupCaller, isOwnerCaller, mayWrite, requireRight, requireWriter, signature } from "../bitrix24-chat-access.js";
 import { chatActions } from "../bitrix24-chat-actions.js";
 import { bitrix24LinkRepository } from "../bitrix24-link-repository.js";
 import { bitrix24Repository } from "../bitrix24-repository.js";
@@ -41,13 +42,17 @@ const LINES: Readonly<Record<Bitrix24ChatAction, string>> = {
 };
 
 function describe(owner: boolean, actions: readonly Bitrix24ChatAction[]): string {
+  const writing = actions.includes("send") || actions.includes("upload");
   const head = owner
-    ? "Bitrix24 chats of the family's bot, owner only. chat is the chat's number from manage_bitrix24 list_chats."
-    : "The Bitrix24 chat linked to this Telegram group; the group's rights decide which actions are here. Any member of the group may ask you to write there.";
-  const writes = actions.includes("send") || actions.includes("upload")
+    ? ["Bitrix24 chats of the family's bot, owner only. chat is the chat's number from manage_bitrix24 list_chats."]
+    : [
+        "The Bitrix24 chat linked to this Telegram group; the group's rights decide which actions are here.",
+        ...(writing ? ["Any member of the group may ask you to write there."] : []),
+      ];
+  const writes = writing
     ? ["Write only when a person asked or the automation says so; never repeat a write that came back with AGENT_BITRIX24_OUTCOME_UNKNOWN — ask to check the chat."]
     : [];
-  return [head, ...actions.map((action) => LINES[action]), ...writes].join(" ");
+  return [...head, ...actions.map((action) => LINES[action]), ...writes].join(" ");
 }
 
 export function createBitrix24Chat(dependencies: Dependencies) {
@@ -109,14 +114,16 @@ export function createBitrix24Chat(dependencies: Dependencies) {
       if (!isOwnerCaller(caller) && !isGroupCaller(caller)) return [];
       const connection = await repository.connection(caller.familyId);
       if (connection === null || connection.status !== "active") return [];
-      if (isOwnerCaller(caller)) return [variant(true, ["status", "read", "send", "upload"])];
+      // A turn that cannot write is not shown writing: `execute` would refuse it anyway.
+      const writes = mayWrite(caller) ? (["send", "upload"] as const) : [];
+      if (isOwnerCaller(caller)) return [variant(true, ["status", "read", ...writes])];
       if (!isGroupCaller(caller)) return [];
       const link = await linkRepository.linkOfGroup(caller.groupId);
       if (link === null || link.connectionId !== connection.id) return [];
       return [variant(false, [
         "status",
         ...(link.canRead ? (["read"] as const) : []),
-        ...(link.canWrite ? (["send", "upload"] as const) : []),
+        ...(link.canWrite ? writes : []),
       ])];
     },
   };

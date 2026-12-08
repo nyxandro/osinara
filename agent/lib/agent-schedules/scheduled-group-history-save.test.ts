@@ -6,6 +6,7 @@
  * - A file over Telegram's 20 MB, a Telegram failure and the agent's own file are named, not dropped.
  * - Files never overwrite each other; a GIF keeps its own file and its real extension.
  * - A path outside the group's folder, a broken snapshot and a failed write stop the save.
+ * - A window without messages writes nothing: a daily archive of a quiet day leaves no folder behind.
  */
 import { describe, expect, it, vi } from "vitest";
 
@@ -241,5 +242,16 @@ describe("saveScheduledGroupHistory", () => {
       readWindow: async () => broken,
       write: fakeWorkspace().write,
     })).rejects.toMatchObject({ code: "AGENT_SCHEDULE_HISTORY_SNAPSHOT_INVALID" });
+  });
+
+  it("writes nothing for a window without messages", async () => {
+    const workspace = fakeWorkspace();
+
+    await expect(saveScheduledGroupHistory("archive/2026-12-06", {
+      download: fakeTelegram(),
+      readWindow: async () => window([]),
+      write: workspace.write,
+    })).resolves.toMatchObject({ chatFile: null, filesSaved: 0, messages: 0 });
+    expect(workspace.write).not.toHaveBeenCalled();
   });
 });

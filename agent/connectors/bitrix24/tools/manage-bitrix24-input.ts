@@ -15,7 +15,7 @@ const TITLE_MAX_LENGTH = 1000;
 const QUERY_MAX_LENGTH = 200;
 
 const telegramChatId = z.string().regex(/^-?[1-9]\d{0,19}$/u)
-  .describe("The group's exact telegramChatId from manage_telegram_group status");
+  .describe("The group's exact telegramChatId from the status of the groups section of owner_settings");
 const canRead = z.boolean().describe("The group's members see what is written in the chat");
 const canWrite = z.boolean().describe("The group's members may ask to write to the chat, its automations upload there");
 
@@ -35,7 +35,7 @@ export const manageBitrix24Input = z.discriminatedUnion("action", [
     chat: z.string().regex(/^chat[1-9]\d{0,17}$/u).describe("The chat's number from list_chats, like chat123"),
     chatTitle: z.string().trim().min(1).max(TITLE_MAX_LENGTH).describe("The chat's title exactly as list_chats returned it"),
     groupTitle: z.string().trim().min(1).max(TITLE_MAX_LENGTH)
-      .describe("The group's title exactly as manage_telegram_group status returned it"),
+      .describe("The group's title exactly as the status of the groups section of owner_settings returned it"),
     telegramChatId,
   }).strict(),
   z.object({ action: z.literal("update_rights"), canRead, canWrite, telegramChatId }).strict(),

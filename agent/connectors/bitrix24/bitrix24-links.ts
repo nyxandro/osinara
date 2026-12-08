@@ -17,7 +17,7 @@ import { activeGroup, familyGroup } from "../host/access.js";
 import { type PoolClient, withConnectorLock } from "../host/database.js";
 import { AGENT_DISPLAY_NAME } from "../host/identity.js";
 import { AppError, isAppError } from "../host/tools.js";
-import { type Bitrix24Client, bitrix24Client } from "./bitrix24-client.js";
+import { type Bitrix24Client, bitrix24Client, botIsMember } from "./bitrix24-client.js";
 import { botOf, webhookOf } from "./bitrix24-credentials.js";
 import { botNotInChat } from "./bitrix24-errors.js";
 import { type Bitrix24Chat, type Bitrix24Link, bitrix24LinkRepository } from "./bitrix24-link-repository.js";
@@ -27,8 +27,6 @@ import type { Bitrix24LinkInput } from "./tools/manage-bitrix24-input.js";
 
 const CONNECTOR = BITRIX24_DECLARATION.name;
 const DIALOG_ID = /^chat[1-9]\d*$/u;
-// The bot's roles in a chat it belongs to; `guest` is Chat.get's answer for an open chat without it.
-const MEMBER_ROLES = new Set(["manager", "member", "owner"]);
 
 type LinkRepository = Pick<
   typeof bitrix24LinkRepository,
@@ -105,7 +103,7 @@ export function createBitrix24Links(dependencies: Dependencies) {
       throw error;
     }
     const title = shown(found.name);
-    if (!MEMBER_ROLES.has(found.role)) throw botNotInChat(title || dialogId, { botRole: found.role, method: "imbot.v2.Chat.get" });
+    if (!botIsMember(found.role)) throw botNotInChat(title || dialogId, { botRole: found.role, method: "imbot.v2.Chat.get" });
     if (title === "") throw new Error("AGENT_BITRIX24_CHAT_TITLE_EMPTY: Chat.get returned a chat without a title");
     return await links.saveChat({ connectionId: connection.id, dialogId, title });
   }

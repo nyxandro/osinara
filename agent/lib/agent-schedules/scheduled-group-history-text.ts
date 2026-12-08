@@ -5,7 +5,8 @@
  * - `ScheduledGroupHistorySkipReason`: why an attachment is named in the text but not saved.
  * - `ScheduledGroupHistoryFileLine`: what the text says about a message's attachment.
  * - `ScheduledGroupHistoryTextMessage`: one whole message with its topic and attachment outcome.
- * - `formatScheduledGroupHistoryText`: one line per message, in the scenario's time zone, verbatim.
+ * - `formatScheduledGroupHistoryText`: one line per message, in the scenario's time zone, verbatim; a message's
+ *   further lines are indented.
  */
 import { AGENT_DISPLAY_NAME } from "../agent-name.js";
 import type { ScheduledGroupHistoryEntry } from "./scheduled-group-history-chunker.js";
@@ -32,6 +33,8 @@ export interface ScheduledGroupHistoryTextMessage extends Omit<ScheduledGroupHis
 }
 
 const MEGABYTE = 1024 * 1024;
+const LINE_BREAK = /\r\n|\r|\n/gu;
+const CONTINUATION_INDENT = "  ";
 
 const ACTOR_LABELS: Readonly<Record<ScheduledGroupHistoryEntry["actor"], string>> = {
   agent_self: AGENT_DISPLAY_NAME,
@@ -108,7 +111,8 @@ function messageBody(message: ScheduledGroupHistoryTextMessage): string {
   const kind = UNLABELLED_KINDS.has(message.kind) ? null : `[${KIND_LABELS[message.kind] ?? message.kind}]`;
   const parts = [kind, message.file === null ? null : fileMarker(message.file), message.content || null]
     .filter((part): part is string => part !== null);
-  return parts.length > 0 ? parts.join(" ") : "[сообщение без текста]";
+  // Every line of the file that starts at its edge is a message: text inside one cannot pass for another's.
+  return parts.length > 0 ? parts.join(" ").replace(LINE_BREAK, `\n${CONTINUATION_INDENT}`) : "[сообщение без текста]";
 }
 
 export function formatScheduledGroupHistoryText(input: {
@@ -119,7 +123,6 @@ export function formatScheduledGroupHistoryText(input: {
 }): string {
   const localMinute = localMinuteFormatter(input.timeZone);
   const heading = `Переписка группы с ${localMinute(input.windowStart)} по ${localMinute(input.windowEnd)} (${input.timeZone})`;
-  if (input.messages.length === 0) return [heading, "", "Сообщений за период нет"].join("\n");
   const lines = input.messages.map((message) => {
     const reply = message.replyToSequence === null ? "" : `, ответ на #${message.replyToSequence}`;
     const topic = message.threadId === null ? "" : `, тема ${message.threadId}`;

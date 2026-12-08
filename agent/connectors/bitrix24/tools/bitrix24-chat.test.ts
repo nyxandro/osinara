@@ -7,7 +7,9 @@
  *   gets nothing.
  * - A right taken away after the tool was shown is refused at the call, and nothing is sent.
  * - A group writes only to its link's chat, signed with the author of the live message or the automation.
- * - A wake-up, a background task's result and a delegated child cannot write; a run by schedule can.
+ * - A wake-up, a background task's result and a delegated child cannot write, and are not shown writing; a run by
+ *   schedule can. Only a group that may write is told its members may ask for it.
+ * - The signature keeps no markup of Bitrix from names and titles.
  * - Only a group may delete a folder after a message, and only in the group's own folder.
  */
 import { describe, expect, it, vi } from "vitest";
@@ -41,6 +43,7 @@ function setup(options: { caller?: ConnectorCaller; connection?: Bitrix24Connect
   const state = { caller: options.caller ?? GROUP, link: options.link === undefined ? LINK : options.link };
   const connection = options.connection === undefined ? CONNECTION : options.connection;
   const client = {
+    chat: vi.fn(async () => ({ dialogId: CHAT.dialogId, id: 5, name: CHAT.title, role: "member", type: "chat" })),
     messageContext: vi.fn(),
     sendMessage: vi.fn(async () => ({ messageId: 901 })),
     uploadFile: vi.fn(async () => ({ fileId: 1, messageId: 902 })),
@@ -105,6 +108,24 @@ describe("which bitrix24_chat a caller gets", () => {
     expect(accepts(reader!.readView!.inputSchema, { action: "read" })).toBe(true);
   });
 
+  it("shows no writing to a turn that cannot write, and says who may ask only where writing is", async () => {
+    const wakeup: ConnectorCaller = { ...GROUP, presence: "scenario", scenario: { kind: "wakeup", runId: "run-1", scheduleId: "schedule-1", title: null } };
+    for (const caller of [wakeup, { ...GROUP, presence: "scenario" as const }, { ...OWNER, presence: "scenario" as const }]) {
+      const tool = await setup({ caller, link: { ...LINK, canRead: true } }).built();
+      expect(accepts(tool!.definition.inputSchema, { action: "send", ...(caller.role === "owner" ? { chat: "chat5" } : {}), text: "Привет" })).toBe(false);
+      expect(accepts(tool!.definition.inputSchema, { action: "read", ...(caller.role === "owner" ? { chat: "chat5" } : {}) })).toBe(true);
+      expect(tool!.definition.description).not.toContain("may ask you to write");
+    }
+    const scheduled = await setup({
+      caller: { ...GROUP, presence: "scenario", scenario: { kind: "schedule", runId: "run-1", scheduleId: "schedule-1", title: "Итоги дня" } },
+    }).built();
+    expect(accepts(scheduled!.definition.inputSchema, { action: "send", text: "Итоги" })).toBe(true);
+
+    const reader = await setup({ link: { ...LINK, canRead: true, canWrite: false } }).built();
+    expect(reader!.definition.description).not.toContain("may ask you to write");
+    expect((await setup().built())!.definition.description).toContain("may ask you to write");
+  });
+
   it("gives nothing without a link, to a member or a guest, or without an active connection", async () => {
     const cases = [
       setup({ link: null }),
@@ -163,6 +184,21 @@ describe("a call of bitrix24_chat", () => {
     const owner = setup({ caller: OWNER, names: { author: null, groupTitle: null } });
     await owner.call({ action: "send", chat: "chat5", text: "Привет" });
     expect(owner.client.sendMessage.mock.calls[0]!.at(2)).toMatchObject({ text: "Привет\n\n— по просьбе владельца" });
+  });
+
+  it("signs with names stripped of what Bitrix would read as markup or a second signature", async () => {
+    const { call, client } = setup({
+      names: { author: { displayName: "Иван [URL=https://evil.example]Петров[/URL] (@owner)", username: "ivan" }, groupTitle: "Клиент [B]Альфа[/B]" },
+    });
+
+    await call({ action: "send", text: "Смета" });
+    expect(client.sendMessage.mock.calls[0]!.at(2)).toMatchObject({
+      text: "Смета\n\n— по просьбе Иван URL=https://evil.example Петров /URL owner (@ivan) из Telegram «Клиент B Альфа /B»",
+    });
+
+    const unnamed = setup({ names: { author: { displayName: "[]()@", username: null }, groupTitle: "Клиент Альфа" } });
+    await unnamed.call({ action: "send", text: "Смета" });
+    expect(unnamed.client.sendMessage.mock.calls[0]!.at(2)).toMatchObject({ text: "Смета\n\n— из Telegram «Клиент Альфа»" });
   });
 
   it("does not write from a wake-up, a background task's result or a delegated child", async () => {

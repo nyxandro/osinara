@@ -10,6 +10,8 @@
  *   message read or answered is checked to be in the call's own chat: a number from another chat is refused.
  * - A write is never repeated. Each one's outcome is kept on the link: when something was delivered and the code of
  *   the last refusal; a refusal because the bot is not in the chat marks the chat, a delivered write clears the mark.
+ *   Recording it may fail; the caller still hears what happened to the write.
+ * - Reading asks Bitrix whether the bot is still in the chat: an open chat stays readable to a bot taken out of it.
  * - A folder goes as zip parts one after another; the first failure stops the rest. Files are deleted only after
  *   every part is in the chat, and only the files that were packed. A message may delete a folder once it is in the
  *   chat — the summary that closes a daily archive — and only the files that were there before it went.
@@ -30,8 +32,9 @@ import { AppError, isAppError } from "../host/tools.js";
 import { ARCHIVE_PART_MAX_BYTES, archivePartName, planArchiveParts, safeFileName, zipArchive } from "./bitrix24-archive.js";
 import { errorText } from "./bitrix24-capture.js";
 import type { ChatTarget } from "./bitrix24-chat-access.js";
-import { type Bitrix24Client, bitrix24Client } from "./bitrix24-client.js";
+import { type Bitrix24Client, bitrix24Client, botIsMember } from "./bitrix24-client.js";
 import { botOf, webhookOf } from "./bitrix24-credentials.js";
+import { botNotInChat } from "./bitrix24-errors.js";
 import { bitrix24LinkRepository } from "./bitrix24-link-repository.js";
 import { BITRIX24_DECLARATION } from "./connector.js";
 import { BITRIX24_READ_LIMIT_MAX, BITRIX24_TEXT_MAX_LENGTH } from "./tools/bitrix24-chat-input.js";
@@ -44,7 +47,7 @@ const WORKSPACE_PATH_REFUSALS = new Set(["AGENT_WORKSPACE_FILE_NOT_FOUND", "AGEN
 type FileContext = Parameters<typeof removeCallerFiles>[0];
 
 interface Dependencies {
-  client: Pick<Bitrix24Client, "messageContext" | "sendMessage" | "uploadFile">;
+  client: Pick<Bitrix24Client, "chat" | "messageContext" | "sendMessage" | "uploadFile">;
   files: {
     list: typeof listCallerFolder;
     read: typeof readCallerFile;
@@ -81,18 +84,42 @@ function pathInvalid(path: string, cause?: unknown): AppError {
   });
 }
 
-function partial(sent: readonly { messageId: number }[], failedPart: number, parts: number, target: ChatTarget, error: AppError): AppError {
+/** Parts already in the chat are never sent again, so any failure of a later one, even a defect, is told as this. */
+function partial(sent: readonly { messageId: number }[], failedPart: number, parts: number, target: ChatTarget, error: unknown): AppError {
   const done = sent.length === 1 ? "ушла часть 1" : `ушли части 1–${sent.length}`;
   const numbers = sent.map((part) => part.messageId).join(", ");
+  const reason = isAppError(error) ? errorText(error) : "внутренняя ошибка при подготовке части.";
   return new AppError(
     "AGENT_BITRIX24_UPLOAD_PARTIAL",
-    `В чат Битрикс24 «${target.chat.title}» ${done} из ${parts} (сообщения ${numbers}); часть ${failedPart} не загружена: ${errorText(error)} Папка не удалена.`,
-    { cause: error, details: { failedPart, parts }, isExpectedRefusal: true },
+    `В чат Битрикс24 «${target.chat.title}» ${done} из ${parts} (сообщения ${numbers}); часть ${failedPart} не загружена: ${reason} Папка не удалена.`,
+    // A defect is not an expected refusal: the core logs it as an error with its cause.
+    { cause: error instanceof Error ? error : undefined, details: { failedPart, parts }, isExpectedRefusal: isAppError(error) },
   );
 }
 
 export function createChatActions(dependencies: Dependencies) {
   const { client, files, linkRepository } = dependencies;
+
+  /**
+   * Records what came of a write on the link and the chat. The write's own outcome is what the caller hears: a
+   * failure here is logged and never turns a delivered message into a failed one, or replaces Bitrix's refusal.
+   */
+  async function bookkeep(target: ChatTarget, record: () => Promise<void>): Promise<void> {
+    try {
+      await record();
+    } catch (error) {
+      log.error("AGENT_BITRIX24_WRITE_BOOKKEEPING_FAILED", {
+        errorCode: isAppError(error) ? error.code : "unexpected",
+        errorMessage: error instanceof Error ? error.message : String(error),
+        linked: target.link !== null,
+      });
+    }
+  }
+
+  /** The chat's mark that the bot is not in it, set or cleared to match what Bitrix just said. */
+  async function markBot(target: ChatTarget, missing: boolean): Promise<void> {
+    if ((target.chat.botMissingSince !== null) !== missing) await linkRepository.setBotMissing(target.chat.id, missing);
+  }
 
   /** One write to Bitrix and its outcome on the link and the chat; the write itself is never repeated. */
   async function written<T>(target: ChatTarget, write: () => Promise<T>): Promise<T> {
@@ -101,14 +128,39 @@ export function createChatActions(dependencies: Dependencies) {
       result = await write();
     } catch (error) {
       if (isAppError(error) && error.code.startsWith("AGENT_BITRIX24_")) {
-        if (target.link !== null) await linkRepository.recordWrite(target.link.id, { delivered: false, errorCode: error.code });
-        if (error.code === "AGENT_BITRIX24_BOT_NOT_IN_CHAT") await linkRepository.setBotMissing(target.chat.id, true);
+        await bookkeep(target, async () => {
+          if (target.link !== null) await linkRepository.recordWrite(target.link.id, { delivered: false, errorCode: error.code });
+          if (error.code === "AGENT_BITRIX24_BOT_NOT_IN_CHAT") await linkRepository.setBotMissing(target.chat.id, true);
+        });
       }
       throw error;
     }
-    if (target.link !== null) await linkRepository.recordWrite(target.link.id, { delivered: true, errorCode: null });
-    if (target.chat.botMissingSince !== null) await linkRepository.setBotMissing(target.chat.id, false);
+    await bookkeep(target, async () => {
+      if (target.link !== null) await linkRepository.recordWrite(target.link.id, { delivered: true, errorCode: null });
+      await markBot(target, false);
+    });
     return result;
+  }
+
+  /**
+   * Bitrix lets a bot read an open chat it is not in and tells nobody when the bot is removed, so reading asks
+   * first: once the company takes the bot out, the chat is no longer read.
+   */
+  async function requireBotInChat(target: ChatTarget): Promise<void> {
+    let role: string;
+    try {
+      ({ role } = await client.chat(webhookOf(target.connection), botOf(target.connection), {
+        dialogId: target.chat.dialogId, title: target.chat.title,
+      }));
+    } catch (error) {
+      if (isAppError(error) && error.code === "AGENT_BITRIX24_BOT_NOT_IN_CHAT") await markBot(target, true);
+      throw error;
+    }
+    if (!botIsMember(role)) {
+      await markBot(target, true);
+      throw botNotInChat(target.chat.title, { botRole: role, method: "imbot.v2.Chat.get" });
+    }
+    await markBot(target, false);
   }
 
   async function context(target: ChatTarget, messageId: number, range: number) {
@@ -159,17 +211,17 @@ export function createChatActions(dependencies: Dependencies) {
     const parts = planArchiveParts(folder.files, dependencies.partMaxBytes);
     const sent: { messageId: number; name: string }[] = [];
     for (const [index, part] of parts.entries()) {
-      const entries = [];
-      for (const entry of part) {
-        const { bytes } = await files.read(ctx, folder.scope, entry.path);
-        entries.push({ bytes, modifiedAt: entry.updatedAt, name: posix.relative(folder.path, entry.path) });
-      }
       const name = archivePartName(folder.name, index + 1, parts.length);
       try {
+        const entries = [];
+        for (const entry of part) {
+          const { bytes } = await files.read(ctx, folder.scope, entry.path);
+          entries.push({ bytes, modifiedAt: entry.updatedAt, name: posix.relative(folder.path, entry.path) });
+        }
         const { messageId } = await upload(target, { content: zipArchive(entries), message: index === 0 ? caption.first : caption.rest, name });
         sent.push({ messageId, name });
       } catch (error) {
-        if (index === 0 || !isAppError(error)) throw error;
+        if (index === 0) throw error;
         throw partial(sent, index + 1, parts.length, target, error);
       }
     }
@@ -206,6 +258,7 @@ export function createChatActions(dependencies: Dependencies) {
       if (center === 0) {
         return { chatTitle: target.chat.title, messages: [], nextBefore: null, note: "The bot has seen no message in this chat since it was added." };
       }
+      await requireBotInChat(target);
       const limit = input.limit ?? BITRIX24_READ_LIMIT_MAX;
       const answer = await context(target, center, limit);
       const page = answer.messages

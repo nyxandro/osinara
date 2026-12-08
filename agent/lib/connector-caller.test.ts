@@ -8,6 +8,7 @@ vi.mock("./guests/guest-policy.js", () => ({
 }));
 
 const { connectorCaller, privateChatCaller } = await import("./connector-caller.js");
+const { guestPolicyFor } = await import("./guests/guest-policy.js");
 
 const FAMILY = "00000000-0000-4000-8000-000000000001";
 const USER = "00000000-0000-4000-8000-000000000002";
@@ -62,11 +63,15 @@ describe("connectorCaller", () => {
     });
   });
 
-  it("names a family member and a guest apart from the owner", async () => {
+  it("names a family member and a guest apart from the owner, and reads no guest policy for the owner", async () => {
     const member = withAttributes(PRIVATE_OWNER, { role: "member" });
     await expect(connectorCaller(ctx(member))).resolves.toMatchObject({ role: "member", zone: "private" });
+    // A guest is a member of their own family of one.
     guestPolicy.value = { familyId: FAMILY, policy: { disabledTools: [] } };
-    await expect(connectorCaller(ctx(PRIVATE_OWNER))).resolves.toMatchObject({ role: "guest", zone: "private" });
+    await expect(connectorCaller(ctx(member))).resolves.toMatchObject({ role: "guest", zone: "private" });
+    vi.mocked(guestPolicyFor).mockClear();
+    await expect(connectorCaller(ctx(PRIVATE_OWNER))).resolves.toMatchObject({ role: "owner" });
+    expect(guestPolicyFor).not.toHaveBeenCalled();
   });
 
   it("gives a family group with its group and no personal workspace owner", async () => {
@@ -148,9 +153,9 @@ describe("privateChatCaller", () => {
     });
   });
 
-  it("names a guest apart from the owner of a family", async () => {
+  it("names a guest apart from a member of a family", async () => {
     guestPolicy.value = { familyId: FAMILY, policy: {} };
 
-    await expect(privateChatCaller({ familyId: FAMILY, role: "owner", userId: USER }, "42")).resolves.toMatchObject({ role: "guest" });
+    await expect(privateChatCaller({ familyId: FAMILY, role: "member", userId: USER }, "42")).resolves.toMatchObject({ role: "guest" });
   });
 });

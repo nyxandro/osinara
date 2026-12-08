@@ -9,7 +9,7 @@
  * - `transportFailure`: a call that got no usable answer.
  * - `responseInvalid`: an answer without the fields the connector reads.
  * - `redactSecrets`: a text with every secret replaced.
- * - `withoutSecrets`: an error chain with the webhook address, the tokens and download addresses cut out.
+ * - `withoutSecrets`: an error chain with the webhook address and the tokens cut out.
  *
  * Key constructs:
  * - A call that is not safe to repeat (a message, a file) and got no clear answer may have happened:
@@ -25,7 +25,7 @@ export interface Bitrix24Call {
   readonly method: string;
   /** Repeating it changes nothing (reading, or a registration Bitrix returns again by its code). */
   readonly safeToRepeat: boolean;
-  /** Strings that must never leave the client: the webhook and bot tokens, one-time download addresses. */
+  /** Strings that must never leave the client: the webhook and bot tokens. */
   readonly secrets: readonly string[];
 }
 
@@ -97,6 +97,14 @@ export function bitrixRefusal(call: Bitrix24Call, status: number, error: string,
     );
   }
   if (WEBHOOK_ERRORS.has(error)) return webhookInvalid(details);
+  if (error === "BOT_CODE_ALREADY_TAKEN") {
+    return refusal(
+      "AGENT_BITRIX24_BOT_CODE_TAKEN",
+      `На портале Битрикс24 уже есть бот «${AGENT_DISPLAY_NAME}», созданный другим вебхуком, — этот вебхук не может им управлять. `
+        + "Пришлите прежний вебхук, если он ещё действует, или попросите администратора портала удалить старого бота и пришлите вебхук снова.",
+      details,
+    );
+  }
   if (BOT_ERRORS.has(error)) {
     return refusal(
       "AGENT_BITRIX24_BOT_MISSING",

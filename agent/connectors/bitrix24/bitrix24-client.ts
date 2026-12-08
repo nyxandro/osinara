@@ -5,6 +5,7 @@
  * - `Bitrix24Webhook`, `Bitrix24Bot`: an opened webhook and bot, built where a call is made, never stored open.
  * - `Bitrix24ChatRef`: a chat as a call names it: its `chatNNN` and the title errors show.
  * - `Bitrix24Event`, `Bitrix24ContextMessage`: what the calls return.
+ * - `botIsMember`: whether the role `Chat.get` returns means the bot is in the chat.
  * - `createBitrix24Client`: the calls over an injected `fetch` and clock.
  * - `bitrix24Client`: the process's one client, so polling and tools share one pace per portal.
  *
@@ -31,8 +32,6 @@ const PORTAL_CALL_INTERVAL_MS = 500;
 const CALL_TIMEOUT_MS = 30_000;
 // A 50 MB archive part travels as base64, about 67 MB, in one request.
 const UPLOAD_TIMEOUT_MS = 300_000;
-const DOWNLOAD_TIMEOUT_MS = 120_000;
-const MEGABYTE = 1024 * 1024;
 
 const log = connectorLog(BITRIX24_DECLARATION.name);
 
@@ -50,6 +49,14 @@ export interface Bitrix24Bot {
 export interface Bitrix24ChatRef {
   readonly dialogId: string;
   readonly title: string;
+}
+
+// The bot's own role in a chat it belongs to; `guest` is a bot that only sees an open chat from outside.
+const MEMBER_ROLES = new Set(["manager", "member", "owner"]);
+
+/** Whether `Chat.get`'s role means the bot is in the chat: Bitrix shows open chats to a bot that is not. */
+export function botIsMember(role: string): boolean {
+  return MEMBER_ROLES.has(role);
 }
 
 interface ClientDependencies {
@@ -194,39 +201,6 @@ export function createBitrix24Client(dependencies: ClientDependencies) {
     return value.data.result;
   }
 
-  async function download(webhook: Bitrix24Webhook, bot: Bitrix24Bot, address: string, maxBytes: number): Promise<Buffer> {
-    const context: Bitrix24Call = {
-      method: "imbot.v2.File.download:content",
-      safeToRepeat: true,
-      secrets: [...webhookSecrets(webhook), bot.token, address],
-    };
-    const started = dependencies.now();
-    const tooLarge = () => new AppError(
-      "AGENT_BITRIX24_FILE_TOO_LARGE",
-      `Файл из Битрикс24 больше ${Math.floor(maxBytes / MEGABYTE)} МБ — агент его не скачивает.`,
-      { details: { maxBytes }, isExpectedRefusal: true },
-    );
-    try {
-      const response = await dependencies.fetch(address, { method: "GET", signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const declared = Number(response.headers.get("content-length") ?? Number.NaN);
-      if (Number.isFinite(declared) && declared > maxBytes) throw tooLarge();
-      // A missing or wrong length is not trusted: reading stops as soon as the limit is passed.
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      if (response.body === null) return Buffer.alloc(0);
-      for await (const chunk of response.body) {
-        size += chunk.byteLength;
-        // Leaving the loop cancels the stream, so the rest of the file is not downloaded.
-        if (size > maxBytes) throw tooLarge();
-        chunks.push(chunk);
-      }
-      return Buffer.concat(chunks);
-    } catch (error) {
-      throw failed(context, started, error instanceof AppError ? error : transportFailure(context, null, error));
-    }
-  }
-
   return {
     async registerBot(webhook: Bitrix24Webhook, bot: { code: string; name: string; token: string; type: "supervisor" }) {
       const registered = await call(webhook, "imbot.v2.Bot.register", {
@@ -244,9 +218,6 @@ export function createBitrix24Client(dependencies: ClientDependencies) {
       return await call(webhook, "scope", {}, z.array(z.string()), { safeToRepeat: true });
     },
 
-    async revision(webhook: Bitrix24Webhook): Promise<{ rest: number }> {
-      return await call(webhook, "imbot.v2.Revision.get", {}, z.object({ rest: z.number().int() }), { safeToRepeat: true });
-    },
 
     /** Events from `offset`; passing an offset confirms and deletes the events before it. */
     async events(webhook: Bitrix24Webhook, bot: Bitrix24Bot, page: { limit: number; offset: number }) {
@@ -284,20 +255,6 @@ export function createBitrix24Client(dependencies: ClientDependencies) {
       return await call(webhook, "imbot.v2.Chat.Message.getContext", { messageId: request.messageId, range: request.range }, CONTEXT, {
         bot, chat: request.chat, safeToRepeat: true,
       });
-    },
-
-    /** A file's bytes through the one-time address Bitrix gives for it. */
-    async downloadFile(webhook: Bitrix24Webhook, bot: Bitrix24Bot, request: { fileId: number; maxBytes: number }): Promise<Buffer> {
-      // Bitrix gives the address on the portal itself; any other host is not followed, so an answer cannot
-      // send the server to an address of its choosing.
-      const onPortal = z.url().refine((address) => {
-        const url = new URL(address);
-        return url.protocol === "https:" && url.host === webhook.host;
-      });
-      const link = await call(webhook, "imbot.v2.File.download", { fileId: request.fileId }, z.object({ downloadUrl: onPortal }), {
-        bot, safeToRepeat: true,
-      });
-      return await download(webhook, bot, link.downloadUrl, request.maxBytes);
     },
   };
 }

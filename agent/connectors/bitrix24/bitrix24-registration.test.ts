@@ -5,8 +5,9 @@
  * - A webhook with only `imbot` registers a supervisor bot whose token was stored before the call.
  * - A second delivery of the same message changes nothing and calls nobody.
  * - A wider or a refused webhook keeps nothing; a silent portal keeps the webhook for a retry with the same token.
- * - A webhook refused at registration is marked, and a retry asks for a new one.
- * - Disconnecting removes everything here even when Bitrix keeps the bot, and says so.
+ * - A webhook refused at registration is marked, and a retry asks for a new one; so is a bot code another application holds.
+ * - An unchecked webhook never replaces a working connection.
+ * - Disconnecting removes everything here even when Bitrix keeps the bot, and says so; an unconfirmed bot is unknown.
  * - Anything but Bitrix's answer is a defect and propagates.
  */
 import { randomBytes } from "node:crypto";
@@ -153,6 +154,28 @@ describe("bitrix24 registration", () => {
     await expect(registration.retry(FAMILY)).resolves.toEqual({ kind: "active", portal: "example.bitrix24.ru" });
   });
 
+  it("keeps a working connection untouched when the portal does not answer the check of a new webhook", async () => {
+    const { client, registration, repository, row } = setup();
+    await accept(registration);
+    client.scopes.mockRejectedValueOnce(bitrixError("AGENT_BITRIX24_PORTAL_UNAVAILABLE"));
+
+    // An unchecked webhook may carry more rights than imbot: it must not replace the one that works.
+    await expect(accept(registration, "42:9", { ...WEBHOOK, token: "otherwebhook0123" })).resolves.toMatchObject({
+      activePortal: "example.bitrix24.ru", error: { code: "AGENT_BITRIX24_PORTAL_UNAVAILABLE" }, kind: "unchecked",
+    });
+    expect(repository.beginRegistration).toHaveBeenCalledTimes(1);
+    expect(row()).toMatchObject({ botId: 456, status: "active", webhookMessage: "42:7" });
+    expect(openConnectorSecret("bitrix24", row()!.webhookToken)).toBe(WEBHOOK.token);
+  });
+
+  it("marks a webhook whose bot code another application holds, instead of waiting for the portal", async () => {
+    const { client, registration, row } = setup();
+    client.registerBot.mockRejectedValueOnce(bitrixError("AGENT_BITRIX24_BOT_CODE_TAKEN"));
+
+    await expect(accept(registration)).resolves.toMatchObject({ error: { code: "AGENT_BITRIX24_BOT_CODE_TAKEN" }, kind: "refused" });
+    expect(row()).toMatchObject({ status: "rejected" });
+  });
+
   it("marks a webhook refused at registration and asks for a new one", async () => {
     const { client, registration, row } = setup();
     client.registerBot.mockRejectedValueOnce(bitrixError("AGENT_BITRIX24_WEBHOOK_INVALID"));
@@ -192,5 +215,15 @@ describe("bitrix24 registration", () => {
     expect(gone.client.unregisterBot).toHaveBeenCalledWith(WEBHOOK, { id: 456, token: expect.stringMatching(/^[0-9a-f]{40}$/u) });
 
     await expect(gone.registration.disconnect(FAMILY)).resolves.toBeNull();
+  });
+
+  it("does not claim the bot is gone when its registration was never confirmed", async () => {
+    const { client, registration, row } = setup();
+    client.scopes.mockRejectedValueOnce(bitrixError("AGENT_BITRIX24_PORTAL_UNAVAILABLE"));
+    await accept(registration);
+
+    await expect(registration.disconnect(FAMILY)).resolves.toMatchObject({ botLeft: { code: "AGENT_BITRIX24_BOT_STATE_UNKNOWN" } });
+    expect(client.unregisterBot).not.toHaveBeenCalled();
+    expect(row()).toBeNull();
   });
 });

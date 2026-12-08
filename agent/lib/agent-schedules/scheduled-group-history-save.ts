@@ -5,7 +5,8 @@
  * - `ScheduledGroupHistoryAttachment`: the journal's attachment of one message.
  * - `ScheduledGroupHistorySaveDetails`: what the snapshot leaves out of a message: topic and attachment.
  * - `ScheduledGroupHistorySaveWindow`: the run's stored snapshot plus those details.
- * - `saveScheduledGroupHistory`: writes `files/` first and `chat.txt` last, and reports what was saved.
+ * - `saveScheduledGroupHistory`: writes `files/` first and `chat.txt` last, and reports what was saved; a
+ *   window without messages writes nothing, so a quiet day leaves no folder the run cannot remove.
  *
  * Key constructs:
  * - Text comes from the run's frozen snapshot, so the file holds what the model would read.
@@ -165,6 +166,13 @@ export async function saveScheduledGroupHistory(folder: string, dependencies: Sa
       "AGENT_SCHEDULE_HISTORY_SNAPSHOT_INVALID",
       "Снимок истории группы повреждён: в нём не хватает сообщений",
     );
+  }
+
+  if (entries.length === 0) {
+    return {
+      characters: 0, chatFile: null, filesSaved: 0, filesSkipped: 0, messages: 0, skippedFiles: [],
+      windowEnd: window.windowEnd, windowStart: window.windowStart,
+    };
   }
 
   const messages = [];

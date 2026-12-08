@@ -73,7 +73,12 @@ export type Queryable = Pick<PoolClient, "query">;
 export function storedInteger(value: string, field: string): number {
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed)) {
-    throw new AppError("AGENT_BITRIX24_STORED_VALUE_INVALID", `Сохранённое значение ${field} подключения Битрикс24 повреждено`);
+    // A defect, not a refusal: the core logs it with the field, and the person gets plain words and the code.
+    throw new AppError(
+      "AGENT_BITRIX24_STORED_VALUE_INVALID",
+      "Данные подключения Битрикс24 в базе повреждены. Это внутренняя ошибка Осинары — передайте её код разработчику.",
+      { details: { field } },
+    );
   }
   return parsed;
 }

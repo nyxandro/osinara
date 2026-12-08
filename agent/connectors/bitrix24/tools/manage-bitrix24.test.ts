@@ -123,6 +123,19 @@ describe("manage_bitrix24", () => {
     await expect(run("disconnect")).rejects.toMatchObject({ code: "AGENT_BITRIX24_NOT_CONNECTED" });
   });
 
+  it("does not claim the bot stayed or left when its registration was never confirmed", async () => {
+    const { registration, run } = setup();
+    registration.disconnect.mockResolvedValueOnce({
+      botLeft: new AppError("AGENT_BITRIX24_BOT_STATE_UNKNOWN", "Портал не подтвердил регистрацию бота."),
+      portal: "example.bitrix24.ru",
+    });
+
+    const result = await run("disconnect") as { botRemovedInBitrix: unknown; note: string };
+    expect(result.botRemovedInBitrix).toBeNull();
+    expect(result.note).toContain("AGENT_BITRIX24_BOT_STATE_UNKNOWN");
+    expect(result.note).not.toContain("остался");
+  });
+
   it("waits for the button to link a group, not to narrow or unlink", () => {
     const { approval } = setup();
 

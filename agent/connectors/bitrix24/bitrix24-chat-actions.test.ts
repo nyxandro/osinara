@@ -8,6 +8,8 @@
  * - Reading goes back page by page from the last message the bot saw, says when nothing earlier is visible, and
  *   refuses a message of another chat; so does answering one.
  * - A refusal because the bot is not in the chat marks the chat; a text over Bitrix's limit is refused unsent.
+ * - Reading asks Bitrix whether the bot is still in the chat: a bot taken out of an open chat reads no more.
+ * - A delivered write stays delivered when recording it fails; a part that cannot be read still says which went.
  * - A message that closes a daily archive deletes the folder once it is in the chat, and only the files that were
  *   there before it went; a wrong path refuses the message unsent, a refused message keeps the folder.
  */
@@ -40,6 +42,9 @@ function message(id: number, chatId = 5, text = `сообщение ${id}`): Bit
 function setup() {
   const uploads: { message: string; name: string; entries: string[] }[] = [];
   const client = {
+    chat: vi.fn(async (): Promise<{ dialogId: string; id: number; name: string; role: string; type: string }> => ({
+      dialogId: "chat5", id: 5, name: "Проект Альфа", role: "member", type: "chat",
+    })),
     messageContext: vi.fn(async (_webhook: unknown, _bot: unknown, request: { messageId: number; range: number }) => {
       const ids = Array.from({ length: 2 * request.range + 1 }, (_, index) => request.messageId - request.range + index).filter((id) => id > 60);
       return { hasNextPage: false, hasPrevPage: ids[0]! > 61, messages: ids.map((id) => message(id)), users: [{ bot: false, id: 7, name: "Мария" }] };
@@ -100,6 +105,27 @@ describe("sending a folder", () => {
     expect(linkRepository.recordWrite).toHaveBeenLastCalledWith("link-1", { delivered: false, errorCode: "AGENT_BITRIX24_STORAGE_FULL" });
   });
 
+  it("says which parts went when a later part cannot be read, whatever the failure", async () => {
+    for (const failure of [
+      new AppError("AGENT_WORKSPACE_FILE_NOT_FOUND", "Файл не найден в выбранном workspace", { isExpectedRefusal: true }),
+      new Error("EIO: i/o error, read"),
+    ]) {
+      const { client, files, upload } = setup();
+      files.read.mockImplementation(async (_ctx: unknown, _scope: unknown, path: string) => {
+        if (path.endsWith("2-b.jpg")) throw failure;
+        return { bytes: Buffer.from(`содержимое ${path}`), file: { byteSize: 10, path } as never, workspaceId: "workspace-1" };
+      });
+
+      const error = await upload({ path: "archive/2026-12-07", removeAfterUpload: true }).catch((caught: unknown) => caught);
+
+      expect(error).toMatchObject({ code: "AGENT_BITRIX24_UPLOAD_PARTIAL" });
+      expect((error as Error).message).toContain("ушли части 1–2 из 3 (сообщения 901, 902); часть 3 не загружена");
+      expect((error as Error).cause).toBe(failure);
+      expect(client.uploadFile).toHaveBeenCalledTimes(2);
+      expect(files.remove).not.toHaveBeenCalled();
+    }
+  });
+
   it("sends a file as it is and refuses a path that is neither a file nor a folder", async () => {
     const { upload, uploads, client } = setup();
     client.uploadFile.mockImplementationOnce(async () => ({ fileId: 1, messageId: 905 }));
@@ -123,6 +149,24 @@ describe("reading the chat", () => {
     const earlier = await actions.read(TARGET, { before: 70, limit: 20 });
     expect(earlier.messages.map((entry) => entry.id)).toEqual(Array.from({ length: 9 }, (_, index) => 61 + index));
     expect(earlier).toMatchObject({ nextBefore: null, note: expect.stringContaining("hides its history") });
+  });
+
+  it("stops reading a chat the bot was taken out of, and marks it; reads again once the bot is back", async () => {
+    // Bitrix lets a bot read an open chat it is not in, and says nothing when the bot is removed.
+    const { actions, client, linkRepository } = setup();
+    client.chat.mockResolvedValueOnce({ dialogId: "chat5", id: 5, name: "Проект Альфа", role: "guest", type: "open" });
+
+    await expect(actions.read(TARGET, {})).rejects.toMatchObject({ code: "AGENT_BITRIX24_BOT_NOT_IN_CHAT" });
+    expect(client.messageContext).not.toHaveBeenCalled();
+    expect(linkRepository.setBotMissing).toHaveBeenCalledWith("id-chat5", true);
+
+    client.chat.mockRejectedValueOnce(new AppError("AGENT_BITRIX24_BOT_NOT_IN_CHAT", "Бота «Осинара» нет в чате.", { isExpectedRefusal: true }));
+    await expect(actions.read(TARGET, {})).rejects.toMatchObject({ code: "AGENT_BITRIX24_BOT_NOT_IN_CHAT" });
+    expect(linkRepository.setBotMissing).toHaveBeenCalledTimes(2);
+
+    const page = await actions.read({ ...TARGET, chat: { ...TARGET.chat, botMissingSince: new Date(0) } }, { limit: 5 });
+    expect(page.messages).toHaveLength(5);
+    expect(linkRepository.setBotMissing).toHaveBeenLastCalledWith("id-chat5", false);
   });
 
   it("refuses a message of another chat, to read or to answer", async () => {
@@ -175,6 +219,13 @@ describe("sending a message", () => {
       .resolves.toEqual({ chatTitle: "Проект Альфа", messageId: 901 });
     expect(client.sendMessage.mock.calls[0]!.at(2)).toMatchObject({ replyId: 110 });
     expect(linkRepository.setBotMissing).toHaveBeenCalledWith("id-chat5", false);
+  });
+
+  it("keeps a delivered message delivered when its bookkeeping fails", async () => {
+    const { actions, linkRepository } = setup();
+    linkRepository.recordWrite.mockRejectedValueOnce(new Error("connection terminated"));
+
+    await expect(actions.send(TARGET, { text: "Итоги" }, SIGNATURE)).resolves.toEqual({ chatTitle: "Проект Альфа", messageId: 901 });
   });
 
   it("closes a daily archive: deletes the folder after the summary, and only what was there before it went", async () => {

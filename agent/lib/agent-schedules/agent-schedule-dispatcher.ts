@@ -21,6 +21,7 @@ import { sessionRepository, type PreparedSession } from "../sessions/session-rep
 import { isDatabaseUnavailable, recoverDatabaseBookkeeping } from "../database-recovery.js";
 import { EMPTY_DELIVERY_MARKER } from "../../runtime/turn/step-history.js";
 import { localScheduledTime } from "../scheduling/local-time.js";
+import { addLocalDays, instantToLocal } from "../scheduling/wall-clock.js";
 import { conversationWakeupRepository } from "../conversation-wakeups/conversation-wakeup-repository.js";
 
 interface AgentScheduleDispatcherRepository {
@@ -64,6 +65,19 @@ function baseContinuationToken(job: ClaimedAgentSchedule): string {
   });
 }
 
+/**
+ * Where a run's history window starts: the run's wall clock in its zone, that many calendar days back — the
+ * same arithmetic as the snapshot's `window_start`. A run that names its files by the day needs it.
+ */
+function historyWindowLines(job: ClaimedAgentSchedule): string[] {
+  if (job.historyWindowDays === null) return [];
+  const start = addLocalDays(instantToLocal(new Date(job.nextRunAt), job.timezone), -job.historyWindowDays);
+  return [
+    `history_window_start_local: ${start.replace("T", " ")} ${job.timezone}`,
+    "The group history of this run covers history_window_start_local up to scheduled_for_local.",
+  ];
+}
+
 function scheduledRunPrompt(job: ClaimedAgentSchedule): string {
   // The model still receives a normal user message, but delivery handlers suppress progress.
   return [
@@ -79,6 +93,7 @@ function scheduledRunPrompt(job: ClaimedAgentSchedule): string {
     `scheduled_for: ${job.nextRunAt}`,
     `scheduled_for_local: ${localScheduledTime(job.nextRunAt, job.timezone)}`,
     `timezone: ${job.timezone}`,
+    ...historyWindowLines(job),
     `completed_runs: ${job.completedRuns}`,
     `execution_number: ${job.completedRuns + 1}`,
     `max_runs: ${job.maxRuns === null ? "unlimited" : job.maxRuns}`,
