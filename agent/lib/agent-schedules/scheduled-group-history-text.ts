@@ -85,7 +85,8 @@ function localMinuteFormatter(timeZone: string): (iso: string) => string {
 }
 
 function authorName(message: ScheduledGroupHistoryTextMessage): string {
-  const name = message.displayName?.trim() || null;
+  // A name is one line too: a line break in it would start a line that passes for another message.
+  const name = message.displayName?.replace(LINE_BREAK, " ").trim() || null;
   const handle = message.username ? `@${message.username}` : null;
   if (name !== null && handle !== null) return `${name} (${handle})`;
   return name ?? handle ?? ACTOR_LABELS[message.actor];

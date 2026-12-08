@@ -6,7 +6,7 @@
  * - A second delivery of the same message changes nothing and calls nobody.
  * - A wider or a refused webhook keeps nothing; a silent portal keeps the webhook for a retry with the same token.
  * - A webhook refused at registration is marked, and a retry asks for a new one; so is a bot code another application holds.
- * - An unchecked webhook never replaces a working connection.
+ * - A new webhook replaces a working connection only once the bot answers to it; an unchecked one never does.
  * - Disconnecting removes everything here even when Bitrix keeps the bot, and says so; an unconfirmed bot is unknown.
  * - Anything but Bitrix's answer is a defect and propagates.
  */
@@ -161,11 +161,50 @@ describe("bitrix24 registration", () => {
 
     // An unchecked webhook may carry more rights than imbot: it must not replace the one that works.
     await expect(accept(registration, "42:9", { ...WEBHOOK, token: "otherwebhook0123" })).resolves.toMatchObject({
-      activePortal: "example.bitrix24.ru", error: { code: "AGENT_BITRIX24_PORTAL_UNAVAILABLE" }, kind: "unchecked",
+      activePortal: "example.bitrix24.ru", error: { code: "AGENT_BITRIX24_PORTAL_UNAVAILABLE" }, kind: "kept",
     });
     expect(repository.beginRegistration).toHaveBeenCalledTimes(1);
     expect(row()).toMatchObject({ botId: 456, status: "active", webhookMessage: "42:7" });
     expect(openConnectorSecret("bitrix24", row()!.webhookToken)).toBe(WEBHOOK.token);
+  });
+
+  it("renews the webhook of a working portal only once the bot answers to it", async () => {
+    const { client, registration, row } = setup();
+    await accept(registration);
+    const botToken = openConnectorSecret("bitrix24", row()!.botToken);
+    const renewal = { ...WEBHOOK, token: "otherwebhook0123", userId: 7 };
+
+    for (const code of ["AGENT_BITRIX24_PORTAL_UNAVAILABLE", "AGENT_BITRIX24_BOT_CODE_TAKEN"]) {
+      client.registerBot.mockRejectedValueOnce(bitrixError(code));
+      await expect(accept(registration, `42:${code.length}`, renewal)).resolves.toMatchObject({
+        activePortal: "example.bitrix24.ru", error: { code }, kind: "kept",
+      });
+      expect(row()).toMatchObject({ botId: 456, status: "active", webhookMessage: "42:7" });
+      expect(openConnectorSecret("bitrix24", row()!.webhookToken)).toBe(WEBHOOK.token);
+    }
+
+    client.registerBot.mockImplementationOnce(async () => {
+      // The bot is asked with the new webhook and the stored token while the old webhook still works.
+      expect(openConnectorSecret("bitrix24", row()!.webhookToken)).toBe(WEBHOOK.token);
+      return { botId: 456 };
+    });
+    await expect(accept(registration, "42:20", renewal)).resolves.toEqual({
+      chatsToReAdd: [], kind: "connected", portal: "example.bitrix24.ru", renewed: true, replacedPortal: null,
+    });
+    expect(client.registerBot).toHaveBeenLastCalledWith(renewal, expect.objectContaining({ token: botToken }));
+    expect(row()).toMatchObject({ botId: 456, status: "active", webhookMessage: "42:20", webhookUserId: 7 });
+    expect(openConnectorSecret("bitrix24", row()!.webhookToken)).toBe("otherwebhook0123");
+  });
+
+  it("replaces a webhook that never worked even when the portal does not answer its check", async () => {
+    const { client, registration, row } = setup();
+    client.registerBot.mockRejectedValueOnce(bitrixError("AGENT_BITRIX24_WEBHOOK_INVALID"));
+    await accept(registration);
+    expect(row()).toMatchObject({ status: "rejected" });
+    client.scopes.mockRejectedValueOnce(bitrixError("AGENT_BITRIX24_PORTAL_UNAVAILABLE"));
+
+    await expect(accept(registration, "42:9", { ...WEBHOOK, token: "otherwebhook0123" })).resolves.toMatchObject({ kind: "pending" });
+    expect(row()).toMatchObject({ status: "registering", webhookMessage: "42:9" });
   });
 
   it("marks a webhook whose bot code another application holds, instead of waiting for the portal", async () => {
@@ -208,9 +247,19 @@ describe("bitrix24 registration", () => {
     });
     expect(kept.row()).toBeNull();
 
+    // A bot that answers to another key is still on the portal: its removal is not confirmed.
+    const foreign = setup();
+    await accept(foreign.registration);
+    foreign.client.unregisterBot.mockRejectedValueOnce(new AppError("AGENT_BITRIX24_BOT_MISSING", "Бота нет.", {
+      details: { bitrixError: "BOT_OWNERSHIP_ERROR" }, isExpectedRefusal: true,
+    }));
+    await expect(foreign.registration.disconnect(FAMILY)).resolves.toMatchObject({ botLeft: { code: "AGENT_BITRIX24_BOT_STATE_UNKNOWN" } });
+
     const gone = setup();
     await accept(gone.registration);
-    gone.client.unregisterBot.mockRejectedValueOnce(bitrixError("AGENT_BITRIX24_BOT_MISSING"));
+    gone.client.unregisterBot.mockRejectedValueOnce(new AppError("AGENT_BITRIX24_BOT_MISSING", "Бота нет.", {
+      details: { bitrixError: "BOT_NOT_FOUND" }, isExpectedRefusal: true,
+    }));
     await expect(gone.registration.disconnect(FAMILY)).resolves.toMatchObject({ botLeft: null });
     expect(gone.client.unregisterBot).toHaveBeenCalledWith(WEBHOOK, { id: 456, token: expect.stringMatching(/^[0-9a-f]{40}$/u) });
 

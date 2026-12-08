@@ -109,6 +109,7 @@ describe("sending a folder", () => {
     for (const failure of [
       new AppError("AGENT_WORKSPACE_FILE_NOT_FOUND", "Файл не найден в выбранном workspace", { isExpectedRefusal: true }),
       new Error("EIO: i/o error, read"),
+      new AppError("AGENT_WORKSPACE_ACCESS_DENIED", "Нет доступа к workspace"),
     ]) {
       const { client, files, upload } = setup();
       files.read.mockImplementation(async (_ctx: unknown, _scope: unknown, path: string) => {
@@ -118,12 +119,28 @@ describe("sending a folder", () => {
 
       const error = await upload({ path: "archive/2026-12-07", removeAfterUpload: true }).catch((caught: unknown) => caught);
 
-      expect(error).toMatchObject({ code: "AGENT_BITRIX24_UPLOAD_PARTIAL" });
+      // A defect is not an expected refusal, so it is logged as an error; the workspace's own refusal stays expected.
+      expect(error).toMatchObject({ code: "AGENT_BITRIX24_UPLOAD_PARTIAL", isExpectedRefusal: failure instanceof AppError && failure.isExpectedRefusal });
       expect((error as Error).message).toContain("ушли части 1–2 из 3 (сообщения 901, 902); часть 3 не загружена");
       expect((error as Error).cause).toBe(failure);
       expect(client.uploadFile).toHaveBeenCalledTimes(2);
       expect(files.remove).not.toHaveBeenCalled();
     }
+  });
+
+  it("says it is unknown whether a later part arrived, so nobody sends it again blindly", async () => {
+    const { client, files, upload } = setup();
+    client.uploadFile.mockImplementationOnce(async () => ({ fileId: 1, messageId: 901 }))
+      .mockImplementationOnce(async () => {
+        throw new AppError("AGENT_BITRIX24_OUTCOME_UNKNOWN", "Не удалось узнать, дошло ли до чата Битрикс24 «Проект Альфа».");
+      });
+
+    const error = await upload({ path: "archive/2026-12-07", removeAfterUpload: true }).catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({ code: "AGENT_BITRIX24_OUTCOME_UNKNOWN" });
+    expect((error as Error).message).toContain("ушла часть 1 из 3 (сообщения 901); неизвестно, дошла ли часть 2");
+    expect(client.uploadFile).toHaveBeenCalledTimes(2);
+    expect(files.remove).not.toHaveBeenCalled();
   });
 
   it("sends a file as it is and refuses a path that is neither a file nor a folder", async () => {
@@ -167,6 +184,16 @@ describe("reading the chat", () => {
     const page = await actions.read({ ...TARGET, chat: { ...TARGET.chat, botMissingSince: new Date(0) } }, { limit: 5 });
     expect(page.messages).toHaveLength(5);
     expect(linkRepository.setBotMissing).toHaveBeenLastCalledWith("id-chat5", false);
+  });
+
+  it("keeps Bitrix's answer about the bot when the mark cannot be stored", async () => {
+    const { actions, client, linkRepository } = setup();
+    linkRepository.setBotMissing.mockRejectedValue(new Error("connection terminated"));
+
+    client.chat.mockResolvedValueOnce({ dialogId: "chat5", id: 5, name: "Проект Альфа", role: "guest", type: "open" });
+    await expect(actions.read(TARGET, {})).rejects.toMatchObject({ code: "AGENT_BITRIX24_BOT_NOT_IN_CHAT" });
+    await expect(actions.read({ ...TARGET, chat: { ...TARGET.chat, botMissingSince: new Date(0) } }, { limit: 5 }))
+      .resolves.toMatchObject({ chatTitle: "Проект Альфа" });
   });
 
   it("refuses a message of another chat, to read or to answer", async () => {
@@ -221,11 +248,13 @@ describe("sending a message", () => {
     expect(linkRepository.setBotMissing).toHaveBeenCalledWith("id-chat5", false);
   });
 
-  it("keeps a delivered message delivered when its bookkeeping fails", async () => {
-    const { actions, linkRepository } = setup();
-    linkRepository.recordWrite.mockRejectedValueOnce(new Error("connection terminated"));
+  it("keeps a delivered message delivered, and Bitrix's refusal a refusal, when recording it fails", async () => {
+    const { actions, client, linkRepository } = setup();
+    linkRepository.recordWrite.mockRejectedValue(new Error("connection terminated"));
 
     await expect(actions.send(TARGET, { text: "Итоги" }, SIGNATURE)).resolves.toEqual({ chatTitle: "Проект Альфа", messageId: 901 });
+    client.sendMessage.mockRejectedValueOnce(new AppError("AGENT_BITRIX24_RATE_LIMITED", "Битрикс24 просит подождать.", { isExpectedRefusal: true }));
+    await expect(actions.send(TARGET, { text: "Итоги" }, SIGNATURE)).rejects.toMatchObject({ code: "AGENT_BITRIX24_RATE_LIMITED" });
   });
 
   it("closes a daily archive: deletes the folder after the summary, and only what was there before it went", async () => {

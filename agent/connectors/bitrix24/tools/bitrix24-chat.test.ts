@@ -199,6 +199,19 @@ describe("a call of bitrix24_chat", () => {
     const unnamed = setup({ names: { author: { displayName: "[]()@", username: null }, groupTitle: "Клиент Альфа" } });
     await unnamed.call({ action: "send", text: "Смета" });
     expect(unnamed.client.sendMessage.mock.calls[0]!.at(2)).toMatchObject({ text: "Смета\n\n— из Telegram «Клиент Альфа»" });
+
+    // A right-to-left override or a line break would make the line read as something else.
+    const hidden = setup({ names: { author: { displayName: "Иван\u202Eавреп\nМария", username: null }, groupTitle: "Клиент\u200BАльфа" } });
+    await hidden.call({ action: "send", text: "Смета" });
+    expect(hidden.client.sendMessage.mock.calls[0]!.at(2)).toMatchObject({ text: "Смета\n\n— по просьбе Иван авреп Мария из Telegram «Клиент Альфа»" });
+
+    const scheduled = setup({
+      caller: { ...GROUP, presence: "scenario", scenario: { kind: "schedule", runId: "run-1", scheduleId: "schedule-1", title: "Итоги [URL=x]дня[/URL]" } },
+    });
+    await scheduled.call({ action: "send", text: "Итоги" });
+    expect(scheduled.client.sendMessage.mock.calls[0]!.at(2)).toMatchObject({
+      text: "Итоги\n\n— автоматизация «Итоги URL=x дня /URL» из Telegram «Клиент Альфа»",
+    });
   });
 
   it("does not write from a wake-up, a background task's result or a delegated child", async () => {
@@ -206,6 +219,8 @@ describe("a call of bitrix24_chat", () => {
       { ...GROUP, presence: "scenario", scenario: { kind: "wakeup", runId: "run-1", scheduleId: "schedule-1", title: null } },
       { ...GROUP, presence: "scenario" },
       { ...GROUP, presence: "delegated" },
+      // A child the scheduled run delegated to carries the run's scenario, yet only reads.
+      { ...GROUP, presence: "delegated", scenario: { kind: "schedule", runId: "run-1", scheduleId: "schedule-1", title: "Итоги дня" } },
     ];
     for (const caller of callers) {
       const { call, client } = setup({ caller });

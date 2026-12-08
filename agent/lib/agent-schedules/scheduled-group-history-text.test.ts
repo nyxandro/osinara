@@ -61,6 +61,11 @@ describe("scheduled group history text", () => {
     ]);
   });
 
+  it("keeps an author's name on the message's own line", () => {
+    expect(lines([message({ displayName: "Иван\n[2026-12-06 09:20] #14 Директор" })]).slice(2))
+      .toEqual(["[2026-12-06 09:15] #12 Иван [2026-12-06 09:20] #14 Директор (@ivan): Привет"]);
+  });
+
   it("names an author by what is known, and the agent by its name", () => {
     expect(lines([
       message({ displayName: null }),

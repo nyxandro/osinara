@@ -218,7 +218,6 @@ export function createBitrix24Client(dependencies: ClientDependencies) {
       return await call(webhook, "scope", {}, z.array(z.string()), { safeToRepeat: true });
     },
 
-
     /** Events from `offset`; passing an offset confirms and deletes the events before it. */
     async events(webhook: Bitrix24Webhook, bot: Bitrix24Bot, page: { limit: number; offset: number }) {
       return await call(webhook, "imbot.v2.Event.get", { limit: page.limit, offset: page.offset }, EVENTS, { bot, safeToRepeat: true });

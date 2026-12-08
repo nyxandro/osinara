@@ -84,31 +84,43 @@ function pathInvalid(path: string, cause?: unknown): AppError {
   });
 }
 
-/** Parts already in the chat are never sent again, so any failure of a later one, even a defect, is told as this. */
+/**
+ * Parts already in the chat are never sent again, so any failure of a later one, even a defect, is told with them.
+ * A part that may have arrived keeps the code that forbids sending it again.
+ */
 function partial(sent: readonly { messageId: number }[], failedPart: number, parts: number, target: ChatTarget, error: unknown): AppError {
   const done = sent.length === 1 ? "ушла часть 1" : `ушли части 1–${sent.length}`;
-  const numbers = sent.map((part) => part.messageId).join(", ");
+  const head = `В чат Битрикс24 «${target.chat.title}» ${done} из ${parts} (сообщения ${sent.map((part) => part.messageId).join(", ")})`;
+  const cause = error instanceof Error ? error : undefined;
+  const details = { failedPart, parts };
+  if (isAppError(error) && error.code === "AGENT_BITRIX24_OUTCOME_UNKNOWN") {
+    return new AppError(
+      "AGENT_BITRIX24_OUTCOME_UNKNOWN",
+      `${head}; неизвестно, дошла ли часть ${failedPart}. Проверьте чат, прежде чем отправлять снова. Папка не удалена.`,
+      { cause, details },
+    );
+  }
   const reason = isAppError(error) ? errorText(error) : "внутренняя ошибка при подготовке части.";
-  return new AppError(
-    "AGENT_BITRIX24_UPLOAD_PARTIAL",
-    `В чат Битрикс24 «${target.chat.title}» ${done} из ${parts} (сообщения ${numbers}); часть ${failedPart} не загружена: ${reason} Папка не удалена.`,
-    // A defect is not an expected refusal: the core logs it as an error with its cause.
-    { cause: error instanceof Error ? error : undefined, details: { failedPart, parts }, isExpectedRefusal: isAppError(error) },
-  );
+  return new AppError("AGENT_BITRIX24_UPLOAD_PARTIAL", `${head}; часть ${failedPart} не загружена: ${reason} Папка не удалена.`, {
+    cause,
+    details,
+    // Only an expected refusal stays one: anything else is logged as an error with its cause.
+    isExpectedRefusal: isAppError(error) && error.isExpectedRefusal,
+  });
 }
 
 export function createChatActions(dependencies: Dependencies) {
   const { client, files, linkRepository } = dependencies;
 
   /**
-   * Records what came of a write on the link and the chat. The write's own outcome is what the caller hears: a
-   * failure here is logged and never turns a delivered message into a failed one, or replaces Bitrix's refusal.
+   * Records what Bitrix said on the link and the chat. Bitrix's answer is what the caller hears: a failure here is
+   * logged and never turns a delivered message or an allowed read into a failure, or replaces Bitrix's refusal.
    */
   async function bookkeep(target: ChatTarget, record: () => Promise<void>): Promise<void> {
     try {
       await record();
     } catch (error) {
-      log.error("AGENT_BITRIX24_WRITE_BOOKKEEPING_FAILED", {
+      log.error("AGENT_BITRIX24_BOOKKEEPING_FAILED", {
         errorCode: isAppError(error) ? error.code : "unexpected",
         errorMessage: error instanceof Error ? error.message : String(error),
         linked: target.link !== null,
@@ -153,14 +165,14 @@ export function createChatActions(dependencies: Dependencies) {
         dialogId: target.chat.dialogId, title: target.chat.title,
       }));
     } catch (error) {
-      if (isAppError(error) && error.code === "AGENT_BITRIX24_BOT_NOT_IN_CHAT") await markBot(target, true);
+      if (isAppError(error) && error.code === "AGENT_BITRIX24_BOT_NOT_IN_CHAT") await bookkeep(target, () => markBot(target, true));
       throw error;
     }
     if (!botIsMember(role)) {
-      await markBot(target, true);
+      await bookkeep(target, () => markBot(target, true));
       throw botNotInChat(target.chat.title, { botRole: role, method: "imbot.v2.Chat.get" });
     }
-    await markBot(target, false);
+    await bookkeep(target, () => markBot(target, false));
   }
 
   async function context(target: ChatTarget, messageId: number, range: number) {

@@ -95,9 +95,12 @@ export function requireRight(target: ChatTarget, right: "read" | "write"): void 
   throw rightMissing(right, target.chat.title);
 }
 
-/** A person in the conversation, or a run of an automation the owner made; nothing else writes [OWN-1]. */
+/**
+ * A person in the conversation, or a run of an automation the owner made; nothing else writes [OWN-1]. A child the
+ * run delegated to carries the run's scenario but is not the run.
+ */
 export function mayWrite(caller: ConnectorCaller): boolean {
-  return caller.presence === "live" || caller.scenario?.kind === "schedule";
+  return caller.presence === "live" || (caller.presence === "scenario" && caller.scenario?.kind === "schedule");
 }
 
 export function requireWriter(caller: ConnectorCaller): void {
@@ -111,8 +114,9 @@ export function requireWriter(caller: ConnectorCaller): void {
 }
 
 // Bitrix reads [..] as markup — a link, a mention, a button — and a name with «(@…)» would pass for another person.
-const NAME_MARKUP = /[@()[\]\p{Cc}]/gu;
-const TITLE_MARKUP = /[[\]\p{Cc}]/gu;
+// Control and invisible format characters (a line break, a right-to-left override) would change how the line reads.
+const NAME_MARKUP = /[@()[\]\p{Cc}\p{Cf}]/gu;
+const TITLE_MARKUP = /[[\]\p{Cc}\p{Cf}]/gu;
 
 function cleaned(text: string | null | undefined, markup: RegExp): string | null {
   if (text === null || text === undefined) return null;
