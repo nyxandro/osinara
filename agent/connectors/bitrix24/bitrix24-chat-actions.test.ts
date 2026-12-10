@@ -5,6 +5,7 @@
  * - A folder goes as numbered zip parts, the caption on the first; a failure stops the rest, keeps the folder and
  *   says which parts went. Files are deleted only after every part, and only those that were packed.
  * - A file goes as it is; a path that is neither is refused.
+ * - An unsigned write (an automation's) carries only what the model wrote: no caption is invented for a file.
  * - Reading goes back page by page from the last message the bot saw, says when nothing earlier is visible, and
  *   refuses a message of another chat; so does answering one.
  * - A refusal because the bot is not in the chat marks the chat; a text over Bitrix's limit is refused unsent.
@@ -33,14 +34,14 @@ const TARGET: ChatTarget = {
   link: { canRead: true, canWrite: true, chatId: "id-chat5", connectionId: "connection-1", familyId: "family-1", groupId: "group-1", id: "link-1", lastWriteAt: null, lastWriteErrorCode: null },
 };
 const FOLDER = ["archive/2026-12-07/chat.txt", "archive/2026-12-07/files/1-a.jpg", "archive/2026-12-07/files/2-b.jpg"];
-const SIGNATURE = "— автоматизация «Итоги дня» из Telegram «Клиент Альфа»";
+const SIGNATURE = "— по просьбе Иван Петров (@ivan) из Telegram «Клиент Альфа»";
 
 function message(id: number, chatId = 5, text = `сообщение ${id}`): Bitrix24ContextMessage {
   return { authorId: id === 100 ? 456 : 7, chatId, date: "2026-12-07T10:00:00+03:00", id, isSystem: false, params: [], text };
 }
 
 function setup() {
-  const uploads: { message: string; name: string; entries: string[] }[] = [];
+  const uploads: { message: string | undefined; name: string; entries: string[] }[] = [];
   const client = {
     chat: vi.fn(async (): Promise<{ dialogId: string; id: number; name: string; role: string; type: string }> => ({
       dialogId: "chat5", id: 5, name: "Проект Альфа", role: "member", type: "chat",
@@ -51,7 +52,7 @@ function setup() {
     }),
     sendMessage: vi.fn(async () => ({ messageId: 901 })),
     uploadFile: vi.fn(async (_webhook: unknown, _bot: unknown, file: { content: Buffer; message?: string; name: string }) => {
-      uploads.push({ entries: Object.keys(unzipSync(new Uint8Array(file.content))).sort(), message: file.message ?? "", name: file.name });
+      uploads.push({ entries: Object.keys(unzipSync(new Uint8Array(file.content))).sort(), message: file.message, name: file.name });
       return { fileId: uploads.length, messageId: 900 + uploads.length };
     }),
   };
@@ -69,8 +70,8 @@ function setup() {
   const linkRepository = { recordWrite: vi.fn(async () => undefined), setBotMissing: vi.fn(async () => undefined) };
   // One packed file per part: each costs 400 bytes plus its headers.
   const actions = createChatActions({ client, files, linkRepository, partMaxBytes: 700 });
-  const upload = (input: { path: string; removeAfterUpload?: boolean; text?: string }) =>
-    actions.upload({} as never, TARGET, { archivePrefix: "Клиент Альфа", scope: "group", ...input }, SIGNATURE);
+  const upload = (input: { path: string; removeAfterUpload?: boolean; text?: string }, signature: string | null = SIGNATURE) =>
+    actions.upload({} as never, TARGET, { archivePrefix: "Клиент Альфа", scope: "group", ...input }, signature);
   return { actions, client, files, linkRepository, upload, uploads };
 }
 
@@ -86,6 +87,22 @@ describe("sending a folder", () => {
     expect(uploads.map((part) => part.entries)).toEqual([["chat.txt"], ["files/1-a.jpg"], ["files/2-b.jpg"]]);
     expect(uploads.map((part) => part.message)).toEqual([`Архив за день\n\n${SIGNATURE}`, SIGNATURE, SIGNATURE]);
     expect(files.remove).toHaveBeenCalledWith({}, "group", FOLDER);
+  });
+
+  it("sends an unsigned folder with only its caption on the first part, and an unsigned file without one", async () => {
+    const { client, upload, uploads } = setup();
+
+    await upload({ path: "archive/2026-12-07", text: "Архив за день" }, null);
+    expect(uploads.map((part) => part.message)).toEqual(["Архив за день", undefined, undefined]);
+
+    uploads.length = 0;
+    await upload({ path: "archive/2026-12-07" }, null);
+    expect(uploads.map((part) => part.message)).toEqual([undefined, undefined, undefined]);
+
+    client.uploadFile.mockClear();
+    client.uploadFile.mockImplementationOnce(async () => ({ fileId: 1, messageId: 905 }));
+    await upload({ path: "report.pdf" }, null);
+    expect(client.uploadFile.mock.calls[0]!.at(2)).toEqual(expect.objectContaining({ message: undefined, name: "report.pdf" }));
   });
 
   it("stops at a failed part, keeps the folder and says which parts went", async () => {
@@ -255,6 +272,13 @@ describe("sending a message", () => {
     await expect(actions.send(TARGET, { text: "Итоги" }, SIGNATURE)).resolves.toEqual({ chatTitle: "Проект Альфа", messageId: 901 });
     client.sendMessage.mockRejectedValueOnce(new AppError("AGENT_BITRIX24_RATE_LIMITED", "Битрикс24 просит подождать.", { isExpectedRefusal: true }));
     await expect(actions.send(TARGET, { text: "Итоги" }, SIGNATURE)).rejects.toMatchObject({ code: "AGENT_BITRIX24_RATE_LIMITED" });
+  });
+
+  it("sends an unsigned message as it was written", async () => {
+    const { actions, client } = setup();
+
+    await expect(actions.send(TARGET, { text: "Итоги" }, null)).resolves.toEqual({ chatTitle: "Проект Альфа", messageId: 901 });
+    expect(client.sendMessage.mock.calls[0]!.at(2)).toMatchObject({ text: "Итоги" });
   });
 
   it("closes a daily archive: deletes the folder after the summary, and only what was there before it went", async () => {
