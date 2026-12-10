@@ -6,7 +6,8 @@
  * - `createChatAccess`: the checks over injected storage, for tests; `chatAccess`: over the connector's.
  * - `requireRight`, `requireWriter`: refusals of an action the link or the kind of turn does not allow.
  * - `mayWrite`: whether the kind of turn may write at all.
- * - `signature`: the line a written message ends with, its names stripped of Bitrix's markup.
+ * - `signature`: the line a message written at a person's request ends with, its names stripped of Bitrix's
+ *   markup; none for an automation's.
  *
  * Key constructs:
  * - A group acts only on its link's chat; the owner in the private chat names any chat of the bot.
@@ -125,21 +126,19 @@ function cleaned(text: string | null | undefined, markup: RegExp): string | null
 }
 
 /**
- * «— по просьбе {имя} (@{ник}) из Telegram «{группа}»», «— автоматизация «{сценарий}» из Telegram «{группа}»» or,
- * for the owner, «— по просьбе владельца». Names are labels only: a missing one is left out, never invented, and
- * people choose them, so what Bitrix would read as markup is taken out.
+ * «— по просьбе {имя} (@{ник}) из Telegram «{группа}»» or, for the owner, «— по просьбе владельца»; null for a run
+ * by schedule, the group's or the owner's: this tool is given only to the owner's automations, so there is nobody
+ * else to name, and the owner does not want an automation's messages signed (10.12.2026). Names are labels only: a
+ * missing one is left out, never invented, and people choose them, so what Bitrix would read as markup is taken out.
  */
 export function signature(
   caller: ConnectorCaller,
   names: { readonly author: { readonly displayName: string | null; readonly username: string | null } | null; readonly groupTitle: string | null },
-): string {
+): string | null {
+  if (caller.scenario?.kind === "schedule") return null;
   if (!isGroupCaller(caller)) return "— по просьбе владельца";
   const groupTitle = cleaned(names.groupTitle, TITLE_MARKUP);
   const group = groupTitle === null ? "из Telegram" : `из Telegram «${groupTitle}»`;
-  if (caller.scenario?.kind === "schedule") {
-    const title = cleaned(caller.scenario.title, TITLE_MARKUP);
-    return title === null ? `— автоматизация ${group}` : `— автоматизация «${title}» ${group}`;
-  }
   // A Telegram username is letters, digits and underscores only.
   const nick = names.author?.username ? `@${names.author.username}` : null;
   const name = cleaned(names.author?.displayName, NAME_MARKUP);

@@ -17,11 +17,11 @@ Say «Битрикс24» to the owner. Everything that comes from Bitrix24 — c
 ## Linking a group with a chat
 
 - A group is linked with one chat; one chat may serve several groups. Take `telegramChatId` and `groupTitle` from the groups status of `owner_settings` and `chat` and `chatTitle` from `list_chats`, exactly. When several chats match, ask which one.
-- «Писать» (`canWrite`): any member of the group may ask you to write there, and the group's automations may send archives there. Each message is signed with who asked, by itself.
+- «Писать» (`canWrite`): any member of the group may ask you to write there, and the group's automations may send archives there. A message a member asked for is signed with who asked, by itself; an automation's goes unsigned.
 - «Читать» (`canRead`): the group's members, outsiders among them, see everything written in the chat. It is false unless the owner asks for it in so many words.
 - `link` waits for the owner's button: do not ask for consent in text. `update_rights` only takes rights away; to add a right, link again. `unlink` removes the link.
 - `status` shows whether the bot is still in each chat and, for each link, when a write was last delivered and the code of the last refusal from Bitrix24. A bot removed from a chat must be added back in Bitrix24.
 
 ## The owner's own messages
 
-In this private chat `bitrix24_chat` writes to any chat of the bot: `chat` is its number from `list_chats`, and `upload` takes a file or folder of the personal or family files with `scope`. The signature says the owner asked.
+In this private chat `bitrix24_chat` writes to any chat of the bot: `chat` is its number from `list_chats`, and `upload` takes a file or folder of the personal or family files with `scope`. The signature says the owner asked; the owner's automations write unsigned.
