@@ -69,9 +69,12 @@ function messageNotInChat(messageId: number, target: ChatTarget): AppError {
   return refusal("AGENT_BITRIX24_MESSAGE_NOT_IN_CHAT", `Сообщения с номером ${messageId} нет в чате Битрикс24 «${target.chat.title}».`);
 }
 
-function signed(text: string | undefined, signature: string): string {
-  const full = text === undefined ? signature : `${text}\n\n${signature}`;
-  if (full.length > BITRIX24_TEXT_MAX_LENGTH) {
+/** The text with the signature under it; an unsigned write (`null`) keeps the text as it is, even none. */
+function signed(text: string, signature: string | null): string;
+function signed(text: string | undefined, signature: string | null): string | undefined;
+function signed(text: string | undefined, signature: string | null): string | undefined {
+  const full = signature === null ? text : (text === undefined ? signature : `${text}\n\n${signature}`);
+  if (full !== undefined && full.length > BITRIX24_TEXT_MAX_LENGTH) {
     throw refusal("AGENT_BITRIX24_TEXT_TOO_LONG", "Сообщение длиннее 20 000 знаков — сократите его или отправьте файлом.");
   }
   return full;
@@ -208,7 +211,7 @@ export function createChatActions(dependencies: Dependencies) {
     }
   }
 
-  async function upload(target: ChatTarget, file: { content: Buffer; message: string; name: string }) {
+  async function upload(target: ChatTarget, file: { content: Buffer; message: string | undefined; name: string }) {
     return await written(target, () => client.uploadFile(webhookOf(target.connection), botOf(target.connection), {
       chat: { dialogId: target.chat.dialogId, title: target.chat.title }, ...file,
     }));
@@ -218,7 +221,7 @@ export function createChatActions(dependencies: Dependencies) {
     ctx: FileContext,
     target: ChatTarget,
     folder: { files: readonly WorkspaceStoredFile[]; name: string; path: string; scope: WorkspaceScope },
-    caption: { first: string; rest: string },
+    caption: { first: string | undefined; rest: string | undefined },
   ) {
     const parts = planArchiveParts(folder.files, dependencies.partMaxBytes);
     const sent: { messageId: number; name: string }[] = [];
@@ -308,7 +311,7 @@ export function createChatActions(dependencies: Dependencies) {
     async send(
       target: ChatTarget,
       input: { replyTo?: number; text: string },
-      signature: string,
+      signature: string | null,
       cleanup?: { ctx: FileContext; path: string; scope: WorkspaceScope },
     ) {
       const text = signed(input.text, signature);
@@ -329,9 +332,9 @@ export function createChatActions(dependencies: Dependencies) {
       ctx: FileContext,
       target: ChatTarget,
       input: { archivePrefix: string | null; path: string; removeAfterUpload?: boolean; scope: WorkspaceScope; text?: string },
-      signature: string,
+      signature: string | null,
     ) {
-      const caption = { first: signed(input.text, signature), rest: signature };
+      const caption = { first: signed(input.text, signature), rest: signature ?? undefined };
       const found = await located(ctx, input.scope, input.path);
       let sent: { messageId: number; name: string }[];
       let paths: string[];

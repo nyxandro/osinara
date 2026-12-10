@@ -56,7 +56,7 @@ function actionSchemas(owner: boolean) {
           .describe("A file or folder of the group's folder to delete once the message is in the chat: the last step of a daily archive"),
       }),
       replyTo: messageNumber.optional().describe("The number of a message in the same chat to answer"),
-      text: text.describe("The message; a signature is added to it"),
+      text: text.describe("The message"),
     }).strict(),
     status: z.object({ action: z.literal("status"), ...target }).strict(),
     upload: z.object({
@@ -65,7 +65,7 @@ function actionSchemas(owner: boolean) {
       ...(owner ? { scope: z.enum(["personal", "family"]).describe("The workspace the path is in") } : {}),
       path: z.string().min(1).max(PATH_MAX_LENGTH).describe(`A file or a folder: ${folder}. A folder goes as a zip`),
       removeAfterUpload: z.boolean().optional().describe("Delete what was sent once every part is in the chat"),
-      text: text.optional().describe("A caption for the file; a signature is added to it"),
+      text: text.optional().describe("A caption for the file"),
     }).strict(),
   };
 }

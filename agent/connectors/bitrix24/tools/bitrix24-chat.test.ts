@@ -6,7 +6,8 @@
  *   «read» and writing with «write», never a chat to name; anyone else, or a family without an active connection,
  *   gets nothing.
  * - A right taken away after the tool was shown is refused at the call, and nothing is sent.
- * - A group writes only to its link's chat, signed with the author of the live message or the automation.
+ * - A group writes only to its link's chat. A live message is signed with its author; a run by schedule, the group's
+ *   or the owner's, writes unsigned.
  * - A wake-up, a background task's result and a delegated child cannot write, and are not shown writing; a run by
  *   schedule can. Only a group that may write is told its members may ask for it.
  * - The signature keeps no markup of Bitrix from names and titles.
@@ -187,12 +188,18 @@ describe("a call of bitrix24_chat", () => {
     expect(files.remove).toHaveBeenCalledWith({}, "group", ["archive/2026-12-07/chat.txt"]);
   });
 
-  it("signs a run by schedule with the automation, and the owner as the owner", async () => {
-    const scheduled = setup({
-      caller: { ...GROUP, presence: "scenario", scenario: { kind: "schedule", runId: "run-1", scheduleId: "schedule-1", title: "Итоги дня" } },
-    });
+  it("writes a run by schedule unsigned, the group's and the owner's alike, and signs the owner's live message", async () => {
+    const schedule = { kind: "schedule" as const, runId: "run-1", scheduleId: "schedule-1", title: "Итоги дня" };
+    const scheduled = setup({ caller: { ...GROUP, presence: "scenario", scenario: schedule } });
     await scheduled.call({ action: "send", text: "Итоги" });
-    expect(scheduled.client.sendMessage.mock.calls[0]!.at(2)).toMatchObject({ text: "Итоги\n\n— автоматизация «Итоги дня» из Telegram «Клиент Альфа»" });
+    expect(scheduled.client.sendMessage.mock.calls[0]!.at(2)).toMatchObject({ text: "Итоги" });
+    scheduled.files.read.mockResolvedValue({ bytes: Buffer.from("переписка"), file: { path: "archive/2026-12-07/chat.txt" }, workspaceId: "workspace-1" });
+    await scheduled.call({ action: "upload", path: "archive/2026-12-07" });
+    expect(scheduled.client.uploadFile.mock.calls[0]!.at(2)).toEqual(expect.objectContaining({ message: undefined, name: "Клиент Альфа 2026-12-07.zip" }));
+
+    const ownerScheduled = setup({ caller: { ...OWNER, presence: "scenario", scenario: schedule }, names: { author: null, groupTitle: null } });
+    await ownerScheduled.call({ action: "send", chat: "chat5", text: "Сводка" });
+    expect(ownerScheduled.client.sendMessage.mock.calls[0]!.at(2)).toMatchObject({ text: "Сводка" });
 
     const owner = setup({ caller: OWNER, names: { author: null, groupTitle: null } });
     await owner.call({ action: "send", chat: "chat5", text: "Привет" });
@@ -217,14 +224,6 @@ describe("a call of bitrix24_chat", () => {
     const hidden = setup({ names: { author: { displayName: "Иван\u202Eавреп\nМария", username: null }, groupTitle: "Клиент\u200BАльфа" } });
     await hidden.call({ action: "send", text: "Смета" });
     expect(hidden.client.sendMessage.mock.calls[0]!.at(2)).toMatchObject({ text: "Смета\n\n— по просьбе Иван авреп Мария из Telegram «Клиент Альфа»" });
-
-    const scheduled = setup({
-      caller: { ...GROUP, presence: "scenario", scenario: { kind: "schedule", runId: "run-1", scheduleId: "schedule-1", title: "Итоги [URL=x]дня[/URL]" } },
-    });
-    await scheduled.call({ action: "send", text: "Итоги" });
-    expect(scheduled.client.sendMessage.mock.calls[0]!.at(2)).toMatchObject({
-      text: "Итоги\n\n— автоматизация «Итоги URL=x дня /URL» из Telegram «Клиент Альфа»",
-    });
   });
 
   it("does not write from a wake-up, a background task's result or a delegated child", async () => {
