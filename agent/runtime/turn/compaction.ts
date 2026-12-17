@@ -24,6 +24,7 @@ import { generateText, type LanguageModel, type ModelMessage } from "ai";
 import type { SharedV4ProviderOptions } from "@ai-sdk/provider";
 
 import { AppError } from "../../lib/app-error.js";
+import { cutToCodeUnits } from "../../lib/unicode-text.js";
 import type { CompactionCounters } from "../history/history-repository.js";
 import { estimateTokens } from "./compaction-estimate.js";
 import { createModelOutageWait, type ModelCallTiming } from "./model-call.js";
@@ -224,7 +225,7 @@ export function capToolResults(messages: readonly ModelMessage[]): ModelMessage[
       changed = true;
       return {
         ...part,
-        output: { type: "text" as const, value: `${CAPPED_RESULT_ANNOTATION}\n\n${serialized.slice(0, TRANSCRIPT_PAYLOAD_LIMIT)}` },
+        output: { type: "text" as const, value: `${CAPPED_RESULT_ANNOTATION}\n\n${cutToCodeUnits(serialized, TRANSCRIPT_PAYLOAD_LIMIT)}` },
       };
     });
     return changed ? { ...message, content } : message;

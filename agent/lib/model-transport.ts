@@ -12,6 +12,7 @@
  * - A configured `proxyUrl` carries every model request through a CONNECT tunnel (`model-proxy.ts`).
  * - OpenAI Chat Completions carries explicit provider-native thinking controls when configured.
  * - Turn memory is projected into the turn tail so the instruction prefix stays reusable.
+ * - No prompt leaves with half a character in it (`model-prompt-text-repair.ts`).
  */
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
@@ -28,6 +29,7 @@ import type { AgentModelTransport } from "./model-provider-config.js";
 import { AppError } from "./app-error.js";
 import { createMiniMaxAnthropicCompatibilityFetch } from "./minimax-anthropic-compatibility.js";
 import { createModelCallMetrics } from "./model-call-metrics.js";
+import { promptTextRepairMiddleware } from "./model-prompt-text-repair.js";
 import { createModelProxyFetch } from "./model-proxy.js";
 import type { SuccessfulModelCall } from "./model-availability-repository.js";
 import { modelRouteKey } from "./model-route.js";
@@ -259,6 +261,8 @@ export function createConfiguredLanguageModel(options: ConfiguredLanguageModelOp
   const middleware = [
     ...(options.onSuccessfulCall ? [modelSuccessObserver(modelRouteKey(transport, options.modelId), options.onSuccessfulCall)] : []),
     createTransportDefaultsMiddleware(options.maxOutputTokens, transport), metrics,
+    // Last, so the prompt it checks is exactly the one the provider receives.
+    promptTextRepairMiddleware(),
   ];
   if (transport.protocol === "anthropic-messages") {
     const fetch = transport.compatibility === "minimax-anthropic"
