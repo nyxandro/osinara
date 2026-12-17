@@ -44,9 +44,10 @@ describe("repairPromptText", () => {
       { role: "tool", content: [{ type: "tool-result", toolCallId: "c1", toolName: "bash", output: { type: "text", value: `[Truncated]\n\n${HALF_EMOJI}` } }] },
     ];
 
-    const { prompt: repaired, repairedStrings } = repairPromptText(prompt);
+    const { prompt: repaired, repairedPaths, repairedStrings } = repairPromptText(prompt);
 
     expect(repairedStrings).toBe(4);
+    expect(repairedPaths).toEqual(["[0].content", "[1].content[0].text", "[2].content[0].input.command"]);
     expect(survivesUtf8(JSON.stringify(repaired))).toBe(true);
     expect(JSON.stringify(repaired)).not.toMatch(/\\ud83d/i);
     expect(repaired[0]).toEqual({ role: "system", content: "правила �" });
@@ -83,6 +84,11 @@ describe("model requests", () => {
     const toolMessage = body?.messages.find((message) => message.role === "tool");
     expect(toolMessage?.content).toBe("[Truncated]\n\nтекст�");
     expect(survivesUtf8(toolMessage!.content)).toBe(true);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("\"code\":\"AGENT_MODEL_PROMPT_TEXT_REPAIRED\""));
+    expect(warn).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(warn.mock.calls[0]![0]))).toMatchObject({
+      code: "AGENT_MODEL_PROMPT_TEXT_REPAIRED",
+      repaired: [{ path: "[2].content[0].output.value", role: "tool", toolName: "list_group_history" }],
+      repairedStrings: 1,
+    });
   });
 });

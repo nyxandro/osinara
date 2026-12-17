@@ -5,6 +5,7 @@
  * - `JsonValue`, `JsonObject`: JSON-serializable shapes.
  * - `parseJsonObject`: normalizes an option bag into a JSON object, dropping `undefined` fields.
  * - `isObject`, `isNonEmptyString`: guards for duck-typing untrusted payloads.
+ * - `isPlainObject`: an object literal or a null-prototype object, not a class instance.
  *
  * Contains code adapted from eve 0.40.0 (Apache-2.0); see THIRD_PARTY_NOTICES.md.
  */
@@ -17,7 +18,7 @@ export type JsonValue = JsonArray | JsonObject | JsonPrimitive;
 
 const INVALID = Symbol("invalid-json-value");
 
-function isPlainObject(value: object): value is Record<string, unknown> {
+export function isPlainObject(value: object): value is Record<string, unknown> {
   const prototype = Object.getPrototypeOf(value);
   return prototype === null || prototype === Object.prototype;
 }
