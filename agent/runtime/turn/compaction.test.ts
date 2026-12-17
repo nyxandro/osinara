@@ -11,7 +11,9 @@ import {
   type PromptMeasurement,
   type Summarize,
 } from "./compaction.js";
-import { COMPACTION_BRIEF_SUMMARY_WORD_LIMIT, COMPACTION_SUMMARY_WORD_LIMIT } from "./compaction-prompt.js";
+import {
+  COMPACTION_BRIEF_SUMMARY_WORD_LIMIT, COMPACTION_SUMMARY_WORD_LIMIT, createCompactionPrompt, TRANSCRIPT_PAYLOAD_LIMIT,
+} from "./compaction-prompt.js";
 
 const NO_COUNTERS = { inputTokens: null, promptMessageCount: null };
 const UNMEASURED: PromptMeasurement = { counters: NO_COUNTERS, frameTokens: 0 };
@@ -33,6 +35,26 @@ function toolExchange(index: number, resultSize: number, letter = "z", kind: "js
       type: "tool-result", toolCallId: `c${index}`, toolName: "bash",
       output: kind === "text" ? { type: "text", value } : { type: "json", value: { exitCode: 0, stdout: value } },
     }] },
+  ];
+}
+
+// A UTF-8 round trip turns an unpaired surrogate into U+FFFD: what the model hub could not encode.
+function survivesUtf8(text: string): boolean {
+  return Buffer.from(text, "utf8").toString("utf8") === text;
+}
+
+/** A group history result whose serialization has an emoji across the payload limit. */
+function groupHistoryWithEmojiAtCut(): ModelMessage[] {
+  const outputWith = (padding: number) => ({
+    type: "json" as const,
+    value: { messages: [{ author: "участник", text: `${"a".repeat(padding)}🚀 **Release notes**${" текст".repeat(80)}` }] },
+  });
+  const padding = TRANSCRIPT_PAYLOAD_LIMIT - 1 - JSON.stringify(outputWith(0)).indexOf("🚀");
+  const output = outputWith(padding);
+  expect(JSON.stringify(output).indexOf("🚀")).toBe(TRANSCRIPT_PAYLOAD_LIMIT - 1);
+  return [
+    { role: "assistant", content: [{ type: "tool-call", toolCallId: "h1", toolName: "list_group_history", input: { limit: 50 } }] },
+    { role: "tool", content: [{ type: "tool-result", toolCallId: "h1", toolName: "list_group_history", output }] },
   ];
 }
 
@@ -262,6 +284,25 @@ describe("history compaction", () => {
       const once = capToolResults(messages);
       expect(capToolResults(once)).toEqual(once);
     }), { examples: [[[...toolExchange(1, 10_000, "я"), CURRENT]], [[...toolExchange(1, 10_000, "x", "json"), CURRENT]]] });
+  });
+
+  // Production, 17 December 2026 (#612): an emoji stood at the 2 000th code unit of a group history
+  // result; the cap kept half of it, the model hub refused every request, and the group went silent.
+  it("caps a tool result without keeping half of an emoji", () => {
+    const capped = capToolResults(groupHistoryWithEmojiAtCut());
+
+    const output = (capped[1] as { content: { output: { type: string; value: string } }[] }).content[0]!.output;
+    expect(output.type).toBe("text");
+    expect(survivesUtf8(output.value)).toBe(true);
+  });
+
+  it("renders the summary transcript without half of an emoji", () => {
+    const { prompt } = createCompactionPrompt({
+      messages: groupHistoryWithEmojiAtCut(), previousCheckpoint: undefined, summaryWordLimit: COMPACTION_SUMMARY_WORD_LIMIT,
+    });
+
+    expect(prompt).toContain("Tool list_group_history returned");
+    expect(survivesUtf8(prompt)).toBe(true);
   });
 
   it("caps old tool results without a summary call when that is enough", async () => {

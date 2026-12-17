@@ -13,6 +13,7 @@
  */
 import type { ModelMessage } from "ai";
 
+import { cutToCodeUnits } from "../../lib/unicode-text.js";
 import { estimateTextTokens, estimateTokens } from "./compaction-estimate.js";
 
 export const COMPACTION_CHECKPOINT_MARKER = "Summary of our conversation so far:";
@@ -380,5 +381,5 @@ function capText(value: string, limit: number): string {
     return normalized;
   }
 
-  return `${normalized.slice(0, limit).trimEnd()}…`;
+  return `${cutToCodeUnits(normalized, limit).trimEnd()}…`;
 }
