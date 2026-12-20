@@ -242,9 +242,10 @@ describeWithDatabase("schedule monitors", () => {
 
     await expect(agentScheduleRepository.update(wakeTurn, monitor.id, { checkCommand: `${CHECK} -i`, operationKey: "fix" }))
       .resolves.toMatchObject({ check: { command: `${CHECK} -i` }, status: "leased" });
+    // A new rhythm comes only with the time it counts from (#618).
     await expect(agentScheduleRepository.update(wakeTurn, monitor.id, {
       operationKey: "slower", recurrence: { interval: 30, kind: "minutely" },
-    })).rejects.toThrow("AGENT_SCHEDULE_RUN_IN_PROGRESS");
+    })).rejects.toThrow("AGENT_SCHEDULE_WAKEUP_RECURRENCE_NEEDS_NEXT_RUN");
     await expect(agentScheduleRepository.update(auth, monitor.id, { operationKey: "other", scenarioPrompt: "Другая заметка" }))
       .rejects.toThrow("AGENT_SCHEDULE_RUN_IN_PROGRESS");
     await expect(scheduleCheckRepository.prepareChange(auth, { id: monitor.id, operationKey: "busy" }))

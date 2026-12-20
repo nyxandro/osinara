@@ -18,6 +18,7 @@ import {
 } from "./agent-schedule-limits.js";
 import { requireMonitorWindowOpen, resolveCreatedScheduleCheck, resolveUpdatedScheduleCheck } from "./agent-schedule-check-policy.js";
 import { advanceReactivatedSchedule } from "./agent-schedule-next-occurrence.js";
+import { requireWakeupScheduleUpdate } from "./agent-schedule-wakeup-update.js";
 import type { AgentScheduleAuthorization } from "./agent-schedule-context.js";
 import { recurrenceValues } from "./agent-schedule-recurrence.js";
 import {
@@ -330,7 +331,13 @@ export const agentScheduleRepository = {
           "Окно истории доступно только для автоматизации внешней группы",
         );
       }
-      // The wake-up turn of this very schedule may still fix its check or note while it runs.
+      // A wake-up turn changes only what `agent-schedule-wakeup-update.ts` allows (#618).
+      const fromWakeup = auth.wakeupScheduleId === undefined ? null : requireWakeupScheduleUpdate({
+        id, nextRunAt, now: new Date(), recurrence, schedule: { recurrenceKind: schedule.recurrence_kind, status: schedule.status },
+        userRequest, wakeupScheduleId: auth.wakeupScheduleId,
+      });
+      const deferNextRun = fromWakeup?.deferNextRun === true;
+      // The wake-up turn of this very schedule may still fix its check, note, next check and limit while it runs.
       const ownWakeup = auth.wakeupScheduleId === id && isWakeupContentUpdate(input);
       if (schedule.status === "leased" && !isPauseOnlyUpdate(input) && !ownWakeup) {
         throw new AppError(
@@ -379,7 +386,9 @@ export const agentScheduleRepository = {
               recurrence_anchor_local = CASE WHEN $8 THEN $9::timestamptz AT TIME ZONE timezone ELSE recurrence_anchor_local END,
               recurrence_anchor_at = CASE WHEN $8 THEN $9::timestamptz ELSE recurrence_anchor_at END,
              occurrence_index = CASE WHEN $8 THEN 0 ELSE occurrence_index END,
-             next_run_at = CASE WHEN $8 THEN $9 ELSE next_run_at END,
+             -- A busy wake-up's own new time waits for its run's completion, which takes it (#618).
+             next_run_at = CASE WHEN $8 AND NOT $17::boolean THEN $9 ELSE next_run_at END,
+             requested_next_run_at = CASE WHEN $17::boolean THEN $9::timestamptz ELSE requested_next_run_at END,
               -- An explicit new time outranks a "read" press (#480): the skip would swallow it.
               skipped_until = CASE WHEN $8 THEN NULL ELSE skipped_until END,
               skipped_at = CASE WHEN $8 THEN NULL ELSE skipped_at END,
@@ -389,7 +398,7 @@ export const agentScheduleRepository = {
                             WHEN $10 = true THEN 'active'::agent_schedule_status ELSE status END,
                pause_requested = CASE WHEN $10::boolean IS NULL THEN pause_requested ELSE (status = 'leased' AND $10 = false) END,
                max_runs = $13,
-              attempts = CASE WHEN $8 OR $10 = true THEN 0 ELSE attempts END,
+              attempts = CASE WHEN ($8 AND NOT $17) OR $10 = true THEN 0 ELSE attempts END,
               -- A person pausing a wake-up that paused by itself takes it off the agent's resume list.
               last_error_code = CASE WHEN $8 OR $10 = true THEN NULL
                                      WHEN $10 = false AND status = 'paused' AND execution_context = 'conversation' THEN NULL
@@ -420,6 +429,7 @@ export const agentScheduleRepository = {
           check.checkCommand,
           check.checkUntil,
           check.commandChanged,
+          deferNextRun,
         ],
       );
       if (input.enabled === true && nextRunAt === undefined) {
@@ -438,6 +448,12 @@ export const agentScheduleRepository = {
         [auth.familyId, auth.userId, id],
       );
       await client.query("COMMIT");
+      if (fromWakeup !== null && nextRunAt !== undefined) {
+        console.info(JSON.stringify({
+          code: "AGENT_SCHEDULE_WAKEUP_RESCHEDULED", nextRunAt: nextRunAt.toISOString(), recurrenceChanged: recurrence !== undefined,
+          scheduleId: id, waitsForRun: deferNextRun,
+        }));
+      }
       return rowToAgentSchedule(updated.rows[0]!);
     } catch (error) {
       await client.query("ROLLBACK");

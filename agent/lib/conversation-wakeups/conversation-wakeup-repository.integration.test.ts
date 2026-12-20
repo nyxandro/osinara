@@ -462,12 +462,12 @@ describeWithDatabase("conversation wake-ups", () => {
     expect(await agentScheduleRepository.delete(auth, schedule.id, "delete-ended")).toBe(true);
   });
 
-  it("caps a conversation schedule at fifty runs and keeps its limit on update", async () => {
-    await expect(createWakeup({ maxRuns: 51 })).rejects.toThrow("AGENT_SCHEDULE_CONVERSATION_LIMIT_TOO_HIGH");
-    const schedule = await createWakeup({ maxRuns: 50 });
+  it("caps a conversation schedule at one hundred runs and keeps its limit on update", async () => {
+    await expect(createWakeup({ maxRuns: 101 })).rejects.toThrow("AGENT_SCHEDULE_CONVERSATION_LIMIT_TOO_HIGH");
+    const schedule = await createWakeup({ maxRuns: 100 });
     await expect(agentScheduleRepository.update(auth, schedule.id, { maxRuns: null, operationKey: "unlimited" }))
       .rejects.toThrow("AGENT_SCHEDULE_CONVERSATION_LIMIT_REQUIRED");
-    await expect(agentScheduleRepository.update(auth, schedule.id, { maxRuns: 51, operationKey: "raise" }))
+    await expect(agentScheduleRepository.update(auth, schedule.id, { maxRuns: 101, operationKey: "raise" }))
       .rejects.toThrow("AGENT_SCHEDULE_CONVERSATION_LIMIT_TOO_HIGH");
   });
 

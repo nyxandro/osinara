@@ -88,7 +88,8 @@ export async function parkLeasedSchedule(client: PoolClient, scheduleId: string,
   await client.query(
     `UPDATE agent_schedules
         SET status = 'paused', pause_requested = false, lease_token = NULL, lease_expires_at = NULL,
-            dispatch_started_at = NULL, attempts = 0, last_error_code = $2, updated_at = now()
+            dispatch_started_at = NULL, attempts = 0, last_error_code = $2, updated_at = now(),
+            requested_next_run_at = NULL
       WHERE id = $1 AND status = 'leased'`,
     [scheduleId, code],
   );
@@ -111,7 +112,7 @@ export async function failUnstartedRun(client: PoolClient, scheduleId: string, r
   await client.query(
     `UPDATE agent_schedules
         SET status = 'failed', pause_requested = false, lease_token = NULL, lease_expires_at = NULL,
-            dispatch_started_at = NULL, last_error_code = $2, updated_at = now()
+            dispatch_started_at = NULL, last_error_code = $2, updated_at = now(), requested_next_run_at = NULL
       WHERE id = $1 AND status = 'leased'`,
     [scheduleId, code],
   );
