@@ -36,7 +36,8 @@ const JSON_DEPTH_LIMIT = 64;
 // Mail wraps base64 at 76 characters and PEM at 64; a line under 40 is text as often as data.
 const WRAPPED_LINE_MIN_CHARACTERS = 40;
 
-const RUN = /(?:[A-Za-z0-9+_-]|\\?\/)+={0,2}/gu;
+// `\/` is an escaped slash only when its backslash is not itself escaped: `\\/` stays a backslash and a slash.
+const RUN = /(?:[A-Za-z0-9+/_-]|(?<!\\)\\\/)+={0,2}/gu;
 const WRAPPED_LINE = /^[A-Za-z0-9+/]+={0,2}$/u;
 
 export function encodedDataNote(characters: number): string {

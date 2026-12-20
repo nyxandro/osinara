@@ -62,6 +62,17 @@ describe("encoded data in tool results", () => {
     });
   });
 
+  // A backslash escaped before a slash belongs to the JSON, not to the encoded run.
+  it("keeps the JSON valid when an escaped backslash stands before the encoded run", () => {
+    const encoded = bytes(4_000).toString("base64");
+    const text = JSON.stringify({ data: `\\/${encoded}` });
+
+    const result = omitEncodedText(text);
+
+    expect(result.omittedCharacters).toBe(encoded.length + 1);
+    expect(JSON.parse(result.text)).toEqual({ data: `\\${encodedDataNote(encoded.length + 1)}` });
+  });
+
   it.each([
     ["Russian text", "Привет! Это обычное письмо, в нём нет закодированных данных. ".repeat(200)],
     ["a token shorter than the limit", `Authorization: Bearer ${bytes(ENCODED_DATA_MIN_CHARACTERS * 3 / 4 - 3).toString("base64url")}`],
