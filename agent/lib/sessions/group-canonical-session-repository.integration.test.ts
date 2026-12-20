@@ -241,7 +241,7 @@ describeWithDatabase("canonical group session repository", () => {
     try {
       const terminal = terminalPath === "completed"
         ? sessionRepository.recordTurnCompleted(canonical.id, "wrun_atomic_terminal", false, true)
-        : sessionRepository.recordTurnFailed(canonical.id, "wrun_atomic_terminal");
+        : sessionRepository.recordTurnFailed(canonical.id, "wrun_atomic_terminal", false);
       await expect(terminal).rejects.toThrow("forced retirement audit failure");
       await expect(database().query(
         `SELECT 1 FROM conversation_sessions
@@ -274,7 +274,7 @@ describeWithDatabase("canonical group session repository", () => {
     });
 
     if (failed) {
-      await sessionRepository.recordTurnFailed(canonical.id, "wrun_terminal_task");
+      await sessionRepository.recordTurnFailed(canonical.id, "wrun_terminal_task", false);
     } else {
       await sessionRepository.recordTurnCompleted(canonical.id, "wrun_terminal_task", false, true);
     }

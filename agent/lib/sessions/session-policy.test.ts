@@ -5,11 +5,14 @@
  * - `continuationTokenForGeneration`: generation-zero compatibility and isolated successors.
  * - `sessionNeedsRotation`: inactivity, manual, and pending-operation rules; the turn count of a
  *   long conversation never rotates it, history compaction keeps it within the context window.
+ * - `failureEndsConversation`: only a failure every next message would repeat starts a new
+ *   conversation (#615).
  */
 import { describe, expect, it } from "vitest";
 
 import {
   continuationTokenForGeneration,
+  failureEndsConversation,
   sessionNeedsRotation,
 } from "./session-policy.js";
 
@@ -57,4 +60,16 @@ describe("session rotation policy", () => {
       rotationRequestedAt: NOW,
     })).toBe(true);
   });
+
+  // Production, 20 December 2026: every message of a chat failed with the same compaction error and
+  // nothing a person could do started a new conversation (#615).
+  it.each(["AGENT_COMPACTION_OUTPUT_TOO_LARGE", "AGENT_MODEL_CONTEXT_OVERFLOW"])(
+    "starts a new conversation after %s, which the next message would repeat",
+    (code) => expect(failureEndsConversation(code)).toBe(true),
+  );
+
+  it.each(["AGENT_MODEL_TEMPORARILY_UNAVAILABLE", "AGENT_MODEL_CALL_FAILED", "AGENT_TURN_ACCESS_REVOKED", "AGENT_TELEGRAM_RICH_MESSAGE_DELIVERY_FAILED"])(
+    "keeps the conversation after %s",
+    (code) => expect(failureEndsConversation(code)).toBe(false),
+  );
 });

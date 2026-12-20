@@ -5,6 +5,8 @@
  * - A call whose write may have reached the database before the connection broke (`ROLLBACK` failed after
  *   `COMMIT` was sent) ends as `unknown`, with the text that tells the model to check before repeating (#539);
  *   an ordinary failure is a completed call with its error text, as before.
+ * - A tool result and a subagent's answer reach the journal, and so the history, without their encoded
+ *   data, and each omission is logged (#615).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -14,6 +16,7 @@ import { wrapModelFacingTool } from "../../lib/model-facing-tool.js";
 import { memoryToolState } from "../session/tool-state.test-fixtures.js";
 import { defineTool, type ToolContext, type ToolDefinition } from "../tool.js";
 import { executeStepCalls, STORAGE_OUTCOME_UNKNOWN_OUTPUT } from "./step-calls.js";
+import { encodedDataNote } from "./tool-output-encoded-data.js";
 import type { ToolCallRecord } from "./turn-types.js";
 
 const CONTEXT = {
@@ -82,5 +85,29 @@ describe("step calls", () => {
     const { calls, result } = await run(async () => { throw new AppError("AGENT_PROBE_FAILED", "Не получилось"); });
     expect(result).toMatchObject({ output: { type: "error-text", value: "AppError: AGENT_PROBE_FAILED: Не получилось" }, state: "completed" });
     expect(calls.settle).toHaveBeenCalledWith("call-1", "completed", expect.anything());
+  });
+
+  it("settles a tool result and a subagent's answer without their encoded data (#615)", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const encoded = Buffer.from(Array.from({ length: 6_000 }, (_, index) => (index * 7_919 + 13) % 256)).toString("base64url");
+    const note = encodedDataNote(encoded.length);
+
+    const { calls, result } = await run(async () => ({ body: encoded, id: "15bbefffa41775bf" }));
+    expect(result).toMatchObject({ output: { type: "json", value: { body: note, id: "15bbefffa41775bf" } }, state: "completed" });
+    expect(calls.settle).toHaveBeenCalledWith("call-1", "completed", { type: "json", value: { body: note, id: "15bbefffa41775bf" } });
+
+    const delegated = journal();
+    const [answer] = await executeStepCalls({
+      calls: [{ ...CALL, toolName: "agent" }], contextFor: () => CONTEXT,
+      delegateCall: vi.fn(async () => ({ kind: "output" as const, output: { type: "text" as const, value: `Нашёл: ${encoded}` } })),
+      journal: delegated, tools: { agent: { ...tool(async () => undefined), runtimeAction: "subagent" } as ToolDefinition },
+    });
+    expect(answer).toMatchObject({ output: { type: "text", value: `Нашёл: ${note}` }, state: "completed" });
+    expect(delegated.settle).toHaveBeenCalledWith("call-1", "completed", { type: "text", value: `Нашёл: ${note}` });
+
+    expect(info.mock.calls.map(([line]) => JSON.parse(line as string))).toEqual([
+      { callId: "call-1", code: "AGENT_TOOL_OUTPUT_ENCODED_DATA_OMITTED", omittedCharacters: encoded.length, toolName: "remember" },
+      { callId: "call-1", code: "AGENT_TOOL_OUTPUT_ENCODED_DATA_OMITTED", omittedCharacters: encoded.length, toolName: "agent" },
+    ]);
   });
 });

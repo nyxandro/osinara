@@ -398,7 +398,8 @@ The context limit drives history compaction: a conversation compacts when its re
 the window (`AGENT_COMPACTION_THRESHOLD`). The system prompt and tool definitions alone take about
 35-40 thousand estimated tokens, so a model with a window under about 100 thousand tokens leaves
 almost no room under that half: it would compact on nearly every step or fail with
-`AGENT_COMPACTION_OUTPUT_TOO_LARGE`. Choose models with a window of at least 128 thousand tokens.
+`AGENT_COMPACTION_OUTPUT_TOO_LARGE`, which ends the conversation (the chat's next message starts a new
+one). Choose models with a window of at least 128 thousand tokens.
 
 Every provider base URL must use HTTPS: the agent talks to the selected provider directly, or
 through a `CONNECT` tunnel when `MODEL_PROXY_URL` is set.
