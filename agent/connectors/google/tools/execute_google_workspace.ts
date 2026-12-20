@@ -6,6 +6,7 @@
  *   live turn, a command that opens the user's data to other people waits for the owner's button,
  *   and a delegated task or a scenario run only reads.
  */
+import { noteWakeupExternalChange } from "../../host/caller.js";
 import { AppError, defineTool, groupApprovalDenial, type SessionContext } from "../../host/tools.js";
 import { z } from "zod";
 
@@ -14,6 +15,7 @@ import {
   classifyModelFacingGoogleWorkspaceCommand,
   isGoogleWorkspaceAccessGrant,
 } from "../google-workspace/google-workspace-command-check.js";
+import { GOOGLE_CONNECTOR_NAME } from "../google-workspace/google-integration-contract.js";
 import { googleWorkspaceChangeRefusal } from "../google-workspace/google-workspace-live-turn.js";
 import {
   executeGoogleWorkspace,
@@ -26,6 +28,12 @@ const commandSchema = z.object({
     "Exact gws arguments without the binary name or shell quoting; the API resource and method go as separate elements"
   ),
 }).strict();
+
+/** The command's words before its first flag, such as `gmail +send`: what was done, without what it carried. */
+function commandRoute(argv: readonly string[]): string {
+  const end = argv.findIndex((part) => part.startsWith("-"));
+  return (end === -1 ? argv : argv.slice(0, end)).join(" ");
+}
 
 // Checked before the model-facing route hints: those name manage_gmail_message, which a delegated
 // task does not have and a scenario run may not use either.
@@ -58,6 +66,8 @@ export default defineTool({
     const refusal = changeRefusal(input.argv, ctx);
     if (refusal) throw refusal;
     classifyModelFacingGoogleWorkspaceCommand(input.argv);
-    return await executeGoogleWorkspace(input, ctx);
+    const result = await executeGoogleWorkspace(input, ctx);
+    if (result.kind === "mutation") noteWakeupExternalChange(ctx.session, { action: commandRoute(input.argv), connector: GOOGLE_CONNECTOR_NAME });
+    return result;
   },
 });

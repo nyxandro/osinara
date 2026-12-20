@@ -112,8 +112,7 @@ describe("which bitrix24_chat a caller gets", () => {
   });
 
   it("shows no writing to a turn that cannot write, and says who may ask only where writing is", async () => {
-    const wakeup: ConnectorCaller = { ...GROUP, presence: "scenario", scenario: { kind: "wakeup", runId: "run-1", scheduleId: "schedule-1", title: null } };
-    for (const caller of [wakeup, { ...GROUP, presence: "scenario" as const }, { ...OWNER, presence: "scenario" as const }]) {
+    for (const caller of [{ ...GROUP, presence: "scenario" as const }, { ...OWNER, presence: "scenario" as const }]) {
       const tool = await setup({ caller, link: { ...LINK, canRead: true } }).built();
       expect(accepts(tool!.definition.inputSchema, { action: "send", ...(caller.role === "owner" ? { chat: "chat5" } : {}), text: "Привет" })).toBe(false);
       expect(accepts(tool!.definition.inputSchema, { action: "read", ...(caller.role === "owner" ? { chat: "chat5" } : {}) })).toBe(true);
@@ -123,6 +122,11 @@ describe("which bitrix24_chat a caller gets", () => {
       caller: { ...GROUP, presence: "scenario", scenario: { kind: "schedule", runId: "run-1", scheduleId: "schedule-1", title: "Итоги дня" } },
     }).built();
     expect(accepts(scheduled!.definition.inputSchema, { action: "send", text: "Итоги" })).toBe(true);
+    // A wake-up continues the person's own task (#618): it sees writing as a live turn does.
+    const wakeup = await setup({
+      caller: { ...GROUP, presence: "wakeup", scenario: { kind: "wakeup", runId: "run-1", scheduleId: "schedule-1", title: null } },
+    }).built();
+    expect(accepts(wakeup!.definition.inputSchema, { action: "send", text: "Итоги" })).toBe(true);
 
     const reader = await setup({ link: { ...LINK, canRead: true, canWrite: false } }).built();
     expect(reader!.definition.description).not.toContain("may ask you to write");
@@ -226,9 +230,16 @@ describe("a call of bitrix24_chat", () => {
     expect(hidden.client.sendMessage.mock.calls[0]!.at(2)).toMatchObject({ text: "Смета\n\n— по просьбе Иван авреп Мария из Telegram «Клиент Альфа»" });
   });
 
-  it("does not write from a wake-up, a background task's result or a delegated child", async () => {
+  it("writes from a wake-up in the conversation, the person's own task going on without them", async () => {
+    const { call, client } = setup({
+      caller: { ...GROUP, presence: "wakeup", scenario: { kind: "wakeup", runId: "run-1", scheduleId: "schedule-1", title: null } },
+    });
+    await call({ action: "send", text: "Привет" });
+    expect(client.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not write from a background task's result or a delegated child", async () => {
     const callers: ConnectorCaller[] = [
-      { ...GROUP, presence: "scenario", scenario: { kind: "wakeup", runId: "run-1", scheduleId: "schedule-1", title: null } },
       { ...GROUP, presence: "scenario" },
       { ...GROUP, presence: "delegated" },
       // A child the scheduled run delegated to carries the run's scenario, yet only reads.

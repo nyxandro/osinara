@@ -48,10 +48,14 @@ describe("manage_gmail_message", () => {
     }
   });
 
+  it("changes messages in a wake-up in the conversation, the person's own task going on without them", () => {
+    const turn = turnWith({ ...PRIVATE_ATTRIBUTES, conversationScheduleRunId: "00000000-0000-4000-8000-000000000011" }, "wakeup");
+    expect(approvalFor(INPUT, turn)).toBe("not-applicable");
+  });
+
   it.each([
     ["an isolated scenario run", { scheduledRunId: "00000000-0000-4000-8000-000000000010" }],
-    ["a scenario wake-up in the conversation", { conversationScheduleRunId: "00000000-0000-4000-8000-000000000011" }],
-    ["a wake-up continued after a button press", { telegramApprovalContinuation: "true" }],
+    ["a continuation that names no wake-up", { telegramApprovalContinuation: "true" }],
   ])("refuses a change in %s, before and at execution", async (_name, scenario) => {
     const turn = turnWith({ ...PRIVATE_ATTRIBUTES, ...scenario }, "scheduledRunId" in scenario ? "scheduled" : "wakeup");
     expect(approvalFor(INPUT, turn)).toMatchObject({

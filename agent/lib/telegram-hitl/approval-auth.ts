@@ -4,9 +4,15 @@
  * Exports:
  * - `ApprovalAuthRow`: approval/session fields required to rebuild trusted session auth.
  * - `resolveCurrentApprovalAuth`: revalidates identity, membership, group, and scopes.
+ *
+ * A button a wake-up in the conversation parked on continues as that wake-up (#618): the auth names the wake-up's
+ * schedule, found by the parked turn in the wake-up's run records, so the continuation acts as the wake-up did. The
+ * run itself is closed by then and is not named.
  */
 import type { SessionAuthContext } from "../../runtime/context.js";
 import type { PoolClient } from "pg";
+
+import { CONVERSATION_WAKEUP_SCHEDULE_ATTRIBUTE } from "../conversation-wakeups/conversation-wakeup-turn.js";
 
 type TelegramChatType = "group" | "private" | "supergroup";
 type MemoryScope = "family" | "group" | "personal";
@@ -16,6 +22,8 @@ type GroupType = "external" | "family_private";
 export interface ApprovalAuthRow {
   application_session_id: string;
   agent_session_id: string;
+  /** The turn parked on the button; null for a button that belongs to no turn. */
+  agent_turn_id: string | null;
   expected_telegram_user_id: string;
   family_id: string;
   group_id: string | null;
@@ -41,6 +49,20 @@ interface GroupRow {
   message_mode: "addressed_only" | "all" | "owner_only";
   tool_allowlist: string[];
   type: GroupType;
+}
+
+/** The schedule of the wake-up in the conversation whose run the parked turn was, if it was one. */
+async function wakeupScheduleOf(client: PoolClient, agentTurnId: string | null, familyId: string): Promise<string | null> {
+  if (agentTurnId === null) return null;
+  const result = await client.query<{ schedule_id: string }>(
+    `SELECT run.schedule_id::text AS schedule_id
+       FROM agent_schedule_runs run
+       JOIN agent_schedules schedule ON schedule.id = run.schedule_id
+      WHERE run.agent_turn_id = $1 AND schedule.family_id = $2 AND schedule.execution_context = 'conversation'
+      LIMIT 1`,
+    [agentTurnId, familyId],
+  );
+  return result.rows[0]?.schedule_id ?? null;
 }
 
 async function findIdentity(client: PoolClient, telegramUserId: string, familyId: string): Promise<IdentityRow | null> {
@@ -95,10 +117,12 @@ export async function resolveCurrentApprovalAuth(client: PoolClient, row: Approv
     }
   }
 
+  const wakeupScheduleId = await wakeupScheduleOf(client, row.agent_turn_id, row.family_id);
   // Only freshly read database policy enters the continuation turn.
   return {
     attributes: {
       applicationSessionId: row.application_session_id,
+      ...(wakeupScheduleId === null ? {} : { [CONVERSATION_WAKEUP_SCHEDULE_ATTRIBUTE]: wakeupScheduleId }),
       // The continuation turn opens the session's sandbox (its skills are synced there) by this id.
       sandboxSessionId: row.thread_id,
       telegramApprovalContinuation: "true",

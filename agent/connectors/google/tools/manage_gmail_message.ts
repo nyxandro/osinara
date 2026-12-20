@@ -2,6 +2,7 @@
  * Structured Gmail message mutations over one bounded batch: in a live turn they run without a
  * confirmation card; a scenario run is refused, since nobody is there to see it.
  */
+import { noteWakeupExternalChange } from "../../host/caller.js";
 import { defineTool, type ToolContext } from "../../host/tools.js";
 
 import {
@@ -11,6 +12,7 @@ import {
   type GmailMessageInput,
   requireGmailMessageInput,
 } from "../google-workspace/gmail-message-contract.js";
+import { GOOGLE_CONNECTOR_NAME } from "../google-workspace/google-integration-contract.js";
 import { executeGoogleWorkspace } from "../google-workspace/google-workspace-executor.js";
 import { googleWorkspaceChangeRefusal } from "../google-workspace/google-workspace-live-turn.js";
 
@@ -49,6 +51,8 @@ export default defineTool({
   async execute(input, ctx) {
     const refusal = googleWorkspaceChangeRefusal(ctx);
     if (refusal) throw refusal;
-    return await manageGmailMessage(input, ctx);
+    const result = await manageGmailMessage(input, ctx);
+    noteWakeupExternalChange(ctx.session, { action: `gmail ${input.action}`, connector: GOOGLE_CONNECTOR_NAME });
+    return result;
   },
 });

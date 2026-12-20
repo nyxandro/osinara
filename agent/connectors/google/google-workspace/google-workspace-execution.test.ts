@@ -57,7 +57,13 @@ const SCHEDULED_TURN = turnOf("scheduled", SCENARIO);
 const WAKEUP_TURN = turnOf("wakeup", WAKEUP);
 // A continuation keeps the kind of the turn it resumes; the person who pressed the button acts in it.
 const SCHEDULED_CONTINUATION_TURN = turnOf("scheduled", PRESSER, SCENARIO);
+// A continuation the parked button does not tie to a wake-up — a background task's result is one.
 const WAKEUP_CONTINUATION_TURN = turnOf("wakeup", PRESSER);
+// The continuation of a wake-up's own button names its schedule (#618).
+const WAKEUP_APPROVED_TURN = turnOf("wakeup", {
+  ...PRESSER,
+  attributes: { ...PRESSER.attributes, conversationScheduleId: "00000000-0000-4000-8000-000000000012" },
+});
 // Each lock holds on its own: the auth marks a scenario even where the turn kind does not.
 const SCENARIO_INITIATOR_ONLY_TURN = turnOf("conversation", PERSON, SCENARIO);
 // A background task's turn (#519) and the turn that brings its outcome to the chat.
@@ -147,10 +153,9 @@ describe("execute_google_workspace approval", () => {
     ["a background task", BACKGROUND_TASK_TURN, "AGENT_GOOGLE_WORKSPACE_SUBAGENT_WRITE_FORBIDDEN"],
     ["the report of a background task", BACKGROUND_TASK_REPORT_TURN, "AGENT_GOOGLE_WORKSPACE_SCENARIO_WRITE_FORBIDDEN"],
     ["an isolated scenario run", SCHEDULED_TURN, "AGENT_GOOGLE_WORKSPACE_SCENARIO_WRITE_FORBIDDEN"],
-    ["a scenario wake-up in the conversation", WAKEUP_TURN, "AGENT_GOOGLE_WORKSPACE_SCENARIO_WRITE_FORBIDDEN"],
     ["an isolated scenario run continued after a button press", SCHEDULED_CONTINUATION_TURN,
       "AGENT_GOOGLE_WORKSPACE_SCENARIO_WRITE_FORBIDDEN"],
-    ["a wake-up continued after a button press", WAKEUP_CONTINUATION_TURN, "AGENT_GOOGLE_WORKSPACE_SCENARIO_WRITE_FORBIDDEN"],
+    ["a continuation that names no wake-up", WAKEUP_CONTINUATION_TURN, "AGENT_GOOGLE_WORKSPACE_SCENARIO_WRITE_FORBIDDEN"],
     ["a turn whose auth alone names a scenario", SCENARIO_INITIATOR_ONLY_TURN, "AGENT_GOOGLE_WORKSPACE_SCENARIO_WRITE_FORBIDDEN"],
   ] as const)("lets %s only read", async (_name, turn, code) => {
     expect(approval(["calendar", "+agenda", "--today"], turn)).toBe("not-applicable");
@@ -165,6 +170,20 @@ describe("execute_google_workspace approval", () => {
     // Execution repeats the check before any credential is touched.
     await expect(executeRaw({ argv: ["calendar", "events", "insert", "--json", "{}"] }, turn))
       .rejects.toMatchObject({ code, isExpectedRefusal: true });
+  });
+
+  it.each([
+    ["a wake-up in the conversation", WAKEUP_TURN],
+    ["a wake-up continued after its own button press", WAKEUP_APPROVED_TURN],
+  ] as const)("lets %s change Google like a live turn, the person's own task going on without them", async (_name, turn) => {
+    expect(approval(["gmail", "+send", "--to", "a@example.com", "--subject", "s", "--body", "b"], turn)).toBe("not-applicable");
+    expect(approval(["calendar", "events", "insert", "--json", "{}"], turn)).toBe("not-applicable");
+    // Opening data to other people still waits for the owner's button, as in a live private turn.
+    expect(approval(DRIVE_SHARING, turn)).toBe("user-approval");
+    // Execution passes the presence check and goes on to the credentials, which this test does not provide.
+    const outcome = await executeRaw({ argv: ["calendar", "events", "insert", "--json", "{}"] }, turn).catch((error: unknown) => error);
+    expect(outcome).not.toMatchObject({ code: "AGENT_GOOGLE_WORKSPACE_SCENARIO_WRITE_FORBIDDEN" });
+    expect(outcome).not.toMatchObject({ code: "AGENT_GOOGLE_WORKSPACE_SUBAGENT_WRITE_FORBIDDEN" });
   });
 
   it("denies unreviewed commands and raw Gmail message changes", () => {

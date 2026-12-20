@@ -90,8 +90,9 @@ interface ConnectorToolBase {
   readonly definition: AnyToolDefinition;
   /**
    * Whether a scheduled run, and a child it delegates to, gets the tool. A wake-up in a conversation and the turn
-   * that brings a background task's result keep the live chat's tools, as the core's own do: a tool that must not
-   * change anything there refuses at the call by `turnPresence`, as Google's do.
+   * that brings a background task's result keep the live chat's tools, as the core's own do. A wake-up (`wakeup`)
+   * acts as a live turn does (#618); a tool that must not change anything in a background task's result
+   * (`scenario`) refuses at the call by `turnPresence`, as Google's do.
    */
   readonly scenario: boolean;
   readonly child: ConnectorView;
