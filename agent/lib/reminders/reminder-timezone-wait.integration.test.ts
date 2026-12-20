@@ -335,11 +335,14 @@ describeWithDatabase("reminders and the person's timezone", () => {
   it("keeps quiet hours through a zone change and sets each wait once under concurrent saves", async () => {
     const fixture = await createFixture();
     const auth = privateAuth(fixture);
-    await createReminderOrWait(auth, request("race-1", { kind: "local", local: "2026-12-20T09:00:00" }));
+    // One fixed timeline: on the suite's own clock this reminder fell into the past on 20.12.2026 at 06:00 UTC,
+    // and from then on no wait was left to activate.
+    const now = new Date("2026-11-03T07:00:00Z");
+    await createReminderOrWait(auth, request("race-1", { kind: "local", local: "2026-12-20T09:00:00" }), now);
     const saves = await Promise.all([1, 2].map(() =>
-      reminderRepository.configureNotifications(auth, { basis: null, quietEnd: "08:00", quietStart: "23:00", source: "person", timezone: "Europe/Moscow" })));
+      reminderRepository.configureNotifications(auth, { basis: null, quietEnd: "08:00", quietStart: "23:00", source: "person", timezone: "Europe/Moscow" }, now)));
     expect(saves.flatMap((save) => save.activated)).toHaveLength(1);
-    const moved = await reminderRepository.configureNotifications(auth, { basis: null, source: "person", timezone: "Asia/Yerevan" });
+    const moved = await reminderRepository.configureNotifications(auth, { basis: null, source: "person", timezone: "Asia/Yerevan" }, now);
     expect(moved).toMatchObject({ quietEnd: "08:00", quietStart: "23:00" });
   });
 });
