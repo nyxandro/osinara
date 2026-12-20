@@ -209,6 +209,42 @@ describe("sandbox runner HTTP server", () => {
     logged.mockRestore();
   });
 
+  it("answers attachments that are not the command's copies as a request error (#618)", async () => {
+    const engine = fakeEngine();
+    vi.mocked(engine.runConnector).mockRejectedValueOnce(
+      new Error("AGENT_SANDBOX_RUNNER_ATTACHMENT_INVALID: the command attaches a file that is not one of its copies"),
+    );
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const baseUrl = await start(engine);
+
+    const response = await fetch(`${baseUrl}/v1/connector-executions`, {
+      body: JSON.stringify({ accessToken: "access-secret", argv: ["send"], profile: "fixture", timeoutMs: 60_000, workspaceId: WORKSPACE_ID }),
+      headers: { "content-type": "application/json" },
+      method: "POST",
+    });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: "AGENT_SANDBOX_RUNNER_REQUEST_INVALID" });
+    logged.mockRestore();
+  });
+
+  it("names a program's output beyond the limit by its own code (#618)", async () => {
+    const engine = fakeEngine();
+    vi.mocked(engine.runConnector).mockRejectedValueOnce(new Error("AGENT_SANDBOX_RUNNER_OUTPUT_TOO_LARGE: Process output exceeds limit"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const baseUrl = await start(engine);
+
+    const response = await fetch(`${baseUrl}/v1/connector-executions`, {
+      body: JSON.stringify({ accessToken: "access-secret", argv: ["get"], profile: "fixture", timeoutMs: 60_000, workspaceId: WORKSPACE_ID }),
+      headers: { "content-type": "application/json" },
+      method: "POST",
+    });
+
+    expect(response.status).toBe(502);
+    expect(await response.json()).toMatchObject({ code: "AGENT_SANDBOX_RUNNER_OUTPUT_TOO_LARGE" });
+    logged.mockRestore();
+  });
+
   it("rejects a connector profile name that is not a connector name", async () => {
     const engine = fakeEngine();
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);

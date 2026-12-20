@@ -96,6 +96,7 @@ function dependencies(auth: GoogleIntegrationAuthorization = personalAuth) {
     isMirrorCalendar: vi.fn().mockResolvedValue(false),
     resolveAuthorization: vi.fn().mockResolvedValue(auth),
     run: vi.fn().mockResolvedValue({ exitCode: 0, stderr: "", stdout: "{}" }),
+    stageAttachments: vi.fn(async (argv: readonly string[]) => ({ argv: [...argv], attachments: [] })),
     withAuthorizedExecution: vi.fn(async <T>(
       _auth: GoogleIntegrationAuthorization,
       operation: (accessToken: string, currentProfile: typeof profile) => Promise<T>,
@@ -186,6 +187,15 @@ describe("execute_google_workspace approval", () => {
     expect(outcome).not.toMatchObject({ code: "AGENT_GOOGLE_WORKSPACE_SUBAGENT_WRITE_FORBIDDEN" });
   });
 
+  it("reads a letter's file only into a file of the chat's folder, and takes a place to save to for nothing else (#618)", async () => {
+    const get = ["gmail", "users", "messages", "attachments", "get", "--params", '{"userId":"me","messageId":"m","id":"a"}'];
+    await expect(executeRaw({ argv: get })).rejects.toMatchObject({ code: "AGENT_GOOGLE_WORKSPACE_SAVE_TO_REQUIRED" });
+    await expect(executeRaw({ argv: ["gmail", "+triage"], saveTo: "/workspace/personal/a.pdf" } as never))
+      .rejects.toMatchObject({ code: "AGENT_GOOGLE_WORKSPACE_SAVE_TO_INVALID" });
+    const schema = (executeGoogleWorkspace as unknown as { inputSchema: { shape: Record<string, unknown> } }).inputSchema.shape;
+    expect(Object.keys(schema).sort()).toEqual(["argv", "saveTo"]);
+  });
+
   it("denies unreviewed commands and raw Gmail message changes", () => {
     expect(approval(["auth", "export"])).toMatchObject({ type: "denied" });
     expect(approval([
@@ -253,7 +263,38 @@ describe("createGoogleWorkspaceExecutor", () => {
       auth,
       "live-access-token",
       expect.anything(),
+      [],
     );
+  });
+
+  it("sends a letter with the runner's copies of its files instead of the chat's paths (#618)", async () => {
+    const deps = dependencies();
+    const copies = [{ contentBase64: "YWt0", name: "акт.docx" }];
+    deps.stageAttachments.mockResolvedValueOnce({
+      argv: ["gmail", "+send", "--to", "a@example.com", "-a", "/attachments/1/акт.docx"], attachments: copies,
+    });
+    const execute = createGoogleWorkspaceExecutor(deps as never);
+
+    await execute({ argv: ["gmail", "+send", "--to", "a@example.com", "-a", "/workspace/personal/акт.docx"] }, {} as never);
+
+    expect(deps.run).toHaveBeenCalledWith(
+      ["gmail", "+send", "--to", "a@example.com", "-a", "/attachments/1/акт.docx"],
+      "mutation",
+      personalAuth,
+      "live-access-token",
+      expect.anything(),
+      copies,
+    );
+  });
+
+  it("reads no token when a file to attach is missing", async () => {
+    const deps = dependencies();
+    deps.stageAttachments.mockRejectedValueOnce(Object.assign(new Error("нет файла"), { code: "AGENT_GOOGLE_WORKSPACE_ATTACHMENT_NOT_FOUND" }));
+    const execute = createGoogleWorkspaceExecutor(deps as never);
+
+    await expect(execute({ argv: ["gmail", "+send", "--to", "a@example.com", "-a", "/workspace/personal/нет.pdf"] }, {} as never))
+      .rejects.toMatchObject({ code: "AGENT_GOOGLE_WORKSPACE_ATTACHMENT_NOT_FOUND" });
+    expect(deps.withAuthorizedExecution).not.toHaveBeenCalled();
   });
 
   it("passes shell metacharacters as one unchanged argument", async () => {
@@ -309,6 +350,16 @@ describe("createGoogleWorkspaceExecutor", () => {
       { argv: ["calendar", "events", "list", "--params", "{}"] },
       {} as never,
     )).rejects.toThrowError(/AGENT_GOOGLE_WORKSPACE_OUTPUT_TOO_LARGE/u);
+  });
+
+  it("returns a read's whole answer when it goes to a file, not to the model (#618)", async () => {
+    const deps = dependencies();
+    const stdout = JSON.stringify({ data: "QUJD".repeat(100_000), size: 300_000 });
+    deps.run.mockResolvedValueOnce({ exitCode: 0, stderr: "", stdout });
+    const execute = createGoogleWorkspaceExecutor(deps as never);
+
+    await expect(execute({ argv: ["gmail", "users", "messages", "attachments", "get", "--params", "{}"], rawOutput: true }, {} as never))
+      .resolves.toMatchObject({ completed: true, kind: "read", stdout });
   });
 
   it("reports bounded success after an oversized mutation result", async () => {

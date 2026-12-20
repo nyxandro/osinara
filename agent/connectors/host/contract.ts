@@ -199,6 +199,12 @@ export interface ConnectorRunnerProfile {
   readonly tokenVariable: string;
   /** Throws for a command the connector never allows; the runner calls it again before it starts anything. */
   validate(argv: readonly string[]): void;
+  /**
+   * The paths of the files a valid command makes the program read and send (#618). The runner accepts a command that
+   * names files only when each is a copy the request carries, put by the runner itself under `/attachments`; a profile
+   * without it never receives copies.
+   */
+  attachmentArguments?(argv: readonly string[]): readonly string[];
 }
 
 export function defineConnector(declaration: ConnectorDeclaration): ConnectorDeclaration {
