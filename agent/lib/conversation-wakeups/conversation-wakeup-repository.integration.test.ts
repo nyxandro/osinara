@@ -7,16 +7,17 @@
  * - A due occurrence waits in the chat queue behind that chat's messages, then holds the queue
  *   against new messages until it completes; the scheduler's recoveries never touch it meanwhile.
  * - A crashed wake-up is reclaimed even when messages already wait behind it.
- * - Preparation revalidates the conversation: a pause withdraws the run, a new or failed
- *   conversation parks it, a pending approval defers it, a schedule that no longer waits closes it.
+ * - Preparation revalidates the conversation: a pause withdraws the run, a conversation gone with no replacement
+ *   parks it, a pending approval defers it, a schedule that no longer waits closes it. A conversation waiting to be
+ *   replaced still runs it (#618, `wakeup-continuity.integration.test.ts`).
  * - A wake-up creates its turn in the conversation's runtime session, bound to the item; one that
  *   loses its lease is reclaimed with that turn, never resent.
- * - A handoff that never started parks the schedule unless a turn was admitted meanwhile.
+ * - A handoff that never started sends the schedule to its next time unless a turn was admitted meanwhile (#618).
  * - The turn's completion counts the execution; a second wake-up of the same conversation runs too.
  * - A wake-up still waiting in the queue, or one that already ended, can be deleted with its schedule.
  * - Every terminal transition frees the chat's lane mark, and a claim in flight on the chat queue
  *   keeps the other kind of claim out.
- * - A turn refused before admission parks its wake-up; only the run's own turn closes the run.
+ * - A turn refused before admission sends its wake-up to its next time; only the run's own turn closes the run.
  * - The scheduler's sweep closes a run whose item ended: unstarted past its deadline, or lost.
  * - The planned-wakeups block lists the author's open and self-paused wake-ups only.
  */
@@ -360,17 +361,8 @@ describeWithDatabase("conversation wake-ups", () => {
     expect((await conversationWakeupRepository.claimNext(LEASE))?.id).toBe(claim!.id);
   });
 
-  it("parks a wake-up whose conversation failed and defers one that waits for an approval", async () => {
-    const failed = await createWakeup();
-    await queueDue();
-    await database().query("UPDATE conversation_sessions SET rotation_requested_at = now() WHERE id = $1", [sessionId]);
-    const first = await conversationWakeupRepository.claimNext(LEASE);
-    expect(await conversationWakeupRepository.prepare(first!, conversationCanonicalRouteToken)).toEqual({ kind: "withdrawn" });
-    const parked = await database().query("SELECT status, last_error_code FROM agent_schedules WHERE id = $1", [failed.id]);
-    expect(parked.rows[0]).toEqual({ last_error_code: CONVERSATION_CHANGED_CODE, status: "paused" });
-    expect(await laneMark()).toBeNull();
-
-    await database().query("UPDATE conversation_sessions SET rotation_requested_at = NULL, pending_operation = true WHERE id = $1", [sessionId]);
+  it("defers a wake-up whose conversation waits for an approval", async () => {
+    await database().query("UPDATE conversation_sessions SET pending_operation = true WHERE id = $1", [sessionId]);
     const waiting = await createWakeup();
     const job = await queueDue();
     const second = await conversationWakeupRepository.claimNext(LEASE);
@@ -401,7 +393,7 @@ describeWithDatabase("conversation wake-ups", () => {
     expect(await laneMark()).toBeNull();
   });
 
-  it("parks a handoff that never started unless a turn was admitted meanwhile", async () => {
+  it("sends a handoff that never started to its next time unless a turn was admitted meanwhile", async () => {
     const schedule = await createWakeup();
     const job = await queueDue();
     const claim = await conversationWakeupRepository.claimNext(LEASE);
@@ -409,15 +401,16 @@ describeWithDatabase("conversation wake-ups", () => {
     await conversationWakeupRepository.bindDispatch(database(), claim!, { ...handoff(), sessionId: "ses_agent_1", turnId: "turn_wakeup" });
 
     expect(await conversationWakeupRepository.withdrawNotStarted(claim!, "AGENT_CONVERSATION_WAKEUP_NOT_STARTED")).toBe(true);
-    const parked = await database().query("SELECT status, last_error_code FROM agent_schedules WHERE id = $1", [schedule.id]);
-    expect(parked.rows[0]).toEqual({ last_error_code: "AGENT_CONVERSATION_WAKEUP_NOT_STARTED", status: "paused" });
+    const moved = await database().query(
+      "SELECT status, last_error_code, next_run_at > now() AS later FROM agent_schedules WHERE id = $1", [schedule.id],
+    );
+    expect(moved.rows[0]).toEqual({ last_error_code: "AGENT_CONVERSATION_WAKEUP_NOT_STARTED", later: true, status: "active" });
     expect(await laneMark()).toBeNull();
     // A turn that still arrives finds no run to admit it and stops before the model.
     await expect(conversationWakeupRunRepository.admitTurn({
       applicationSessionId: sessionId, agentSessionId: "ses_agent_1", agentTurnId: "turn_4", runId: job.runId,
     })).rejects.toThrow("AGENT_SCHEDULE_ATTEMPT_STALE");
 
-    await agentScheduleRepository.update(auth, schedule.id, { enabled: true, operationKey: "resume" });
     await database().query("UPDATE agent_schedules SET next_run_at = now() - interval '1 second' WHERE id = $1", [schedule.id]);
     const again = await queueDue();
     const next = await conversationWakeupRepository.claimNext(LEASE);
@@ -495,7 +488,7 @@ describeWithDatabase("conversation wake-ups", () => {
     }
   });
 
-  it("parks a wake-up whose turn was refused before admission and ignores another turn", async () => {
+  it("sends a wake-up whose turn was refused before admission to its next time and ignores another turn", async () => {
     const schedule = await createWakeup();
     const job = await queueDue();
     const claim = await conversationWakeupRepository.claimNext(LEASE);
@@ -506,11 +499,10 @@ describeWithDatabase("conversation wake-ups", () => {
     // Deliveries of other turns in the same conversation must not make this run look delivered.
     expect(await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), failureCode: "AGENT_TELEGRAM_PROCESSING_TIMEOUT" }))
       .toBe(true);
-    const parked = await database().query("SELECT status, last_error_code FROM agent_schedules WHERE id = $1", [schedule.id]);
-    expect(parked.rows[0]).toEqual({ last_error_code: "AGENT_CONVERSATION_WAKEUP_NOT_STARTED", status: "paused" });
+    const moved = await database().query("SELECT status, last_error_code FROM agent_schedules WHERE id = $1", [schedule.id]);
+    expect(moved.rows[0]).toEqual({ last_error_code: "AGENT_CONVERSATION_WAKEUP_NOT_STARTED", status: "active" });
     expect(await laneMark()).toBeNull();
 
-    await agentScheduleRepository.update(auth, schedule.id, { enabled: true, operationKey: "resume" });
     await database().query("UPDATE agent_schedules SET next_run_at = now() - interval '1 second' WHERE id = $1", [schedule.id]);
     const again = await queueDue();
     const next = await conversationWakeupRepository.claimNext(LEASE);
@@ -532,8 +524,8 @@ describeWithDatabase("conversation wake-ups", () => {
     await conversationWakeupRepository.fail(first!, { code: "AGENT_TELEGRAM_PROCESSING_TIMEOUT", message: "lost" });
 
     await agentScheduleDispatchRepository.claimDue({ leaseMilliseconds: LEASE, limit: 10, now: new Date() });
-    const parked = await database().query("SELECT status, last_error_code FROM agent_schedules WHERE id = $1", [unstarted.id]);
-    expect(parked.rows[0]).toEqual({ last_error_code: "AGENT_CONVERSATION_WAKEUP_NOT_STARTED", status: "paused" });
+    const moved = await database().query("SELECT status, last_error_code FROM agent_schedules WHERE id = $1", [unstarted.id]);
+    expect(moved.rows[0]).toEqual({ last_error_code: "AGENT_CONVERSATION_WAKEUP_NOT_STARTED", status: "active" });
 
     // The failed item rotated the conversation; the next wake-up belongs to the next conversation.
     await database().query("UPDATE conversation_sessions SET rotation_requested_at = NULL WHERE id = $1", [sessionId]);

@@ -5,8 +5,9 @@
  * - `loadLiveConversationSession`: the live canonical session at the chat's route, if it is still
  *   the bound conversation; `null` when the chat moved on.
  *
- * A session that the next message will replace, because it failed or a rotation was requested,
- * counts as a changed conversation: what the wake-up or monitor was set up for is left behind.
+ * A session that the next message will replace, because it failed or a rotation was requested, is still live
+ * until then (#618): a long task's card carries what the wake-up needs, and the replacement moves the chat's
+ * wake-ups along (`conversation-wakeup-rebind.ts`), so the task does not stop waiting for a message.
  */
 import type { PoolClient } from "pg";
 
@@ -27,11 +28,9 @@ export async function loadLiveConversationSession(
     agent_session_id: string | null;
     id: string;
     pending_operation: boolean;
-    rotation_requested: boolean;
     thread_id: string;
   }>(
-    `SELECT session.id::text, session.thread_id::text, session.agent_session_id, session.pending_operation,
-            session.rotation_requested_at IS NOT NULL AS rotation_requested
+    `SELECT session.id::text, session.thread_id::text, session.agent_session_id, session.pending_operation
        FROM conversation_session_routes route
        JOIN conversation_sessions session ON session.id = route.session_id
       WHERE route.base_continuation_token = $1 AND session.retired_at IS NULL AND session.kind = 'canonical'
@@ -39,7 +38,7 @@ export async function loadLiveConversationSession(
     [route.baseContinuationToken, route.conversationSessionId],
   );
   const live = session.rows[0];
-  if (!live || live.agent_session_id === null || live.rotation_requested) return null;
+  if (!live || live.agent_session_id === null) return null;
   return {
     agentSessionId: live.agent_session_id,
     applicationSessionId: live.id,
