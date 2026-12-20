@@ -5,7 +5,7 @@
  * - A wake-up runs in its conversation while that conversation waits to be replaced, and moves into the new
  *   conversation when the chat's next message replaces it: by the person's request, after a failure or after a pause.
  * - A wake-up whose turn never started, or that failed before its hand-off, goes on at its next time instead of
- *   stopping: the run is written off, the schedule stays active, and a failure still raises its incident.
+ *   stopping: the run is written off, the schedule stays active, and a failure raises one incident per cause.
  * - A wake-up whose author is gone still ends.
  */
 import { randomUUID } from "node:crypto";
@@ -20,6 +20,7 @@ import { sessionRepository } from "../sessions/session-repository.js";
 import { telegramIngressRepository } from "../telegram-ingress-repository.js";
 import { NO_BURSTS } from "../telegram-ingress.test-fixtures.js";
 import { conversationWakeupRepository } from "./conversation-wakeup-repository.js";
+import { conversationWakeupRunRepository } from "./conversation-wakeup-run-repository.js";
 import { WAKEUP_NOT_STARTED_CODE } from "./conversation-wakeup-transitions.js";
 import { conversationCanonicalRouteToken } from "./conversation-wakeup-turn.js";
 
@@ -139,6 +140,28 @@ describeWithDatabase("a long task that does not stop by itself", () => {
       .toMatchObject({ kind: "ready", wakeup: { agentSessionId: "ses_agent_2", applicationSessionId: replaced.id } });
   });
 
+  it("starts in the new conversation when it was queued before the old one was replaced", async () => {
+    const schedule = await createWakeup();
+    const job = await queueDue();
+    await database().query("UPDATE conversation_sessions SET rotation_requested_at = now() WHERE id = $1", [sessionId]);
+    // The person's message is ahead of the wake-up in the chat's queue and replaces the conversation first.
+    const replaced = await sessionRepository.prepareTurn({
+      baseContinuationToken: "101::", familyId, groupId: null, kind: "canonical", now: new Date(),
+      scope: "personal", telegramForumTopicId: null, userId,
+    });
+    await sessionRepository.bindAgentSession(replaced.id, "ses_agent_2");
+
+    const claim = await conversationWakeupRepository.claimNext(LEASE);
+    expect(await conversationWakeupRepository.prepare(claim!, conversationCanonicalRouteToken))
+      .toMatchObject({ kind: "ready", wakeup: { applicationSessionId: replaced.id, scheduleId: schedule.id } });
+    await conversationWakeupRepository.bindDispatch(database(), claim!, {
+      admissionDeadlineAt: new Date(Date.now() + 60_000), id: randomUUID(), sessionId: "ses_agent_2", turnId: "turn_wakeup",
+    });
+    await expect(conversationWakeupRunRepository.admitTurn({
+      applicationSessionId: replaced.id, agentSessionId: "ses_agent_2", agentTurnId: "turn_2", runId: job.runId,
+    })).resolves.toBeUndefined();
+  });
+
   it("goes on at its next time when its turn never started", async () => {
     const schedule = await createWakeup();
     await queueDue();
@@ -163,8 +186,17 @@ describeWithDatabase("a long task that does not stop by itself", () => {
     expect(await state(schedule.id)).toMatchObject({ last_error_code: "AGENT_SANDBOX_RUNNER_UNAVAILABLE", later: true, status: "active" });
     const run = await database().query("SELECT status FROM agent_schedule_runs WHERE id = $1", [job.runId]);
     expect(run.rows[0]).toEqual({ status: "failed" });
-    const incidents = await database().query("SELECT code FROM operational_incidents WHERE operation_key = $1", [`schedule-run:${job.runId}`]);
+    // One incident for the wake-up and the cause: a failure that repeats at every run does not flood the owner.
+    const incidents = await database().query(
+      "SELECT code FROM operational_incidents WHERE operation_key = $1", [`schedule-skip:${schedule.id}:AGENT_SANDBOX_RUNNER_UNAVAILABLE`],
+    );
     expect(incidents.rows).toEqual([{ code: "AGENT_SCHEDULE_EXECUTION_FAILED" }]);
+
+    await database().query("UPDATE agent_schedules SET next_run_at = now() - interval '1 second' WHERE id = $1", [schedule.id]);
+    await queueDue();
+    const again = await conversationWakeupRepository.claimNext(LEASE);
+    await conversationWakeupRepository.fail(again!, { code: "AGENT_SANDBOX_RUNNER_UNAVAILABLE", message: "runner down" });
+    expect((await database().query("SELECT count(*)::int AS count FROM operational_incidents")).rows[0]).toEqual({ count: 1 });
   });
 
   it("still ends when its author is gone", async () => {

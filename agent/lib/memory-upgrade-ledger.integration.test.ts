@@ -196,6 +196,7 @@ const POST_V0101_MIGRATIONS = [
   "161_schedule_history_ceiling.sql",
   "162_software_update_redelivery.sql",
   "163_telegram_group_candidates.sql",
+  "164_agent_schedule_requested_next_run.sql",
 ] as const;
 
 const EXPECTED_R0_R7_TABLES = [

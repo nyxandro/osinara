@@ -122,7 +122,8 @@ export async function failUnstartedRun(client: PoolClient, scheduleId: string, r
       WHERE id = $1 AND status IN ('dispatching', 'running')`,
     [runId, code],
   );
-  if (SCHEDULE_ENDING_CODES.has(code)) {
+  const ending = SCHEDULE_ENDING_CODES.has(code);
+  if (ending) {
     await client.query(
       `UPDATE agent_schedules
           SET status = 'failed', pause_requested = false, lease_token = NULL, lease_expires_at = NULL,
@@ -139,6 +140,8 @@ export async function failUnstartedRun(client: PoolClient, scheduleId: string, r
              'Не удалось выполнить пробуждение в разговоре. Проверьте состояние сценария.',
              jsonb_build_object('scheduleId', $2::text, 'runId', $3::text, 'causeCode', $4::text))
      ON CONFLICT (operation_key) DO NOTHING`,
-    [`schedule-run:${runId}`, scheduleId, runId, code],
+    // The owner gets each incident privately: a wake-up that goes on and fails the same way at every run (#618)
+    // raises one incident for that cause, not one per run.
+    [ending ? `schedule-run:${runId}` : `schedule-skip:${scheduleId}:${code}`, scheduleId, runId, code],
   );
 }

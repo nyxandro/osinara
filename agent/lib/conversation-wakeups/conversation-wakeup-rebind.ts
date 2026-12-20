@@ -19,6 +19,15 @@ export async function rebindConversationWakeups(client: PoolClient, replacedSess
       RETURNING id::text`,
     [replacedSessionId, replacementSessionId],
   );
+  if (moved.rows.length === 0) return;
+  // A run already queued but not yet handed to the runtime starts in the new conversation too: its turn is created
+  // where the schedule points, and its admission checks the run's conversation.
+  await client.query(
+    `UPDATE agent_schedule_runs SET application_session_id = $2, updated_at = now()
+      WHERE application_session_id = $1 AND status = 'dispatching' AND agent_turn_id IS NULL
+        AND schedule_id = ANY($3::uuid[])`,
+    [replacedSessionId, replacementSessionId, moved.rows.map((row) => row.id)],
+  );
   for (const schedule of moved.rows) {
     console.info(JSON.stringify({
       code: "AGENT_CONVERSATION_WAKEUP_REBOUND", from: replacedSessionId, scheduleId: schedule.id, to: replacementSessionId,

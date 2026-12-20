@@ -233,7 +233,8 @@ export function buildConnectorContainerOptions(
       Mounts: [
         volumeMount(runtime.workspaceVolume, "/workspace", request.workspaceId),
         // The copies a command attaches (#618): a volume of this container only, removed with it.
-        ...(request.attachments === undefined ? [] : [{ Target: CONNECTOR_ATTACHMENTS_DIRECTORY, Type: "volume" as const }]),
+        // An empty source is an anonymous volume, which `remove({ v: true })` deletes with the container.
+        ...(request.attachments === undefined ? [] : [{ Source: "", Target: CONNECTOR_ATTACHMENTS_DIRECTORY, Type: "volume" as const }]),
       ],
       NanoCpus: profile.nanoCpus,
       NetworkMode: runtime.egressNetwork,

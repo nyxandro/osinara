@@ -220,7 +220,7 @@ describe("executeConnectorContainer", () => {
 
     expect(harness.docker.createContainer).toHaveBeenCalledWith(expect.objectContaining({
       HostConfig: expect.objectContaining({
-        Mounts: expect.arrayContaining([{ Target: "/attachments", Type: "volume" }]),
+        Mounts: expect.arrayContaining([{ Source: "", Target: "/attachments", Type: "volume" }]),
         ReadonlyRootfs: true,
       }),
       WorkingDir: "/attachments",

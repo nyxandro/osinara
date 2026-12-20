@@ -96,7 +96,9 @@ function dependencies(auth: GoogleIntegrationAuthorization = personalAuth) {
     isMirrorCalendar: vi.fn().mockResolvedValue(false),
     resolveAuthorization: vi.fn().mockResolvedValue(auth),
     run: vi.fn().mockResolvedValue({ exitCode: 0, stderr: "", stdout: "{}" }),
-    stageAttachments: vi.fn(async (argv: readonly string[]) => ({ argv: [...argv], attachments: [] })),
+    stageAttachments: vi.fn(async (argv: readonly string[]) => ({
+      argv: [...argv], attachments: [] as Array<{ contentBase64: string; name: string }>,
+    })),
     withAuthorizedExecution: vi.fn(async <T>(
       _auth: GoogleIntegrationAuthorization,
       operation: (accessToken: string, currentProfile: typeof profile) => Promise<T>,
