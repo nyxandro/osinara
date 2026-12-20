@@ -5,6 +5,7 @@
  * - Generation-zero session creation and stable route aliases.
  * - Monotonic agent session rebinding after a terminal replacement.
  * - Rotation after thresholds while pending operations remain pinned.
+ * - A failure that ends the conversation starts a new one on the next message; any other keeps it (#615).
  * - Stable sandbox identity across generations and replacement at a trust-zone boundary.
  * - Retention leasing for retired agent sessions.
  * - Monotonic per-session Telegram group timeline cursors.
@@ -170,6 +171,34 @@ describeWithDatabase("session repository", () => {
     await expect(sessionRepository.isCurrentAgentSession(rotated.id, "wrun_new")).resolves.toBe(true);
   });
 
+  // Production, 20 December 2026: every message of a chat failed with the same compaction error, and
+  // nothing a person could do started a new conversation (#615).
+  it("starts a new conversation after a failure that ends it, and keeps it after another", async () => {
+    const f = await fixture();
+    const turnAt = (now: string) => sessionRepository.prepareTurn({
+      baseContinuationToken: "105::",
+      kind: "canonical",
+      telegramForumTopicId: null,
+      familyId: f.familyId,
+      groupId: null,
+      now: new Date(now),
+      scope: "personal",
+      userId: f.userId,
+    });
+    const current = await turnAt("2026-12-20T17:00:00.000Z");
+    await sessionRepository.bindAgentSession(current.id, "wrun_01MAA6Y7EFCVBJ30YQ3Y7F7FKA");
+
+    await expect(sessionRepository.recordTurnFailed(current.id, "wrun_01MAA6Y7EFCVBJ30YQ3Y7F7FKA", false))
+      .resolves.toBe("recorded");
+    await expect(turnAt("2026-12-20T17:10:00.000Z")).resolves.toMatchObject({ id: current.id, rotated: false });
+
+    await expect(sessionRepository.recordTurnFailed(current.id, "wrun_01MAA6Y7EFCVBJ30YQ3Y7F7FKA", true))
+      .resolves.toBe("recorded");
+    const next = await turnAt("2026-12-20T17:16:30.000Z");
+    expect(next).toMatchObject({ continuationToken: "105:::osinara:1", generation: 1, rotated: true });
+    expect(next.id).not.toBe(current.id);
+  });
+
   it("moves every delivered Telegram alias to the new generation during rotation", async () => {
     const f = await fixture();
     const current = await sessionRepository.prepareTurn({
@@ -236,7 +265,7 @@ describeWithDatabase("session repository", () => {
     await expect(sessionRepository.bindAgentSession(current.id, newRoot)).resolves.toBe("recorded");
     await sessionRepository.markPendingOperation(current.id, true);
     await expect(sessionRepository.recordTurnCompleted(current.id, oldRoot, false, true)).resolves.toBe("stale");
-    await expect(sessionRepository.recordTurnFailed(current.id, oldRoot)).resolves.toBe("stale");
+    await expect(sessionRepository.recordTurnFailed(current.id, oldRoot, true)).resolves.toBe("stale");
 
     const stored = await database().query<{
       completed_turns: number;

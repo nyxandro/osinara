@@ -3,7 +3,8 @@
  *
  * Constructs covered:
  * - Only a turn a person's Telegram message started gets the notice, with the failure's code.
- * - No notice for lost access, nor in the owner's own private chat, where the owner's failure notice says it.
+ * - No notice for lost access, nor in the owner's own private chat, where the owner's failure notice says it —
+ *   except a failure that starts a new conversation, which that notice does not say (#615).
  * - The notice goes through the turn's final-delivery outbox and replies to the person's message.
  * - A notice that cannot go is logged; it never fails the turn's cleanup.
  */
@@ -65,6 +66,16 @@ describe("failed turn notice", () => {
     await noticeFailedTurn({ applicationSessionId: "app-1", channel, code, ctx: context(attributes) });
 
     expect(delivery.deliver).not.toHaveBeenCalled();
+  });
+
+  it("tells the owner in their own private chat too when the failure starts a new conversation (#615)", async () => {
+    const ownChat = { state: { chatId: "101", chatType: "private" }, telegram: { chatId: "101" } } as never;
+    await noticeFailedTurn({
+      applicationSessionId: "app-1", channel: ownChat, code: "AGENT_COMPACTION_OUTPUT_TOO_LARGE",
+      ctx: context({ osinaraTelegramUpdateId: "1002", role: "owner", telegramChatId: "101", telegramChatType: "private", telegramReplyToMessageId: "56" }),
+    });
+
+    expect(delivery.deliver).toHaveBeenCalledTimes(1);
   });
 
   it("stays silent when the turn's own answer had begun going out", async () => {

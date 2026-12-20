@@ -8,11 +8,14 @@
  * reach — got nothing, while the owner got a failure notice. The notice goes only for a turn a person's
  * Telegram message started: a scenario, a wake-up and a background task's event have their own ends, and a
  * turn closed for lost access must not speak. The owner's own private chat gets none either: the owner's
- * failure notice already says it there. It travels as the turn's final message, through the outbox, so a
- * replayed failure never sends it twice and a turn whose answer had started going gets none.
+ * failure notice already says it there — except after a failure that ends the conversation, which that
+ * notice does not say: the next message starts a new one (#615). It travels as the turn's final message,
+ * through the outbox, so a replayed failure never sends it twice and a turn whose answer had started going
+ * gets none.
  */
 import type { TelegramEventContext, TelegramTurnContext } from "../runtime/telegram/channel-types.js";
 
+import { failureEndsConversation } from "./sessions/session-policy.js";
 import { deliverTelegramFinalOutput } from "./telegram-final-delivery.js";
 import { telegramFinalDeliveryRepository } from "./telegram-final-delivery-repository.js";
 import { postTelegramPresentationChunk } from "./telegram-presentation-post.js";
@@ -22,16 +25,23 @@ const ACCESS_REVOKED = "AGENT_TURN_ACCESS_REVOKED";
 
 function noticeText(code: string, actedBeforeFailure: boolean): string {
   // An action may have landed before the failure: repeating the request blindly could do it twice.
-  const next = actedBeforeFailure
-    ? "Часть действий могла выполниться — проверьте результат, прежде чем повторять."
-    : "Попробуйте написать ещё раз чуть позже.";
+  const acted = "Часть действий могла выполниться — проверьте результат, прежде чем повторять.";
+  if (failureEndsConversation(code)) {
+    const repeat = actedBeforeFailure ? acted : "Повторите, пожалуйста, последнюю просьбу.";
+    return "Не получилось ответить на это сообщение: разговор в этом чате стал слишком длинным, и продолжить его не получается. "
+      + "Начинаю новый разговор: прошлые сообщения я больше не вижу, но всё, что сохранено в памяти, помню. "
+      // A conversation's own wake-ups and monitors are withdrawn with it; reminders and scenarios are not.
+      + "Проверки, которые я сам назначил себе в этом разговоре, отменились, а напоминания и сценарии остаются. "
+      + `${repeat} Код: ${code}`;
+  }
+  const next = actedBeforeFailure ? acted : "Попробуйте написать ещё раз чуть позже.";
   return `Не получилось ответить на это сообщение: сбой на моей стороне. ${next} Код: ${code}`;
 }
 
 function wanted(ctx: TelegramTurnContext, code: string): boolean {
   const attributes = ctx.session.auth.current?.attributes;
   if (typeof attributes?.osinaraTelegramUpdateId !== "string" || code === ACCESS_REVOKED) return false;
-  return !(attributes.role === "owner" && attributes.telegramChatType === "private");
+  return failureEndsConversation(code) || !(attributes.role === "owner" && attributes.telegramChatType === "private");
 }
 
 export async function noticeFailedTurn(input: {

@@ -8,6 +8,7 @@
  * - `executeStepCalls`: runs the planned calls concurrently, writing the intent before each one;
  *   after a crash it reruns an interrupted call only when the tool is replay-safe, and a call whose
  *   tool is no longer granted does not run. An `agent` call runs as a child turn (`DelegateCall`).
+ *   A result, a child's answer included, is journaled without its encoded data (#615).
  * - `UNKNOWN_OUTCOME_OUTPUT`: what the model reads about a call whose outcome is unknown.
  * - `STORAGE_OUTCOME_UNKNOWN_OUTPUT`: the same for a call whose write may have been committed before the
  *   storage connection broke (#539).
@@ -21,6 +22,7 @@ import type { ToolContext, ToolDefinition } from "../tool.js";
 import type { StepToolCall } from "./model-call.js";
 import { decideToolApproval, executeToolCall, resolveToolCallInput, ToolOutcomeUnknownError, type ToolResultOutput } from "./tool-calls.js";
 import { logRejectedToolCall, rejectedToolCall } from "./tool-input-errors.js";
+import { omitEncodedData } from "./tool-output-encoded-data.js";
 import type { SubagentInputRequest, ToolCallRecord } from "./turn-types.js";
 
 export type PlannedCall = Omit<ToolCallRecord, "stepIndex">;
@@ -35,6 +37,17 @@ export const STORAGE_OUTCOME_UNKNOWN_OUTPUT: ToolResultOutput = {
   type: "error-text",
   value: "AGENT_TOOL_OUTCOME_UNKNOWN: The connection to storage broke while this call was saving, so the change may or may not have been saved. It was not repeated. Check the actual state before trying again, and tell the user if it matters.",
 };
+
+/** The journal holds what the model reads, and the history is built from it: base64 never enters it. */
+function withoutEncodedData(call: { readonly callId: string; readonly toolName: string }, output: ToolResultOutput): ToolResultOutput {
+  const result = omitEncodedData(output);
+  if (result.omittedCharacters > 0) {
+    console.info(JSON.stringify({
+      callId: call.callId, code: "AGENT_TOOL_OUTPUT_ENCODED_DATA_OMITTED", omittedCharacters: result.omittedCharacters, toolName: call.toolName,
+    }));
+  }
+  return result.output;
+}
 
 function unavailableOutput(toolName: string): ToolResultOutput {
   return {
@@ -103,8 +116,9 @@ async function delegate(input: { readonly call: ToolCallRecord; readonly delegat
     await journal.park(call.callId, result.request);
     return { ...call, inputRequest: result.request, output: null, state: "awaiting_input" };
   }
-  await journal.settle(call.callId, "completed", result.output);
-  return { ...call, output: result.output, state: "completed" };
+  const output = withoutEncodedData(call, result.output);
+  await journal.settle(call.callId, "completed", output);
+  return { ...call, output, state: "completed" };
 }
 
 export async function executeStepCalls(input: {
@@ -132,7 +146,7 @@ export async function executeStepCalls(input: {
     if (call.state === "planned") await input.journal.markIntent(call.callId);
     let output: ToolResultOutput;
     try {
-      output = await executeToolCall(definition, call.input, input.contextFor(call));
+      output = withoutEncodedData(call, await executeToolCall(definition, call.input, input.contextFor(call)));
     } catch (error) {
       if (!(error instanceof ToolOutcomeUnknownError)) throw error;
       await input.journal.settle(call.callId, "unknown", STORAGE_OUTCOME_UNKNOWN_OUTPUT);

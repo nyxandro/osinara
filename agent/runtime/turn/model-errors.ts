@@ -148,7 +148,7 @@ export function modelCallFailure(error: unknown): unknown {
   if (isContextOverflow(error)) {
     return new AppError(
       "AGENT_MODEL_CONTEXT_OVERFLOW",
-      "История разговора стала слишком длинной для модели, и ответить не удалось. Повтор того же запроса не поможет",
+      "История разговора стала слишком длинной для модели, и ответить не удалось",
       { cause: error },
     );
   }
