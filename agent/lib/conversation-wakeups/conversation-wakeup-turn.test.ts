@@ -6,7 +6,8 @@
  *   only the dispatch mark and admission deadline an ordinary turn carries too.
  * - A family-group wake-up carries the group's verified skill policy and memory scope.
  * - The canonical route matches the route an ordinary message of that chat follows.
- * - The model-facing message names the run's own coordinates, note, and limit.
+ * - The model-facing message names the run's own coordinates and limit; the task's card is in the turn's long-task
+ *   cards, not copied into the message (#618).
  * - A monitor's run also carries why it woke the agent and what its check printed, as untrusted
  *   data, and says when it is the last run of the watch.
  * - The planned-wakeups block marks a wake-up whose conversation changed, and shows a monitor's
@@ -122,14 +123,16 @@ describe("conversationCanonicalRouteToken", () => {
 });
 
 describe("conversationWakeupMessage", () => {
-  it("names the run, its note and its limit, with the current time as context", () => {
+  it("names the run and its limit, with the current time as context", () => {
     const { context, message } = conversationWakeupMessage(wakeup, NOW);
 
     expect(message).toContain("<conversation_wakeup>");
     expect(message).toContain(`schedule_id: ${wakeup.scheduleId}`);
     expect(message).toContain("execution_number: 3");
     expect(message).toContain("max_runs: 6");
-    expect(message).toContain("Проверь статус заказа 6426132");
+    // The card rides in the turn tail every turn (#618): a copy here would pile up in the history run after run.
+    expect(message).not.toContain("Проверь статус заказа 6426132");
+    expect(message).not.toContain("Скажи, когда привезут кофе");
     expect(message).toContain("scheduled_for_local: 2026-09-25 12:59:00 Europe/Moscow");
     expect(context.join("\n")).toContain("captured_at_utc: 2026-09-25T10:00:00.000Z");
     // Silence is offered in the wake-up itself, never in the rules every mode reads.

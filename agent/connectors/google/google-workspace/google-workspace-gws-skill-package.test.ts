@@ -114,7 +114,8 @@ describe("Google Workspace gws skill packages", () => {
     expect(shared).toContain("A mutation runs at once, without a confirmation card");
     expect(shared).toMatch(/is never a substitute\s+for that approval/u);
     expect(shared).toContain("Do not automatically retry failed `gws` mutations");
-    expect(shared).toContain("Do not pass `--upload`, `--output`, `--output-dir`, `--attach`, `-a`, or `-o`");
+    expect(shared).toContain("Do not pass `--upload`, `--output`, `--output-dir`, or `-o`");
+    expect(shared).toContain("`-a`/`--attach` works only in `gmail +send`, `+reply`, `+reply-all` and `+forward`");
   });
 
   it("documents Google People contact mutation policy", async () => {

@@ -44,7 +44,7 @@ export default defineTool({
     `Change the state of up to ${GMAIL_MESSAGE_BATCH_MAX} exact Gmail messages in one call: trash, delete forever, restore, mark read or unread.`,
     "Only on the user's direct request; copy messageIds and profileRef unchanged from the Gmail result. \"Удали\" without the word \"навсегда\" means trash.",
     `Pass all selected messages in one call, not one by one; if there are more than ${GMAIL_MESSAGE_BATCH_MAX}, continue with the next calls without asking. Not for reading or searching.`,
-    "List the messages first only if the user asked to see them. A scenario run only reads.",
+    "List the messages first only if the user asked to see them. A delegated task or a separate scenario run only reads.",
     "Done for a batch only with completed=true; do not repeat a batch automatically.",
   ].join(" "),
   inputSchema: gmailMessageInputSchema,
