@@ -38,7 +38,8 @@ describe("Osinara agent", () => {
 
   it("resolves the turn blocks in their fixed order", () => {
     expect(agent.instructionResolvers.map((resolver) => resolver.name)).toEqual([
-      "conversation-mode", "delegation", "presentation-preferences", "reaction-set", "previous-task-steps", "retrieved-memory",
+      "conversation-mode", "delegation", "presentation-preferences", "long-task-cards", "reaction-set", "previous-task-steps",
+      "retrieved-memory",
     ]);
   });
 

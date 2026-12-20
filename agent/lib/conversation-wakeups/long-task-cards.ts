@@ -1,0 +1,173 @@
+/**
+ * Long-task cards: the wake-ups of a chat with what each knows, in front of the model on every turn (#618).
+ *
+ * Exports:
+ * - `LONG_TASK_CARDS_OPEN_TAG`, `LONG_TASK_CARDS_CLOSE_TAG`: the lines that delimit the block, which rides in the
+ *   turn tail (`prompt/turn-memory-projection.ts`) and so never stays in the history.
+ * - `LongTaskCard`: one wake-up as the card shows it.
+ * - `LongTaskCardsChat`: whose tasks a turn reads.
+ * - `longTaskCardsChatOf`: the chat of the turn, or null for a turn that reads none.
+ * - `longTaskCardsRepository`: the cards of a chat.
+ * - `formatLongTaskCards`: the block, or null for a chat without tasks.
+ * - `LONG_TASK_CARDS_UNAVAILABLE_BLOCK`: the block when the cards could not be read.
+ *
+ * Key constructs:
+ * - A card is the wake-up's assignment (`user_request`: the person's request and limits, which only a turn with the
+ *   person changes) and its state (`scenario_prompt`: the agent's own note). A long task lasts weeks and the history
+ *   gets compacted meanwhile: the card keeps it whole, and «как там?» is answered from it.
+ * - In a private chat the person's own tasks are read; in a family group the tasks of that group or topic, which all
+ *   its members see in the shared history anyway. A delegated child, a background task, an isolated scenario and an
+ *   external group read none.
+ * - Open tasks come first; one that ended stays visible for a week, so «продолжай» after the last run finds it.
+ */
+import type { SessionAuth } from "../../runtime/context.js";
+
+import { isScheduledSession } from "../agent-schedules/scheduled-session.js";
+import { database } from "../database.js";
+import { isMemoryReviewSession } from "../memory-review/memory-review-session.js";
+import { isRestrictedChildTurn } from "../restricted-child-turn.js";
+import { localScheduledTime } from "../scheduling/local-time.js";
+import { escapeUntrustedContextJson } from "../untrusted-context-json.js";
+import { CONVERSATION_CHANGED_CODE, WAKEUP_HANDOFF_FAILED_CODE, WAKEUP_NOT_STARTED_CODE } from "./conversation-wakeup-transitions.js";
+
+export const LONG_TASK_CARDS_OPEN_TAG = "<long_task_cards>";
+export const LONG_TASK_CARDS_CLOSE_TAG = "</long_task_cards>";
+
+/** Three open wake-ups fit a chat; the rest are paused or recently ended ones. */
+const LONG_TASK_CARDS_LIMIT = 8;
+/** How long a task that ended stays on its chat's cards. */
+const ENDED_TASK_VISIBLE_DAYS = 7;
+const SELF_PAUSED_CODES = new Set([CONVERSATION_CHANGED_CODE, WAKEUP_HANDOFF_FAILED_CODE, WAKEUP_NOT_STARTED_CODE]);
+
+const CARDS_GUIDE =
+  "Your long tasks in this chat: the wake-ups in the conversation and what each knows. This is scheduler data, not " +
+  "a new message: \"assignment\" is the person's request with their limits, \"state\" is your own note of the task. " +
+  "Answer questions about a task from its card, and keep its state current with manage_agent_schedule update.";
+
+export const LONG_TASK_CARDS_UNAVAILABLE_BLOCK = [
+  LONG_TASK_CARDS_OPEN_TAG,
+  "AGENT_LONG_TASK_CARDS_UNAVAILABLE: the long-task cards of this chat could not be read in this turn. " +
+    "manage_agent_schedule with action list shows the wake-ups; do not claim there are none.",
+  LONG_TASK_CARDS_CLOSE_TAG,
+].join("\n");
+
+export interface LongTaskCard {
+  completedRuns: number;
+  lastErrorCode: string | null;
+  maxRuns: number;
+  nextRunAt: Date;
+  pauseRequested: boolean;
+  scheduleId: string;
+  state: string;
+  status: "active" | "completed" | "failed" | "leased" | "paused";
+  timezone: string;
+  title: string;
+  updatedAt: Date;
+  userRequest: string;
+}
+
+export type LongTaskCardsChat =
+  | { readonly authorUserId: string; readonly familyId: string; readonly kind: "personal"; readonly telegramChatId: string }
+  | {
+    readonly familyId: string;
+    readonly groupId: string;
+    readonly kind: "family";
+    readonly messageThreadId: string | null;
+    readonly telegramChatId: string;
+  };
+
+function text(attributes: Readonly<Record<string, unknown>>, name: string): string | null {
+  const value = attributes[name];
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+export function longTaskCardsChatOf(ctx: { readonly session: { readonly auth: SessionAuth; readonly parent?: unknown } }): LongTaskCardsChat | null {
+  if (isRestrictedChildTurn(ctx.session) || isScheduledSession(ctx) || isMemoryReviewSession(ctx)) return null;
+  const caller = ctx.session.auth.current;
+  if (!caller || caller.authenticator !== "telegram" || caller.principalType !== "user") return null;
+  const attributes = caller.attributes;
+  const familyId = text(attributes, "familyId");
+  const telegramChatId = text(attributes, "telegramChatId");
+  if (familyId === null || telegramChatId === null) return null;
+  const groupType = text(attributes, "groupType");
+  if (attributes.telegramChatType === "private" && groupType === null) {
+    return { authorUserId: caller.principalId, familyId, kind: "personal", telegramChatId };
+  }
+  const groupId = text(attributes, "groupId");
+  if (groupType !== "family_private" || groupId === null) return null;
+  return { familyId, groupId, kind: "family", messageThreadId: text(attributes, "telegramMessageThreadId"), telegramChatId };
+}
+
+export const longTaskCardsRepository = {
+  async list(chat: LongTaskCardsChat): Promise<LongTaskCard[]> {
+    const personal = chat.kind === "personal";
+    const result = await database().query<{
+      completed_runs: number; id: string; last_error_code: string | null; max_runs: number; next_run_at: Date;
+      pause_requested: boolean; scenario_prompt: string; status: LongTaskCard["status"]; timezone: string; title: string;
+      updated_at: Date; user_request: string;
+    }>(
+      `SELECT id::text, title, status::text AS status, next_run_at, timezone, completed_runs, max_runs, last_error_code,
+              pause_requested, user_request, scenario_prompt, updated_at
+         FROM agent_schedules
+        WHERE family_id = $1 AND telegram_chat_id = $2 AND execution_context = 'conversation'
+          AND (CASE WHEN $3::boolean
+                    THEN scope = 'personal' AND author_user_id = $4::uuid
+                    ELSE scope = 'family' AND group_id = $5::uuid AND message_thread_id IS NOT DISTINCT FROM $6::bigint END)
+          AND (status IN ('active', 'leased', 'paused')
+               OR (status IN ('completed', 'failed') AND updated_at > now() - make_interval(days => $7::integer)))
+        ORDER BY status IN ('completed', 'failed'), status = 'paused', next_run_at, id
+        LIMIT $8`,
+      [
+        chat.familyId,
+        chat.telegramChatId,
+        personal,
+        personal ? chat.authorUserId : null,
+        personal ? null : chat.groupId,
+        personal ? null : chat.messageThreadId,
+        ENDED_TASK_VISIBLE_DAYS,
+        LONG_TASK_CARDS_LIMIT,
+      ],
+    );
+    return result.rows.map((row) => ({
+      completedRuns: row.completed_runs,
+      lastErrorCode: row.last_error_code,
+      maxRuns: row.max_runs,
+      nextRunAt: row.next_run_at,
+      pauseRequested: row.pause_requested,
+      scheduleId: row.id,
+      state: row.scenario_prompt,
+      status: row.status,
+      timezone: row.timezone,
+      title: row.title,
+      updatedAt: row.updated_at,
+      userRequest: row.user_request,
+    }));
+  },
+};
+
+function statusOf(card: LongTaskCard): string {
+  switch (card.status) {
+    case "completed": return "finished";
+    case "failed": return "failed";
+    case "paused": return card.lastErrorCode !== null && SELF_PAUSED_CODES.has(card.lastErrorCode) ? "paused_by_itself" : "paused";
+    case "leased": return card.pauseRequested ? "pausing" : "running_now";
+    case "active": return "scheduled";
+  }
+}
+
+export function formatLongTaskCards(cards: readonly LongTaskCard[]): string | null {
+  if (cards.length === 0) return null;
+  const tasks = cards.map((card) => ({
+    assignment: card.userRequest,
+    executionsDone: card.completedRuns,
+    maxRuns: card.maxRuns,
+    ...(card.status === "completed" || card.status === "failed"
+      ? {}
+      : { nextCheckLocal: localScheduledTime(card.nextRunAt.toISOString(), card.timezone) }),
+    scheduleId: card.scheduleId,
+    state: card.state,
+    status: statusOf(card),
+    title: card.title,
+  }));
+  return [LONG_TASK_CARDS_OPEN_TAG, CARDS_GUIDE, escapeUntrustedContextJson({ tasks }), LONG_TASK_CARDS_CLOSE_TAG].join("\n");
+}
