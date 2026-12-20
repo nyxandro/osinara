@@ -166,17 +166,17 @@ const productionDeadEnd = (() => {
     { role: "assistant", content: [
       { type: "reasoning", text: "р".repeat(2_900) },
       { type: "text", text: "Проверю почту." },
-      { type: "tool-call", toolCallId: "g1", toolName: "execute_google_workspace", input: { argv: ["gmail", "users", "messages", "list"] } },
+      { type: "tool-call", toolCallId: "g1", toolName: "read_mail", input: { argv: ["gmail", "users", "messages", "list"] } },
     ] },
     { role: "tool", content: [{
-      type: "tool-result", toolCallId: "g1", toolName: "execute_google_workspace",
+      type: "tool-result", toolCallId: "g1", toolName: "read_mail",
       output: { type: "json", value: { completed: true, stderr: "", stdout: "{\"messages\":[{\"id\":\"15bbefffa41775bf\"}]}" } },
     }] },
     { role: "assistant", content: [
-      { type: "tool-call", toolCallId: "g2", toolName: "execute_google_workspace", input: { argv: ["gmail", "users", "messages", "get"] } },
+      { type: "tool-call", toolCallId: "g2", toolName: "read_mail", input: { argv: ["gmail", "users", "messages", "get"] } },
     ] },
     { role: "tool", content: [{
-      type: "tool-result", toolCallId: "g2", toolName: "execute_google_workspace",
+      type: "tool-result", toolCallId: "g2", toolName: "read_mail",
       output: { type: "json", value: { completed: true, stderr: "", stdout: JSON.stringify({ payload: { parts: [{ body: { data: body } }] } }) } },
     }] },
     { role: "assistant", content: [
