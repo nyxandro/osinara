@@ -282,6 +282,7 @@ describe("scheduled Telegram target binding", () => {
     expect(dependencies.recordTurnFailed).toHaveBeenCalledWith(
       "application-session-1",
       "agent-session-1",
+      false,
     );
     expect(dependencies.clearApprovals).toHaveBeenCalledWith(
       "application-session-1",
@@ -316,6 +317,7 @@ describe("scheduled Telegram target binding", () => {
     expect(dependencies.recordTurnFailed).toHaveBeenCalledWith(
       "application-session-1",
       "agent-session-1",
+      false,
     );
     expect(dependencies.clearApprovals).toHaveBeenCalledWith(
       "application-session-1",

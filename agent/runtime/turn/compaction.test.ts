@@ -12,7 +12,8 @@ import {
   type Summarize,
 } from "./compaction.js";
 import {
-  COMPACTION_BRIEF_SUMMARY_WORD_LIMIT, COMPACTION_SUMMARY_WORD_LIMIT, createCompactionPrompt, TRANSCRIPT_PAYLOAD_LIMIT,
+  COMPACTION_BRIEF_SUMMARY_WORD_LIMIT, COMPACTION_CHECKPOINT_MARKER, COMPACTION_PROMPT_ENVELOPE, COMPACTION_RESUMPTION_MESSAGE,
+  COMPACTION_SUMMARY_WORD_LIMIT, createCompactionPrompt, TRANSCRIPT_PAYLOAD_LIMIT,
 } from "./compaction-prompt.js";
 
 const NO_COUNTERS = { inputTokens: null, promptMessageCount: null };
@@ -99,17 +100,19 @@ const conversationArbitrary = fc.record({
 // In proportions a deployment has: the frame up to 30% of the threshold, a summary up to 20%. The
 // provider counts between 50% and 150% of the estimate: tokenizers differ, and the stored reasoning
 // the estimate counts never reaches a provider that drops it (production, 31.10.2026: 60%).
-const promptArbitrary = conversationArbitrary.chain((messages) => fc.integer({ max: 30_000, min: 1_000 }).chain((threshold) => fc.record({
-  measurement: fc.integer({ max: 30, min: 0 }).map((percent) => Math.floor(threshold * percent / 100)).chain((frameTokens) => fc.option(
-    fc.record({ count: fc.integer({ max: messages.length, min: 0 }), percent: fc.integer({ max: 150, min: 50 }) })
-      .map(({ count, percent }) => providerCount(messages, count, frameTokens, percent)),
-    // Every replacement leaves the history unmeasured until the next model call: half the cases.
-    { freq: 1, nil: NO_COUNTERS },
-  ).map((counters): PromptMeasurement => ({ counters, frameTokens }))),
-  messages: fc.constant(messages),
-  settings: fc.record({ recentWindowSize: fc.integer({ max: 10, min: 1 }), threshold: fc.constant(threshold) }),
-  summary: fc.integer({ max: Math.floor(threshold * 0.4), min: 0 }).map((letters) => "с".repeat(letters)),
-})));
+const promptsCounted = (minPercent: number, maxPercent: number) => conversationArbitrary.chain((messages) =>
+  fc.integer({ max: 30_000, min: 1_000 }).chain((threshold) => fc.record({
+    measurement: fc.integer({ max: 30, min: 0 }).map((percent) => Math.floor(threshold * percent / 100)).chain((frameTokens) => fc.option(
+      fc.record({ count: fc.integer({ max: messages.length, min: 0 }), percent: fc.integer({ max: maxPercent, min: minPercent }) })
+        .map(({ count, percent }) => providerCount(messages, count, frameTokens, percent)),
+      // Every replacement leaves the history unmeasured until the next model call: half the cases.
+      { freq: 1, nil: NO_COUNTERS },
+    ).map((counters): PromptMeasurement => ({ counters, frameTokens }))),
+    messages: fc.constant(messages),
+    settings: fc.record({ recentWindowSize: fc.integer({ max: 10, min: 1 }), threshold: fc.constant(threshold) }),
+    summary: fc.integer({ max: Math.floor(threshold * 0.4), min: 0 }).map((letters) => "с".repeat(letters)),
+  })));
+const promptArbitrary = promptsCounted(50, 150);
 
 // Production, 5 October 2026, scaled down: the provider counted the history and the frame a fifth
 // over their estimate, the estimate without the frame put the prompt under the threshold, and
@@ -123,6 +126,71 @@ const productionLoop = (() => {
     messages,
     settings: { recentWindowSize: 10, threshold: 10_000 },
     summary: "сводка",
+  };
+})();
+
+// What the summary request adds beside the transcript, as the compaction budgets it.
+const COMPACTION_OVERHEAD_TOKENS = estimateTokens([
+  { content: COMPACTION_PROMPT_ENVELOPE.system, role: "system" },
+  { content: COMPACTION_PROMPT_ENVELOPE.prompt, role: "user" },
+] satisfies ModelMessage[]);
+
+// The smallest replacement a summary allows: itself and the person's last message after it.
+function summaryAlone(messages: readonly ModelMessage[], summary: string): ModelMessage[] {
+  const lastPerson = [...messages].reverse().find((message) =>
+    message.role === "user" && typeof message.content === "string" && message.content !== COMPACTION_CHECKPOINT_MARKER);
+  return [
+    { role: "user", content: COMPACTION_CHECKPOINT_MARKER },
+    { role: "assistant", content: summary },
+    lastPerson ?? { role: "user", content: COMPACTION_RESUMPTION_MESSAGE },
+  ];
+}
+
+// Bytes no text has, the way Gmail sends a message body: base64url in one unbroken run.
+function encodedBody(characters: number): string {
+  const bytes = Buffer.from(Array.from({ length: Math.ceil(characters * 3 / 4) }, (_, index) => (index * 7_919 + 13) % 256));
+  return bytes.toString("base64url").slice(0, characters);
+}
+
+// Production, 20 December 2026 (#615): a Gmail message read with `users messages get` stayed in the
+// recent tail of a compaction, 175 663 characters of base64url the estimate put at a quarter of a token
+// each while the provider counted about a token per 1.2 characters. The next request counted 184 778
+// tokens for the six messages after the checkpoint and the frame (about 38 000 estimated tokens,
+// docs/production-deployment.md), and the room left for a summary came out at -4 789: every message
+// of the chat failed with AGENT_COMPACTION_OUTPUT_TOO_LARGE from then on.
+const productionDeadEnd = (() => {
+  const body = encodedBody(175_663);
+  const messages: ModelMessage[] = [
+    { role: "user", content: COMPACTION_CHECKPOINT_MARKER },
+    { role: "assistant", content: "с".repeat(3_270) },
+    { role: "assistant", content: [
+      { type: "reasoning", text: "р".repeat(2_900) },
+      { type: "text", text: "Проверю почту." },
+      { type: "tool-call", toolCallId: "g1", toolName: "execute_google_workspace", input: { argv: ["gmail", "users", "messages", "list"] } },
+    ] },
+    { role: "tool", content: [{
+      type: "tool-result", toolCallId: "g1", toolName: "execute_google_workspace",
+      output: { type: "json", value: { completed: true, stderr: "", stdout: "{\"messages\":[{\"id\":\"15bbefffa41775bf\"}]}" } },
+    }] },
+    { role: "assistant", content: [
+      { type: "tool-call", toolCallId: "g2", toolName: "execute_google_workspace", input: { argv: ["gmail", "users", "messages", "get"] } },
+    ] },
+    { role: "tool", content: [{
+      type: "tool-result", toolCallId: "g2", toolName: "execute_google_workspace",
+      output: { type: "json", value: { completed: true, stderr: "", stdout: JSON.stringify({ payload: { parts: [{ body: { data: body } }] } }) } },
+    }] },
+    { role: "assistant", content: [
+      { type: "reasoning", text: "р".repeat(1_450) },
+      { type: "text", text: "Сверю дату." },
+      { type: "tool-call", toolCallId: "b1", toolName: "bash", input: { command: "date" } },
+    ] },
+    { role: "tool", content: [{ type: "tool-result", toolCallId: "b1", toolName: "bash", output: { type: "text", value: "x".repeat(1_200) } }] },
+  ];
+  return {
+    body,
+    measurement: { counters: { inputTokens: 184_778, promptMessageCount: 6 }, frameTokens: 38_000 },
+    messages,
+    settings: { recentWindowSize: 10, threshold: 131_072 },
   };
 })();
 
@@ -485,6 +553,71 @@ describe("history compaction", () => {
     expect(compacted[1]).toMatchObject({ role: "assistant", content: expect.stringMatching(/^The earlier part of this conversation could not be summarized/u) });
     expect(compacted.slice(2)).toEqual(messages.slice(-4));
     expect(shouldCompact(compacted, { recentWindowSize: 4, threshold: 2_000 }, UNMEASURED)).toBe(false);
+  });
+
+  it("summarizes a result the provider counted far over its estimate instead of running out of room (#615)", async () => {
+    const { body, measurement, messages, settings } = productionDeadEnd;
+    const summarize = vi.fn<Summarize>(async () => "сводка разговора и прочитанного письма");
+    expect(shouldCompact(messages, settings, measurement)).toBe(true);
+
+    const compacted = await compactMessages(messages, settings, summarize, measurement, 0);
+
+    expect(summarize).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(compacted)).not.toContain(body.slice(0, 200));
+    // Counting at the ratio it counted this history, the provider finds the replacement within the threshold.
+    const ratio = measurement.counters.inputTokens / (estimateTokens(messages.slice(0, 6)) + measurement.frameTokens);
+    expect(ratio * (estimateTokens(compacted) + measurement.frameTokens)).toBeLessThanOrEqual(settings.threshold);
+    expect(compactsAgain(compacted, settings, measurement.frameTokens)).toBe(false);
+  });
+
+  it("takes the summary alone within the threshold when the provider's ratio leaves no room even for it (#615)", async () => {
+    const settings = { recentWindowSize: 10, threshold: 10_000 };
+    const messages = [...Array.from({ length: 20 }, (_, index) => exchange(index, 100)).flat(), CURRENT];
+    const frameTokens = 2_000;
+    // The provider counted the history and the frame at three times their estimate.
+    const measurement = { counters: providerCount(messages, messages.length - 1, frameTokens, 300), frameTokens };
+    const summary = "с".repeat(4_000);
+    expect(shouldCompact(messages, settings, measurement)).toBe(true);
+
+    const compacted = await compactMessages(messages, settings, async () => summary, measurement, 0);
+
+    expect(compacted).toEqual([
+      { role: "user", content: COMPACTION_CHECKPOINT_MARKER },
+      { role: "assistant", content: summary },
+      CURRENT,
+    ]);
+    expect(compactsAgain(compacted, settings, frameTokens)).toBe(false);
+  });
+
+  // The provider counts a request at some ratio to its estimate: half of it to four times, as it
+  // counted base64 on production (#615). Whatever the ratio, the replacement is one its next count
+  // finds within the threshold, or one within the estimate's ruler that says so in the log; the coded
+  // error is left only for a summary that does not fit beside the frame even alone.
+  it("leaves a history the provider's next count finds within the threshold, and fails only when the summary alone cannot fit (#615)", async () => {
+    await fc.assert(fc.asyncProperty(promptsCounted(50, 400), async ({ measurement, messages, settings, summary }) => {
+      fc.pre(shouldCompact(messages, settings, measurement));
+      const { inputTokens, promptMessageCount } = measurement.counters;
+      const counted = promptMessageCount === null ? 0 : estimateTokens(messages.slice(0, promptMessageCount)) + measurement.frameTokens;
+      const ratio = inputTokens === null || counted <= 0 ? 1 : Math.max(1, inputTokens / counted);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      try {
+        const compacted = await compactMessages(messages, settings, async () => summary, measurement, 0);
+        const estimate = estimateTokens(compacted) + measurement.frameTokens;
+        const overRatio = warn.mock.calls.some(([line]) => String(line).includes("AGENT_COMPACTION_PROVIDER_RATIO_EXCEEDED"));
+        expect(overRatio ? estimate + COMPACTION_OVERHEAD_TOKENS : ratio * estimate).toBeLessThanOrEqual(settings.threshold);
+      } catch (error) {
+        expect(error).toMatchObject({ code: "AGENT_COMPACTION_OUTPUT_TOO_LARGE" });
+        expect(estimateTokens(summaryAlone(messages, summary)) + measurement.frameTokens + COMPACTION_OVERHEAD_TOKENS)
+          .toBeGreaterThan(settings.threshold);
+      } finally {
+        warn.mockRestore();
+      }
+    }), { examples: [[{
+      measurement: productionDeadEnd.measurement,
+      messages: productionDeadEnd.messages,
+      settings: productionDeadEnd.settings,
+      summary: "сводка",
+    }]] });
   });
 
   it("fails with a coded error instead of a second summary call when the result does not fit", async () => {

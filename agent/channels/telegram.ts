@@ -40,6 +40,7 @@ import {
   applicationSessionId,
   registerTelegramDeliveredMessageRoutes,
 } from "../lib/sessions/session-context.js";
+import { failureEndsConversation } from "../lib/sessions/session-policy.js";
 import { sessionRepository } from "../lib/sessions/session-repository.js";
 import { authorizeTelegramHitlCallback } from "../lib/telegram-hitl/callback-authorization.js";
 import { handleTelegramInputRequested } from "../lib/telegram-hitl/input-request.js";
@@ -282,7 +283,7 @@ export const telegramTurnEvents: TelegramTurnEvents = {
       await recordTelegramFailure({ sessionId: ctx.session.id, turnId: ctx.session.turn.id,
         ...(typeof updateId === "string" ? { updateId } : {}), code: data.code, message: data.message, chatId: channel.telegram.chatId });
     }
-    await sessionRepository.recordTurnFailed(sessionId, ctx.session.id);
+    await sessionRepository.recordTurnFailed(sessionId, ctx.session.id, failureEndsConversation(data.code));
     await telegramHitlApprovalRepository.clearForAgentSession(sessionId, ctx.session.id);
     // The person whose message got no answer hears it in the chat (#561); a replay sends nothing again.
     if (!scheduledDelivery) {

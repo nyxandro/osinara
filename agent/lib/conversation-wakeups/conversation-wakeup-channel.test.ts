@@ -6,6 +6,7 @@
  * - A failed wake-up turn closes its run before the failure notice, which may itself fail.
  * - A cancelled wake-up turn closes its run with the cancellation code.
  * - An ordinary turn of the same conversation touches no wake-up run.
+ * - A failure that ends the conversation asks for a new one with the failure's record; any other does not (#615).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -73,6 +74,7 @@ describe("telegram wake-up turn lifecycle", () => {
     vi.clearAllMocks();
     dependencies.hasPendingOperation.mockResolvedValue(false);
     dependencies.finishTurn.mockResolvedValue(true);
+    dependencies.recordTelegramFailure.mockResolvedValue(undefined);
   });
 
   it("closes the run of a completed wake-up without spending the turn budget", async () => {
@@ -103,6 +105,19 @@ describe("telegram wake-up turn lifecycle", () => {
       failureCode: "AGENT_CONVERSATION_WAKEUP_CANCELLED",
       runId: "run-1",
     }));
+  });
+
+  // Production, 20 December 2026: every message of a chat failed with the same compaction error (#615).
+  it("asks for a new conversation after a failure that ends it, and only then (#615)", async () => {
+    const ordinaryTurn = context({ telegramChatId: "101" });
+
+    await handler("turn.failed")({ code: "AGENT_COMPACTION_OUTPUT_TOO_LARGE" }, channel, ordinaryTurn);
+    await handler("turn.failed")({ code: "AGENT_MODEL_FAILED" }, channel, ordinaryTurn);
+
+    expect(dependencies.recordTurnFailed.mock.calls).toEqual([
+      ["application-session-1", "agent-session-1", true],
+      ["application-session-1", "agent-session-1", false],
+    ]);
   });
 
   it("touches no wake-up run for an ordinary turn of the conversation", async () => {

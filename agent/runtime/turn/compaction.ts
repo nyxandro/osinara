@@ -14,8 +14,9 @@
  * - `todoCompactionMessage`: the open task list, re-added after a compaction.
  * - `summarizeWithModel`, `CompactionSummaryRequest`: the summary call on the step's model.
  *
- * One summary call per compaction: when the summary with the text-only recent tail still does not
- * fit, the turn fails with a coded error instead of buying another summary call with a smaller tail.
+ * One summary call per compaction: when the summary with the text-only recent tail does not fit at
+ * the provider's ratio, it is taken within the estimate's ruler, or else the summary alone; only when
+ * even that does not fit does the turn fail with a coded error instead of buying another summary call.
  * A summary the model refused is not retried inside the turn either: the next message asks for a
  * smaller one, and after `COMPACTION_SUMMARY_REFUSALS_BEFORE_DROP` refusals the older part is dropped.
  * Contains code adapted from eve 0.40.0 (Apache-2.0); see THIRD_PARTY_NOTICES.md.
@@ -169,17 +170,24 @@ export function providerCountStatus(messages: readonly ModelMessage[], measureme
   return trustedProviderCount(messages, measurement) === null ? "ignored" : "trusted";
 }
 
+/** What a replacement fits by the estimate alone: the ruler of the step after a compaction, which has no provider count yet. */
+function estimateBudget(settings: CompactionSettings, measurement: PromptMeasurement): number {
+  return settings.threshold - measurement.frameTokens - COMPACTION_PROMPT_OVERHEAD_TOKENS;
+}
+
 /**
- * What a replacement must fit. The step after a compaction has no provider count yet and decides by
- * the estimate with the frame, so the replacement fits that ruler too, and the stricter of the two
- * when the provider counted more than the estimate, so that the next count does not ask again
- * either while the provider keeps counting near the ratio it counted before.
+ * What a replacement must fit: the estimate's ruler, and when the provider counted this history over
+ * its estimate, the threshold at the ratio it counted, so that its next count does not ask again
+ * either. The ratio stands for the whole request, not for the frame alone: what the estimate missed
+ * can sit in the very messages the replacement drops. On 20.12.2026 the excess of 175 663 characters
+ * of base64 was charged to the frame as if no compaction could remove it, and the room for any
+ * replacement came out at -4 789 tokens on every message of that chat (#615).
  */
 function replacementBudget(messages: readonly ModelMessage[], settings: CompactionSettings, measurement: PromptMeasurement): number {
-  return Math.min(
-    decisionBudget(messages, settings, measurement),
-    settings.threshold - measurement.frameTokens - COMPACTION_PROMPT_OVERHEAD_TOKENS,
-  );
+  const count = trustedProviderCount(messages, measurement);
+  const estimated = count === null ? 0 : count.prefixTokens + measurement.frameTokens;
+  const ratio = count === null || estimated <= 0 ? 1 : Math.max(1, count.prior / estimated);
+  return settings.threshold / ratio - measurement.frameTokens - COMPACTION_PROMPT_OVERHEAD_TOKENS;
 }
 
 export function shouldCompact(messages: readonly ModelMessage[], settings: CompactionSettings, measurement: PromptMeasurement): boolean {
@@ -352,15 +360,15 @@ export async function compactMessages(
   // A cap stands in for the summary only when it leaves real room; a near no-op goes on to the summary.
   if (fits(capped, budget - roomAfter)) return capped;
 
+  const summaryHead = (summary: string): ModelMessage[] => [
+    { content: COMPACTION_CHECKPOINT_MARKER, role: "user" },
+    { content: summary, role: "assistant" },
+  ];
   /** The summary and the recent messages, verbatim or without tool results; `fitted` null when neither fits. */
   const withSummary = (summary: string): { fitted: ModelMessage[] | null; smallest: ModelMessage[] } => {
-    const summaryHead: ModelMessage[] = [
-      { content: COMPACTION_CHECKPOINT_MARKER, role: "user" },
-      { content: summary, role: "assistant" },
-    ];
-    const verbatim = withResumptionGuard([...summaryHead, ...recent], conversation);
+    const verbatim = withResumptionGuard([...summaryHead(summary), ...recent], conversation);
     if (fits(verbatim, budget)) return { fitted: verbatim, smallest: verbatim };
-    const stripped = withResumptionGuard([...summaryHead, ...keepNonToolResultMessages(recent)], conversation);
+    const stripped = withResumptionGuard([...summaryHead(summary), ...keepNonToolResultMessages(recent)], conversation);
     return { fitted: fits(stripped, budget) ? stripped : null, smallest: stripped };
   };
   // After the refusals the older part is dropped. A summary accepted earlier stays when the recent
@@ -382,9 +390,25 @@ export async function compactMessages(
     if (assembled.fitted !== null) return assembled.fitted;
     smallest = assembled.smallest;
   }
+  // At the provider's ratio nothing fits: the summary with the recent messages' text, or else the
+  // summary alone, within the estimate's ruler still lets the person's message through. The threshold
+  // is a share of the window (half on production), so a provider counting over it still has room; its
+  // next count decides whether to compact again (#615).
+  for (const summary of candidates) {
+    const withRecentText = withResumptionGuard([...summaryHead(summary), ...keepNonToolResultMessages(recent)], conversation);
+    const alone = withResumptionGuard(summaryHead(summary), conversation);
+    const replacement = [withRecentText, alone].find((candidate) => fits(candidate, estimateBudget(settings, measurement)));
+    if (replacement === undefined) continue;
+    console.warn(JSON.stringify({
+      budgetTokens: Math.round(budget), code: "AGENT_COMPACTION_PROVIDER_RATIO_EXCEEDED",
+      droppedRecentMessages: replacement === alone ? recent.length : 0,
+      estimatedTokens: Math.round(estimateTokens(replacement)), threshold: settings.threshold,
+    }));
+    return replacement;
+  }
   throw new AppError(
     "AGENT_COMPACTION_OUTPUT_TOO_LARGE",
-    "Разговор стал слишком длинным, и его не удалось сжать. Начните новый разговор",
+    "Разговор стал слишком длинным, и его не удалось сжать",
     { details: { budgetTokens: Math.round(budget), estimatedTokens: Math.round(estimateTokens(smallest)), threshold: settings.threshold } },
   );
 }

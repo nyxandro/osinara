@@ -18,7 +18,8 @@ export const privateQuestionObserver = createPrivateQuestionObserver({
     // The one-off session retires after its single turn and is deleted with the other retired ones.
     await recoverDatabaseBookkeeping(() => outcome === "completed"
       ? sessionRepository.recordTurnCompleted(applicationSessionId, agentSessionId, false, true)
-      : sessionRepository.recordTurnFailed(applicationSessionId, agentSessionId));
+      // No conversation goes on after it to start anew.
+      : sessionRepository.recordTurnFailed(applicationSessionId, agentSessionId, false));
   },
   store: privateQuestionStore,
   telegram: privateQuestionTelegram,

@@ -2,7 +2,8 @@
  * PostgreSQL persistence for session lifecycle events.
  *
  * Export:
- * - `sessionLifecycleEventRepository`: runtime session binding, completion/failure, and rotation requests.
+ * - `sessionLifecycleEventRepository`: runtime session binding, completion/failure, and rotation requests;
+ *   a failure that ends the conversation requests the rotation in the same write (#615).
  */
 import type { PoolClient } from "pg";
 
@@ -171,12 +172,17 @@ export const sessionLifecycleEventRepository = {
     );
   },
 
-  async recordTurnFailed(id: string, agentSessionId: string): Promise<SessionEventResult> {
+  /** `endsConversation` (`failureEndsConversation`): a canonical conversation goes on in a new session. */
+  async recordTurnFailed(id: string, agentSessionId: string, endsConversation: boolean): Promise<SessionEventResult> {
     const recorded = await applyTerminalMutation({
       id,
       sql:
       `UPDATE conversation_sessions
           SET pending_operation = false, agent_session_id = $2,
+              rotation_requested_at = CASE
+                WHEN kind = 'canonical' AND $4 THEN coalesce(rotation_requested_at, now())
+                ELSE rotation_requested_at
+              END,
               task_state = CASE
                 WHEN kind <> 'canonical' THEN 'failed'::conversation_task_state
                 ELSE task_state
@@ -188,7 +194,7 @@ export const sessionLifecycleEventRepository = {
               END
         WHERE id = $1 AND retired_at IS NULL
            AND (agent_session_id IS NULL OR agent_session_id <= $2)`,
-      parameters: [id, agentSessionId, SESSION_RETENTION_DAYS],
+      parameters: [id, agentSessionId, SESSION_RETENTION_DAYS, endsConversation],
     });
     if (recorded) return "recorded";
     return await classifyMissedSessionEvent(
