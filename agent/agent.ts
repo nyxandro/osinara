@@ -18,6 +18,7 @@ import { resolve } from "node:path";
 import { AGENT_COMPACTION_THRESHOLD, AGENT_MAX_MODEL_STEPS_PER_TURN } from "./config.js";
 import { conversationModeInstructions } from "./instructions/conversation-mode.js";
 import { delegationInstructions } from "./instructions/delegation.js";
+import { longTaskCardInstructions } from "./instructions/long-task-cards.js";
 import { presentationPreferenceInstructions } from "./instructions/presentation-preferences.js";
 import { previousTaskStepsInstructions } from "./instructions/previous-task-steps.js";
 import { reactionSetInstructions } from "./instructions/reaction-set.js";
@@ -49,6 +50,7 @@ export function createOsinaraAgent(): RuntimeAgent {
       conversationModeInstructions,
       delegationInstructions,
       presentationPreferenceInstructions,
+      longTaskCardInstructions,
       reactionSetInstructions,
       previousTaskStepsInstructions,
       retrievedMemoryInstructions,

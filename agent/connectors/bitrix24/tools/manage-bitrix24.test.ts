@@ -80,8 +80,8 @@ describe("manage_bitrix24", () => {
     }
   });
 
-  it("lets a scenario read the state but change nothing", async () => {
-    const scenario = setup({ ...OWNER, presence: "scenario" });
+  it.each(["scenario", "wakeup"] as const)("lets a %s read the state but change nothing", async (presence) => {
+    const scenario = setup({ ...OWNER, presence });
 
     await expect(scenario.run("status")).resolves.toMatchObject({ connected: true });
     await expect(scenario.run("connect")).rejects.toMatchObject({ code: "AGENT_BITRIX24_CHANGE_NEEDS_OWNER" });
@@ -150,8 +150,9 @@ describe("manage_bitrix24", () => {
     expect(approval({ ...LINK, chat: "5" })).toBe("not-applicable");
   });
 
-  it("lets a scenario list chats but not change a link", async () => {
-    const scenario = setup({ ...OWNER, presence: "scenario" });
+  // A wake-up acts in the person's task (#618), but connecting and linking stay the owner's own.
+  it.each(["scenario", "wakeup"] as const)("lets a %s list chats but not change a link", async (presence) => {
+    const scenario = setup({ ...OWNER, presence });
 
     await expect(scenario.call({ action: "list_chats" })).resolves.toMatchObject({ chats: [{ chat: "chat5" }] });
     expect(scenario.approval(LINK)).toMatchObject({ type: "denied" });

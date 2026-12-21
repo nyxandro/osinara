@@ -66,7 +66,7 @@ export const approvalTimeoutRepository: ApprovalTimeoutRepository = {
            FROM candidate, conversation_sessions session
           WHERE approval.id = candidate.id
             AND session.id = approval.application_session_id
-         RETURNING approval.application_session_id, approval.agent_session_id, approval.id,
+         RETURNING approval.application_session_id, approval.agent_session_id, approval.agent_turn_id, approval.id,
                    approval.expected_telegram_user_id, approval.prompt_text, approval.request_id,
                    approval.telegram_chat_id, approval.telegram_chat_type,
                    approval.telegram_message_id::text AS telegram_message_id,

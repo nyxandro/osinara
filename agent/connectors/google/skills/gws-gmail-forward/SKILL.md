@@ -52,7 +52,7 @@ gws gmail +forward --message-id 18f1a2b3c4d --to dave@example.com --draft
 - With --html, inline images are also preserved via cid: references.
 - In plain-text mode, inline images are not included (matching Gmail web).
 - Use --no-original-attachments to forward without the original message's files.
-- Extra file attachments are not available through Osinara's credential boundary.
+- Attach files of the workspace with `-a` and the file's path, such as `/workspace/personal/act.docx`; repeat `-a` for each file, up to 10 files and 25 MB together. A document you prepared yourself goes to the person for approval before you send it; files the person gave you for the matter need none.
 - Combined size of original and user attachments is limited to 25MB.
 - With --html, the forwarded block uses Gmail's gmail_quote CSS classes and preserves HTML formatting. Use fragment tags (<p>, <b>, <a>, etc.) - no <html>/<body> wrapper needed.
 - Use --draft to save the forward as a draft instead of sending it immediately.

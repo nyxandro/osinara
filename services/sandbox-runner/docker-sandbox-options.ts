@@ -12,10 +12,11 @@
 import type Docker from "dockerode";
 
 import type { ConnectorRunnerProfile } from "../../agent/connectors/host/contract.js";
-import type {
-  ConnectorExecutionRequest,
-  SandboxRunnerCreateRequest,
-  SandboxRunnerMount,
+import {
+  CONNECTOR_ATTACHMENTS_DIRECTORY,
+  type ConnectorExecutionRequest,
+  type SandboxRunnerCreateRequest,
+  type SandboxRunnerMount,
 } from "../../agent/lib/sandbox-runner/sandbox-runner-contract.js";
 
 export interface SandboxDockerRuntime {
@@ -229,7 +230,12 @@ export function buildConnectorContainerOptions(
       CapDrop: ["ALL"],
       Init: true,
       Memory: profile.memoryBytes,
-      Mounts: [volumeMount(runtime.workspaceVolume, "/workspace", request.workspaceId)],
+      Mounts: [
+        volumeMount(runtime.workspaceVolume, "/workspace", request.workspaceId),
+        // The copies a command attaches (#618): a volume of this container only, removed with it.
+        // An empty source is an anonymous volume, which `remove({ v: true })` deletes with the container.
+        ...(request.attachments === undefined ? [] : [{ Source: "", Target: CONNECTOR_ATTACHMENTS_DIRECTORY, Type: "volume" as const }]),
+      ],
       NanoCpus: profile.nanoCpus,
       NetworkMode: runtime.egressNetwork,
       PidsLimit: profile.pidsLimit,
@@ -246,6 +252,7 @@ export function buildConnectorContainerOptions(
     OpenStdin: false,
     StdinOnce: false,
     Tty: false,
-    WorkingDir: "/workspace",
+    // The program attaches only files under its working directory: with copies, that is their folder alone.
+    WorkingDir: request.attachments === undefined ? "/workspace" : CONNECTOR_ATTACHMENTS_DIRECTORY,
   };
 }

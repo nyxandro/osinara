@@ -7,14 +7,17 @@
  * - The exact argv runs once under `timeout` in a container named for the profile, removed afterwards,
  *   also when the run is cancelled.
  * - A command the profile rejects and an unknown profile never reach Docker.
+ * - Attachments (#618): the copies the application sent go into a folder of their own, written before the program
+ *   starts and made its working directory; a file argument that is not one of them stops the run before Docker.
  */
-import { PassThrough } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 
 import type Docker from "dockerode";
+import tar from "tar-stream";
 import { describe, expect, it, vi } from "vitest";
 
 import { runnerProfile as fixtureProfile } from "../../agent/connectors/test-support/fixture/runner-profile.js";
-import type { ConnectorExecutionRequest } from "../../agent/lib/sandbox-runner/sandbox-runner-contract.js";
+import { type ConnectorExecutionRequest, parseConnectorExecutionRequest } from "../../agent/lib/sandbox-runner/sandbox-runner-contract.js";
 import { executeConnectorContainer } from "./connector-execution.js";
 import { buildConnectorContainerOptions } from "./docker-sandbox-options.js";
 
@@ -52,10 +55,12 @@ function request(overrides: Partial<ConnectorExecutionRequest> = {}): ConnectorE
 function dockerHarness(output: { exitCode: number; stderr: string; stdout: string }) {
   const remove = vi.fn(async () => undefined);
   const stream = Object.assign(new PassThrough(), { destroy: vi.fn() });
+  const order: string[] = [];
   const container = {
     attach: vi.fn(async () => stream),
+    putArchive: vi.fn(async (_archive: NodeJS.ReadableStream, _options: { path: string }) => { order.push("putArchive"); }),
     remove,
-    start: vi.fn(async () => undefined),
+    start: vi.fn(async () => { order.push("start"); }),
     wait: vi.fn(async () => ({ StatusCode: output.exitCode })),
   };
   const docker = {
@@ -67,8 +72,34 @@ function dockerHarness(output: { exitCode: number; stderr: string; stdout: strin
       }),
     },
   };
-  return { container, docker, remove };
+  return { container, docker, order, remove };
 }
+
+/** The entries of a tar archive the runner wrote, by name. */
+async function archiveEntries(archive: NodeJS.ReadableStream): Promise<Record<string, { content: string; mode: number | undefined; type: string }>> {
+  const entries: Record<string, { content: string; mode: number | undefined; type: string }> = {};
+  const extract = tar.extract();
+  const done = new Promise<void>((resolve, reject) => {
+    extract.on("entry", (header, entry, next) => {
+      const chunks: Buffer[] = [];
+      entry.on("data", (chunk: Buffer) => chunks.push(chunk));
+      entry.on("end", () => {
+        entries[header.name] = { content: Buffer.concat(chunks).toString("utf8"), mode: header.mode, type: header.type ?? "file" };
+        next();
+      });
+    });
+    extract.on("finish", resolve);
+    extract.on("error", reject);
+  });
+  (archive as Readable).pipe(extract);
+  await done;
+  return entries;
+}
+
+const ATTACHMENTS = [
+  { contentBase64: Buffer.from("акт").toString("base64"), name: "акт.docx" },
+  { contentBase64: Buffer.from("фото").toString("base64"), name: "фото 1.jpg" },
+];
 
 describe("buildConnectorContainerOptions", () => {
   it("takes the program, token, label and limits from the profile and adds only the runner's boundary", () => {
@@ -173,5 +204,81 @@ describe("executeConnectorContainer", () => {
       runtime,
     })).rejects.toThrow("AGENT_SANDBOX_RUNNER_CONNECTOR_PROFILE_UNKNOWN");
     expect(harness.docker.createContainer).not.toHaveBeenCalled();
+  });
+
+  it("puts the attached copies into a folder of their own before the program starts", async () => {
+    const harness = dockerHarness({ exitCode: 0, stderr: "", stdout: "{}" });
+
+    await executeConnectorContainer({
+      docker: harness.docker as unknown as Docker,
+      request: request({
+        argv: ["mail", "send", "--attach", "/attachments/1/акт.docx", "--attach", "/attachments/2/фото 1.jpg"],
+        attachments: ATTACHMENTS,
+      }),
+      runtime,
+    });
+
+    expect(harness.docker.createContainer).toHaveBeenCalledWith(expect.objectContaining({
+      HostConfig: expect.objectContaining({
+        Mounts: expect.arrayContaining([{ Source: "", Target: "/attachments", Type: "volume" }]),
+        ReadonlyRootfs: true,
+      }),
+      WorkingDir: "/attachments",
+    }));
+    expect(harness.order).toEqual(["putArchive", "start"]);
+    const [archive, options] = harness.container.putArchive.mock.calls[0]!;
+    expect(options).toEqual({ path: "/attachments" });
+    const entries = await archiveEntries(archive);
+    expect(entries["1/акт.docx"]).toMatchObject({ content: "акт", mode: 0o444, type: "file" });
+    expect(entries["2/фото 1.jpg"]).toMatchObject({ content: "фото", type: "file" });
+    expect(harness.remove).toHaveBeenCalledWith({ force: true, v: true });
+  });
+
+  it.each([
+    ["a file of the chat's folder", ["mail", "send", "--attach", "/workspace/personal/акт.docx"]],
+    ["a copy it was not sent", ["mail", "send", "--attach", "/attachments/3/x.pdf"]],
+    ["a system file", ["mail", "send", "--attach", "/proc/self/environ"]],
+  ])("refuses %s as an attachment before Docker", async (_name, argv) => {
+    const harness = dockerHarness({ exitCode: 0, stderr: "", stdout: "" });
+
+    await expect(executeConnectorContainer({
+      docker: harness.docker as unknown as Docker,
+      request: request({ argv, attachments: ATTACHMENTS }),
+      runtime,
+    })).rejects.toThrow("AGENT_SANDBOX_RUNNER_ATTACHMENT_INVALID");
+    expect(harness.docker.createContainer).not.toHaveBeenCalled();
+  });
+
+  it("refuses an attached file the request carries no copy for, and copies sent to a program that reads none", async () => {
+    const harness = dockerHarness({ exitCode: 0, stderr: "", stdout: "" });
+
+    await expect(executeConnectorContainer({
+      docker: harness.docker as unknown as Docker,
+      request: request({ argv: ["mail", "send", "--attach", "/attachments/1/акт.docx"] }),
+      runtime,
+    })).rejects.toThrow("AGENT_SANDBOX_RUNNER_ATTACHMENT_INVALID");
+    await expect(executeConnectorContainer({
+      docker: harness.docker as unknown as Docker,
+      request: request({ argv: ["mail", "send"], attachments: ATTACHMENTS }),
+      runtime,
+    })).rejects.toThrow("AGENT_SANDBOX_RUNNER_ATTACHMENT_INVALID");
+    expect(harness.docker.createContainer).not.toHaveBeenCalled();
+  });
+});
+
+describe("parseConnectorExecutionRequest attachments", () => {
+  it.each([["../x"], ["a/b"], ["."], [".."], [""], ["a\\b"]])("refuses the attachment name %j", (name) => {
+    expect(() => parseConnectorExecutionRequest({ ...request(), attachments: [{ contentBase64: "YQ==", name }] }))
+      .toThrow("AGENT_SANDBOX_RUNNER_CONNECTOR_REQUEST_INVALID");
+  });
+
+  it("refuses more than ten copies and more than 25 MB together", () => {
+    const eleven = Array.from({ length: 11 }, (_, index) => ({ contentBase64: "YQ==", name: `${index}.txt` }));
+    expect(() => parseConnectorExecutionRequest({ ...request(), attachments: eleven }))
+      .toThrow("AGENT_SANDBOX_RUNNER_CONNECTOR_REQUEST_INVALID");
+    const half = Buffer.alloc(13 * 1024 * 1024).toString("base64");
+    expect(() => parseConnectorExecutionRequest({
+      ...request(), attachments: [{ contentBase64: half, name: "a.bin" }, { contentBase64: half, name: "b.bin" }],
+    })).toThrow("AGENT_SANDBOX_RUNNER_CONNECTOR_REQUEST_INVALID");
   });
 });

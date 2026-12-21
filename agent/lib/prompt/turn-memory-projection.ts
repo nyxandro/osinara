@@ -2,8 +2,8 @@
  * Moves the blocks that change from turn to turn out of the cached instruction prefix.
  *
  * Export:
- * - `projectTurnTail`: returns a prompt where the turn memory payload and the chat notes ride in
- *   the turn tail.
+ * - `projectTurnTail`: returns a prompt where the turn memory payload, the chat notes and the long-task cards (#618)
+ *   ride in the turn tail.
  *
  * Key constructs:
  * - Retrieved memory changes every turn, and the chat notes change whenever the agent tidies them.
@@ -33,6 +33,7 @@
 import type { LanguageModelV4Prompt } from "@ai-sdk/provider";
 
 import { CHAT_NOTES_CLOSE_TAG, CHAT_NOTES_OPEN_PREFIX } from "../behavior-preferences.js";
+import { LONG_TASK_CARDS_CLOSE_TAG, LONG_TASK_CARDS_OPEN_TAG } from "../conversation-wakeups/long-task-cards.js";
 import { TURN_MEMORY_CLOSE_TAG, TURN_MEMORY_OPEN_TAG } from "./turn-memory-context.js";
 
 interface ExtractedPayloads {
@@ -44,6 +45,8 @@ interface ExtractedPayloads {
 /** Each block opens with a line that starts with `open` and ends with a line that starts with `close`. */
 const TAIL_BLOCKS: ReadonlyArray<{ readonly close: string; readonly open: string }> = [
   { close: CHAT_NOTES_CLOSE_TAG, open: CHAT_NOTES_OPEN_PREFIX },
+  // The long-task cards change whenever a task does (#618): in the tail, never in the history.
+  { close: LONG_TASK_CARDS_CLOSE_TAG, open: LONG_TASK_CARDS_OPEN_TAG },
   { close: TURN_MEMORY_CLOSE_TAG, open: TURN_MEMORY_OPEN_TAG },
 ];
 

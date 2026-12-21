@@ -81,7 +81,7 @@ export async function connectorDynamicTools(
     return {};
   }
   // The core's rule for its scheduled surfaces: a scheduled run and the children it delegated to. A wake-up
-  // keeps the live chat's tools, so a connector refuses a change there itself by `caller.presence`.
+  // keeps the live chat's tools and acts as a live turn (#618); a connector decides by `caller.presence` itself.
   const scenario = isScheduledSession(ctx);
   // As in the core's external surface: an isolated run re-checks its run, author and group before each call.
   const externalScenario = caller.zone === "external" && isScheduledSession(ctx);

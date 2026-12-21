@@ -2,15 +2,19 @@
  * Terminal transitions shared by every stage of a wake-up in its chat queue.
  *
  * Exports:
- * - `CONVERSATION_CHANGED_CODE`: the chat started another conversation; the wake-up is parked.
- * - `WAKEUP_NOT_STARTED_CODE`: the turn never started; the wake-up is parked.
- * - `WAKEUP_HANDOFF_FAILED_CODE`: the runtime refused the hand-off; the wake-up is parked.
+ * - `CONVERSATION_CHANGED_CODE`: the conversation is gone with no replacement it moved into; the wake-up is parked.
+ * - `WAKEUP_NOT_STARTED_CODE`: the turn never started; the wake-up goes on at its next time (#618).
+ * - `CONVERSATION_ROTATING_CODE`: the conversation waits to be replaced; the wake-up goes on at its next time.
+ * - `WAKEUP_HANDOFF_FAILED_CODE`: a pause code kept for wake-ups that stopped this way before; nothing writes it now.
  * - `WAKEUP_LEASE_LOST_CODE`: the queue item is no longer owned by this processor.
  * - `inTransaction`: runs one wake-up transition atomically.
  * - `closeWakeup`: makes the queue item terminal and frees its chat's lane.
- * - `withdrawUnstartedRun`: removes a run whose turn never started and parks its schedule.
+ * - `withdrawUnstartedRun`: removes a run whose turn never started; its schedule goes on at its next time when the
+ *   turn missed its start, and is parked for any other reason.
  * - `parkLeasedSchedule`: releases a leased schedule as paused.
- * - `failUnstartedRun`: fails a run whose turn will never start, together with its schedule.
+ * - `failUnstartedRun`: fails a run whose turn will never start. Its schedule fails with it only when nothing can run
+ *   it any more (the author or the chat is gone, the item is stale, the conversation was erased); otherwise it goes
+ *   on at its next time (`conversation-wakeup-next-run.ts`).
  *
  * Key constructs:
  * - The lane mark on the queue row is removed by every terminal transition here. A removed run
@@ -21,12 +25,23 @@ import type { PoolClient } from "pg";
 
 import { AppError } from "../app-error.js";
 import { database } from "../database.js";
+import { moveLeasedScheduleToNextRun } from "./conversation-wakeup-next-run.js";
 
 export const CONVERSATION_CHANGED_CODE = "AGENT_SCHEDULE_CONVERSATION_CHANGED";
+/** The conversation waits to be replaced (#618): the wake-up goes on at its next time, in the new one. */
+export const CONVERSATION_ROTATING_CODE = "AGENT_SCHEDULE_CONVERSATION_ROTATING";
 export const WAKEUP_NOT_STARTED_CODE = "AGENT_CONVERSATION_WAKEUP_NOT_STARTED";
 export const WAKEUP_HANDOFF_FAILED_CODE = "AGENT_CONVERSATION_WAKEUP_HANDOFF_FAILED";
 // The item shares the chat's Telegram lane and its lease, so the ingress observer's code applies.
 export const WAKEUP_LEASE_LOST_CODE = "AGENT_TELEGRAM_LEASE_LOST";
+
+/** Causes after which nothing can run the wake-up any more: its author or chat is gone, its item is stale, or the
+ * conversation it ran in was erased. Any other failure before the hand-off leaves it to its next time. */
+const SCHEDULE_ENDING_CODES = new Set([
+  "AGENT_SCHEDULE_DESTINATION_REVOKED",
+  "AGENT_CONVERSATION_WAKEUP_STALE",
+  "AGENT_CONVERSATION_WAKEUP_TURN_LOST",
+]);
 
 export function wakeupLeaseLost(): AppError {
   return new AppError(WAKEUP_LEASE_LOST_CODE, "Срок обработки пробуждения в очереди чата истёк");
@@ -79,7 +94,9 @@ export async function withdrawUnstartedRun(
     [runId],
   );
   if (removed.rowCount !== 1) return false;
-  await parkLeasedSchedule(client, scheduleId, code);
+  if (code === WAKEUP_NOT_STARTED_CODE) await moveLeasedScheduleToNextRun(client, scheduleId, code, { routine: false });
+  else if (code === CONVERSATION_ROTATING_CODE) await moveLeasedScheduleToNextRun(client, scheduleId, code, { routine: true });
+  else await parkLeasedSchedule(client, scheduleId, code);
   return true;
 }
 
@@ -88,7 +105,8 @@ export async function parkLeasedSchedule(client: PoolClient, scheduleId: string,
   await client.query(
     `UPDATE agent_schedules
         SET status = 'paused', pause_requested = false, lease_token = NULL, lease_expires_at = NULL,
-            dispatch_started_at = NULL, attempts = 0, last_error_code = $2, updated_at = now()
+            dispatch_started_at = NULL, attempts = 0, last_error_code = $2, updated_at = now(),
+            requested_next_run_at = NULL
       WHERE id = $1 AND status = 'leased'`,
     [scheduleId, code],
   );
@@ -108,19 +126,27 @@ export async function failUnstartedRun(client: PoolClient, scheduleId: string, r
       WHERE id = $1 AND status IN ('dispatching', 'running')`,
     [runId, code],
   );
-  await client.query(
-    `UPDATE agent_schedules
-        SET status = 'failed', pause_requested = false, lease_token = NULL, lease_expires_at = NULL,
-            dispatch_started_at = NULL, last_error_code = $2, updated_at = now()
-      WHERE id = $1 AND status = 'leased'`,
-    [scheduleId, code],
-  );
+  const ending = SCHEDULE_ENDING_CODES.has(code);
+  if (ending) {
+    await client.query(
+      `UPDATE agent_schedules
+          SET status = 'failed', pause_requested = false, lease_token = NULL, lease_expires_at = NULL,
+              dispatch_started_at = NULL, last_error_code = $2, updated_at = now(), requested_next_run_at = NULL
+        WHERE id = $1 AND status = 'leased'`,
+      [scheduleId, code],
+    );
+  } else {
+    await moveLeasedScheduleToNextRun(client, scheduleId, code, { routine: false });
+  }
   await client.query(
     `INSERT INTO operational_incidents (operation_key, code, summary, context)
      VALUES ($1, 'AGENT_SCHEDULE_EXECUTION_FAILED',
              'Не удалось выполнить пробуждение в разговоре. Проверьте состояние сценария.',
              jsonb_build_object('scheduleId', $2::text, 'runId', $3::text, 'causeCode', $4::text))
      ON CONFLICT (operation_key) DO NOTHING`,
-    [`schedule-run:${runId}`, scheduleId, runId, code],
+    // The owner gets each incident privately: a wake-up that goes on and fails the same way at every run (#618)
+    // raises one incident for that cause a day, not one per run.
+    [ending ? `schedule-run:${runId}` : `schedule-skip:${scheduleId}:${code}:${new Date().toISOString().slice(0, 10)}`,
+      scheduleId, runId, code],
   );
 }

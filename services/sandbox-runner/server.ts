@@ -87,7 +87,7 @@ function requiredPath(url: URL): string {
 const PROCESS_LIMIT_LINE = new RegExp(`(?:^|\\n)${SANDBOX_PROCESS_LIMIT_CODE}:`, "u");
 
 function requestError(error: unknown): boolean {
-  return error instanceof Error && /^AGENT_SANDBOX_RUNNER_(?:CONNECTOR_(?:PROFILE_UNKNOWN|REQUEST_INVALID)|CONTENT|INSTANCE|JSON|PATH|PROCESS|REQUEST|SCOPE|SESSION|SKILLS_INVALID)/u
+  return error instanceof Error && /^AGENT_SANDBOX_RUNNER_(?:ATTACHMENT_INVALID|CONNECTOR_(?:PROFILE_UNKNOWN|REQUEST_INVALID)|CONTENT|INSTANCE|JSON|PATH|PROCESS|REQUEST|SCOPE|SESSION|SKILLS_INVALID)/u
     .test(error.message);
 }
 
@@ -233,6 +233,11 @@ export function createSandboxRunnerServer(dependencies: ServerDependencies) {
       // Named for the model (#529): a file operation that could not fork says why, not just "failed".
       if (error instanceof Error && PROCESS_LIMIT_LINE.test(error.message)) {
         sendJson(response, 503, { code: SANDBOX_PROCESS_LIMIT_CODE, message: SANDBOX_PROCESS_LIMIT_MESSAGE });
+        return;
+      }
+      // A program's answer larger than the runner keeps (#618): the caller tells a too large file from a failure.
+      if (error instanceof Error && error.message.startsWith("AGENT_SANDBOX_RUNNER_OUTPUT_TOO_LARGE:")) {
+        sendJson(response, 502, { code: "AGENT_SANDBOX_RUNNER_OUTPUT_TOO_LARGE", message: "Process output exceeds limit" });
         return;
       }
       if (error instanceof Error && error.message.startsWith("AGENT_SANDBOX_RUNNER_INSTANCE_STALE:")) {

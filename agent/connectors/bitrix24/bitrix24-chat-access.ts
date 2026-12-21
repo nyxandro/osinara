@@ -97,11 +97,13 @@ export function requireRight(target: ChatTarget, right: "read" | "write"): void 
 }
 
 /**
- * A person in the conversation, or a run of an automation the owner made; nothing else writes [OWN-1]. A child the
- * run delegated to carries the run's scenario but is not the run.
+ * A person in the conversation, a wake-up that goes on with the person's own task (#618), or a run of an automation
+ * the owner made; nothing else writes [OWN-1]. A child the run delegated to carries the run's scenario but is not the
+ * run, and a background task's result is not a wake-up.
  */
 export function mayWrite(caller: ConnectorCaller): boolean {
-  return caller.presence === "live" || (caller.presence === "scenario" && caller.scenario?.kind === "schedule");
+  return caller.presence === "live" || caller.presence === "wakeup"
+    || (caller.presence === "scenario" && caller.scenario?.kind === "schedule");
 }
 
 export function requireWriter(caller: ConnectorCaller): void {
@@ -109,7 +111,7 @@ export function requireWriter(caller: ConnectorCaller): void {
   throw new AppError(
     "AGENT_BITRIX24_BACKGROUND_WRITE_DENIED",
     "Писать в Битрикс24 можно по просьбе человека в разговоре или из автоматизации, которую создал владелец. "
-      + "Пробуждения, фоновые задачи и подагенты только читают.",
+      + "Итоги фоновых задач, сами фоновые задачи и подагенты только читают.",
     { isExpectedRefusal: true },
   );
 }

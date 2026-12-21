@@ -30,8 +30,8 @@ function noticeText(code: string, actedBeforeFailure: boolean): string {
     const repeat = actedBeforeFailure ? acted : "Повторите, пожалуйста, последнюю просьбу.";
     return "Не получилось ответить на это сообщение: разговор в этом чате стал слишком длинным, и продолжить его не получается. "
       + "Начинаю новый разговор: прошлые сообщения я больше не вижу, но всё, что сохранено в памяти, помню. "
-      // A conversation's own wake-ups and monitors are withdrawn with it; reminders and scenarios are not.
-      + "Проверки, которые я сам назначил себе в этом разговоре, отменились, а напоминания и сценарии остаются. "
+      // The conversation's wake-ups and monitors move into the new one with its first message (#618).
+      + "Дела и проверки, которые я веду, продолжатся в новом разговоре; напоминания и сценарии тоже остаются. "
       + `${repeat} Код: ${code}`;
   }
   const next = actedBeforeFailure ? acted : "Попробуйте написать ещё раз чуть позже.";

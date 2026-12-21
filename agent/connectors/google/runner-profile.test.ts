@@ -4,10 +4,14 @@
  * Constructs covered:
  * - The shared launcher builds for Google the container the Google Workspace launcher built before #596.
  * - The runner's check is the reviewed allowlist: it rejects what the agent rejects.
+ * - The files a sending command attaches are named to the runner, which accepts only its own copies (#618); the
+ *   policy and the runner agree on where a copy lives.
  */
 import { describe, expect, it } from "vitest";
 
+import { connectorAttachmentPath } from "../../lib/sandbox-runner/sandbox-runner-contract.js";
 import { buildConnectorContainerOptions } from "../../../services/sandbox-runner/docker-sandbox-options.js";
+import { stagedAttachmentPath } from "./google-workspace/google-workspace-attachment-policy.js";
 import { runnerProfile } from "./runner-profile.js";
 
 const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
@@ -82,5 +86,13 @@ describe("Google Workspace runner profile", () => {
     expect(() => runnerProfile.validate(["sh", "-c", "gws calendar events list"]))
       .toThrow("AGENT_GOOGLE_WORKSPACE_COMMAND_FORBIDDEN");
     expect(() => runnerProfile.validate(["calendar", "events", "list", "--params", "{}"])).not.toThrow();
+  });
+
+  it("names the files a sending command attaches, where the runner puts its copies", () => {
+    const argv = ["gmail", "+send", "--to", "a@example.com", "--subject", "s", "--body", "b",
+      "-a", "/attachments/1/акт.docx", "--attach=/attachments/2/фото.jpg"];
+    expect(runnerProfile.attachmentArguments!(argv)).toEqual(["/attachments/1/акт.docx", "/attachments/2/фото.jpg"]);
+    expect(runnerProfile.attachmentArguments!(["calendar", "+agenda", "--today"])).toEqual([]);
+    expect(stagedAttachmentPath(0, "акт.docx")).toBe(connectorAttachmentPath(0, "акт.docx"));
   });
 });

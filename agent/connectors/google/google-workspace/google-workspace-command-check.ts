@@ -2,8 +2,8 @@
  * The reviewed Google Workspace allowlist as the agent's tools use it (#596).
  *
  * Exports:
- * - `classifyGoogleWorkspaceCommand`, `classifyModelFacingGoogleWorkspaceCommand`, `isGoogleWorkspaceAccessGrant`:
- *   the allowlist's answers; a refusal becomes the error the model corrects from — a `ModelFacingError` for a
+ * - `classifyGoogleWorkspaceCommand`, `classifyModelFacingGoogleWorkspaceCommand`, `isGoogleWorkspaceAccessGrant`,
+ *   `googleWorkspaceAttachmentArguments`: the allowlist's answers; a refusal becomes the error the model corrects from — a `ModelFacingError` for a
  *   forbidden command, an `AppError` for parameters too large to show on a card.
  * - `GoogleWorkspaceCommandKind`.
  *
@@ -48,4 +48,8 @@ export function classifyModelFacingGoogleWorkspaceCommand(argv: readonly string[
 
 export function isGoogleWorkspaceAccessGrant(argv: readonly string[]): boolean {
   return checked(() => policy.isGoogleWorkspaceAccessGrant(argv));
+}
+
+export function googleWorkspaceAttachmentArguments(argv: readonly string[]): string[] {
+  return checked(() => policy.googleWorkspaceAttachmentArguments(argv));
 }

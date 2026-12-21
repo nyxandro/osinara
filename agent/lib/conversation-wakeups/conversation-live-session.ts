@@ -5,8 +5,10 @@
  * - `loadLiveConversationSession`: the live canonical session at the chat's route, if it is still
  *   the bound conversation; `null` when the chat moved on.
  *
- * A session that the next message will replace, because it failed or a rotation was requested,
- * counts as a changed conversation: what the wake-up or monitor was set up for is left behind.
+ * A session that the next message will replace, because it failed or a rotation was requested, is still the chat's
+ * conversation (#618) and is reported with `rotationRequested`: a wake-up does not run a turn there — a failure
+ * that broke it would repeat at the model's cost — but goes to its next time, and the replacement moves the chat's
+ * wake-ups along (`conversation-wakeup-rebind.ts`). A monitor's check still runs in its sandbox meanwhile.
  */
 import type { PoolClient } from "pg";
 
@@ -15,6 +17,8 @@ export interface LiveConversationSession {
   applicationSessionId: string;
   /** The conversation waits for a person's answer to an approval. */
   pendingOperation: boolean;
+  /** The next message replaces this conversation: by the person's request or after a failure that broke it. */
+  rotationRequested: boolean;
   /** The stable conversation thread that names the chat's sandbox. */
   sandboxSessionId: string;
 }
@@ -39,11 +43,12 @@ export async function loadLiveConversationSession(
     [route.baseContinuationToken, route.conversationSessionId],
   );
   const live = session.rows[0];
-  if (!live || live.agent_session_id === null || live.rotation_requested) return null;
+  if (!live || live.agent_session_id === null) return null;
   return {
     agentSessionId: live.agent_session_id,
     applicationSessionId: live.id,
     pendingOperation: live.pending_operation,
+    rotationRequested: live.rotation_requested,
     sandboxSessionId: live.thread_id,
   };
 }

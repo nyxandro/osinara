@@ -13,6 +13,7 @@ import { AppError, ModelFacingError, type ToolContext } from "../../host/tools.j
 
 import { calendarMirrorRepository } from "../calendar-mirror/calendar-mirror-repository.js";
 import { withGoogleWorkspaceExecutionAccount } from "./google-execution-authorization.js";
+import { stageGoogleWorkspaceAttachments, type StagedGoogleWorkspaceCommand } from "./google-workspace-attachments.js";
 import { classifyGoogleWorkspaceCommand } from "./google-workspace-command-check.js";
 import { runGoogleWorkspaceCommand } from "./google-workspace-command-runner.js";
 import type { GoogleIntegrationAuthorization } from "./google-integration-contract.js";
@@ -112,7 +113,10 @@ interface GoogleWorkspaceExecutorDependencies {
     auth: GoogleIntegrationAuthorization,
     accessToken: string,
     ctx: ToolContext,
+    attachments: StagedGoogleWorkspaceCommand["attachments"],
   ): ReturnType<typeof runGoogleWorkspaceCommand>;
+  /** The files a sending command attaches, read from the chat's folder and replaced by the runner's copies (#618). */
+  stageAttachments(argv: readonly string[], ctx: ToolContext): Promise<StagedGoogleWorkspaceCommand>;
   withAuthorizedExecution<T>(
     auth: GoogleIntegrationAuthorization,
     operation: (
@@ -152,7 +156,8 @@ async function withAuthorizedGoogleWorkspaceExecution<T>(
 
 export function createGoogleWorkspaceExecutor(dependencies: GoogleWorkspaceExecutorDependencies) {
   return async function executeGoogleWorkspaceArgv(
-    input: { argv: string[]; expectedProfileRef?: string },
+    // `rawOutput`: the answer goes to a file, not to the model (`gmail-attachment-save.ts`), so the model's limit does not apply.
+    input: { argv: string[]; expectedProfileRef?: string; rawOutput?: true },
     ctx: ToolContext,
   ) {
     // Classification is repeated inside execute so direct/replayed calls cannot bypass policy.
@@ -162,6 +167,8 @@ export function createGoogleWorkspaceExecutor(dependencies: GoogleWorkspaceExecu
       if (targets.length > 0 && await dependencies.isMirrorCalendar(targets)) throw mirrorCalendarReadOnly();
     }
     const auth = await dependencies.resolveAuthorization(ctx);
+    // Files are read before any token is touched: a missing or oversized one stops the letter here.
+    const staged = await dependencies.stageAttachments(input.argv, ctx);
 
     // This DB/profile check runs at execution, after any wait for the owner's button.
     return await dependencies.withAuthorizedExecution(auth, async (accessToken, profile) => {
@@ -174,12 +181,12 @@ export function createGoogleWorkspaceExecutor(dependencies: GoogleWorkspaceExecu
           "Подключённый Google-профиль изменился после выбора объекта. Повторите запрос",
         );
       }
-      const result = await dependencies.run(input.argv, kind, auth, accessToken, ctx);
+      const result = await dependencies.run(staged.argv, kind, auth, accessToken, ctx, staged.attachments);
       return {
         kind,
         profileRef: profile.profileRef,
         scope: auth.scope,
-        ...modelFacingOutput(kind, result),
+        ...(input.rawOutput === true ? { completed: true, stderr: result.stderr, stdout: result.stdout } : modelFacingOutput(kind, result)),
       };
     });
   };
@@ -188,7 +195,8 @@ export function createGoogleWorkspaceExecutor(dependencies: GoogleWorkspaceExecu
 export const executeGoogleWorkspace = createGoogleWorkspaceExecutor({
   isMirrorCalendar: (calendarIds) => calendarMirrorRepository.isMirrorCalendar(calendarIds),
   resolveAuthorization: resolveGoogleWorkspaceAuthorization,
-  run: (argv, kind, auth, accessToken, ctx) =>
-    runGoogleWorkspaceCommand(argv, kind, auth, accessToken, ctx),
+  run: (argv, kind, auth, accessToken, ctx, attachments) =>
+    runGoogleWorkspaceCommand(argv, kind, auth, accessToken, ctx, attachments),
+  stageAttachments: stageGoogleWorkspaceAttachments,
   withAuthorizedExecution: withAuthorizedGoogleWorkspaceExecution,
 });

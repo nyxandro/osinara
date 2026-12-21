@@ -41,6 +41,11 @@ export const SANDBOX_RUNNER_TIMEOUT_MAX_MS = 30 * 60 * 1_000;
 export const SANDBOX_RUNNER_HTTP_TIMEOUT_MS = SANDBOX_RUNNER_TIMEOUT_MAX_MS + 30_000;
 export const SANDBOX_RUNNER_SEED_FILES_MAX = 512;
 export const SANDBOX_RUNNER_SEED_FILE_MAX_BYTES = 50 * 1024 * 1024;
+/** Copies of files a connector's command attaches (#618): one letter's worth, Gmail's own limit. */
+export const CONNECTOR_ATTACHMENTS_MAX = 10;
+export const CONNECTOR_ATTACHMENTS_MAX_BYTES = 25 * 1024 * 1024;
+/** The folder of those copies in the one-shot container, which is also the program's working directory there. */
+export const CONNECTOR_ATTACHMENTS_DIRECTORY = "/attachments";
 
 const agentSessionIdSchema = z.string().regex(/^wrun_[A-Z0-9]{26}$/u);
 // Session keys use this alphabet and at most 120 characters.
@@ -154,14 +159,30 @@ const processRequestSchema = z.strictObject({
   workingDirectory: z.string().min(1).max(4_096).optional(),
 });
 
+// One file name, never a path: the runner puts the copy at `/attachments/<n>/<name>`.
+const connectorAttachmentSchema = z.strictObject({
+  contentBase64: z.base64().max(Math.ceil(CONNECTOR_ATTACHMENTS_MAX_BYTES * 4 / 3) + 4),
+  name: z.string().min(1).max(255).refine((name) => name !== "." && name !== ".." && !/[/\\\0]/u.test(name)),
+});
+
 // A connector's command with a live token; `profile` is the connector's name (`CONNECTOR_NAME_PATTERN`).
 const connectorExecutionRequestSchema = z.strictObject({
   accessToken: z.string().min(1).max(16 * 1024),
   argv: z.array(z.string().min(1).max(64 * 1024)).min(1).max(128),
+  // The copies a command attaches (#618), read by the application from the chat's folder outside the container.
+  attachments: z.array(connectorAttachmentSchema).min(1).max(CONNECTOR_ATTACHMENTS_MAX)
+    .refine((files) => files.reduce((sum, file) => sum + Buffer.byteLength(file.contentBase64, "base64"), 0)
+      <= CONNECTOR_ATTACHMENTS_MAX_BYTES)
+    .optional(),
   profile: z.string().max(64).regex(CONNECTOR_NAME_PATTERN),
   timeoutMs: z.number().int().positive().max(SANDBOX_RUNNER_TIMEOUT_MAX_MS),
   workspaceId: workspaceIdSchema,
 });
+
+/** Where the runner puts the copy of the `index`-th attachment (from 0) in the one-shot container. */
+export function connectorAttachmentPath(index: number, name: string): string {
+  return `${CONNECTOR_ATTACHMENTS_DIRECTORY}/${index + 1}/${name}`;
+}
 
 const removePathRequestSchema = z.strictObject({
   force: z.boolean().optional(),

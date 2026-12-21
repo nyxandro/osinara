@@ -4,10 +4,14 @@
  *
  * Export:
  * - `runnerProfile`: the `gws` CLI with the live token in `GOOGLE_WORKSPACE_CLI_TOKEN`; the runner checks
- *   every command against the reviewed allowlist again before it starts the program.
+ *   every command against the reviewed allowlist again before it starts the program, and the files it attaches
+ *   against the copies it carries (#618).
  */
 import type { ConnectorRunnerProfile } from "../host/contract.js";
-import { classifyGoogleWorkspaceCommand } from "./google-workspace/google-workspace-command-policy.js";
+import {
+  classifyGoogleWorkspaceCommand,
+  googleWorkspaceAttachmentArguments,
+} from "./google-workspace/google-workspace-command-policy.js";
 
 export const runnerProfile: ConnectorRunnerProfile = {
   binary: "/opt/osinara/gws",
@@ -20,5 +24,9 @@ export const runnerProfile: ConnectorRunnerProfile = {
   tokenVariable: "GOOGLE_WORKSPACE_CLI_TOKEN",
   validate(argv) {
     classifyGoogleWorkspaceCommand(argv);
+  },
+  // A sending command's `-a`/`--attach` files (#618); the runner accepts only the copies it put there itself.
+  attachmentArguments(argv) {
+    return googleWorkspaceAttachmentArguments(argv);
   },
 };

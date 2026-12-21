@@ -28,7 +28,7 @@ function target(overrides: Partial<ScheduleCheckTarget> = {}): ScheduleCheckTarg
     familyId: "family-1",
     groupId: null,
     role: "owner",
-    sandbox: { agentSessionId: "ses-1", applicationSessionId: "app-1", pendingOperation: false, sandboxSessionId: "thread-1" },
+    sandbox: { agentSessionId: "ses-1", applicationSessionId: "app-1", pendingOperation: false, rotationRequested: false, sandboxSessionId: "thread-1" },
     scope: "personal",
     telegramChatId: "101",
     telegramChatType: "private",

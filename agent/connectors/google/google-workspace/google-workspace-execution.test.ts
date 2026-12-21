@@ -57,7 +57,13 @@ const SCHEDULED_TURN = turnOf("scheduled", SCENARIO);
 const WAKEUP_TURN = turnOf("wakeup", WAKEUP);
 // A continuation keeps the kind of the turn it resumes; the person who pressed the button acts in it.
 const SCHEDULED_CONTINUATION_TURN = turnOf("scheduled", PRESSER, SCENARIO);
+// A continuation the parked button does not tie to a wake-up — a background task's result is one.
 const WAKEUP_CONTINUATION_TURN = turnOf("wakeup", PRESSER);
+// The continuation of a wake-up's own button names its schedule (#618).
+const WAKEUP_APPROVED_TURN = turnOf("wakeup", {
+  ...PRESSER,
+  attributes: { ...PRESSER.attributes, conversationScheduleId: "00000000-0000-4000-8000-000000000012" },
+});
 // Each lock holds on its own: the auth marks a scenario even where the turn kind does not.
 const SCENARIO_INITIATOR_ONLY_TURN = turnOf("conversation", PERSON, SCENARIO);
 // A background task's turn (#519) and the turn that brings its outcome to the chat.
@@ -90,6 +96,9 @@ function dependencies(auth: GoogleIntegrationAuthorization = personalAuth) {
     isMirrorCalendar: vi.fn().mockResolvedValue(false),
     resolveAuthorization: vi.fn().mockResolvedValue(auth),
     run: vi.fn().mockResolvedValue({ exitCode: 0, stderr: "", stdout: "{}" }),
+    stageAttachments: vi.fn(async (argv: readonly string[]) => ({
+      argv: [...argv], attachments: [] as Array<{ contentBase64: string; name: string }>,
+    })),
     withAuthorizedExecution: vi.fn(async <T>(
       _auth: GoogleIntegrationAuthorization,
       operation: (accessToken: string, currentProfile: typeof profile) => Promise<T>,
@@ -147,10 +156,9 @@ describe("execute_google_workspace approval", () => {
     ["a background task", BACKGROUND_TASK_TURN, "AGENT_GOOGLE_WORKSPACE_SUBAGENT_WRITE_FORBIDDEN"],
     ["the report of a background task", BACKGROUND_TASK_REPORT_TURN, "AGENT_GOOGLE_WORKSPACE_SCENARIO_WRITE_FORBIDDEN"],
     ["an isolated scenario run", SCHEDULED_TURN, "AGENT_GOOGLE_WORKSPACE_SCENARIO_WRITE_FORBIDDEN"],
-    ["a scenario wake-up in the conversation", WAKEUP_TURN, "AGENT_GOOGLE_WORKSPACE_SCENARIO_WRITE_FORBIDDEN"],
     ["an isolated scenario run continued after a button press", SCHEDULED_CONTINUATION_TURN,
       "AGENT_GOOGLE_WORKSPACE_SCENARIO_WRITE_FORBIDDEN"],
-    ["a wake-up continued after a button press", WAKEUP_CONTINUATION_TURN, "AGENT_GOOGLE_WORKSPACE_SCENARIO_WRITE_FORBIDDEN"],
+    ["a continuation that names no wake-up", WAKEUP_CONTINUATION_TURN, "AGENT_GOOGLE_WORKSPACE_SCENARIO_WRITE_FORBIDDEN"],
     ["a turn whose auth alone names a scenario", SCENARIO_INITIATOR_ONLY_TURN, "AGENT_GOOGLE_WORKSPACE_SCENARIO_WRITE_FORBIDDEN"],
   ] as const)("lets %s only read", async (_name, turn, code) => {
     expect(approval(["calendar", "+agenda", "--today"], turn)).toBe("not-applicable");
@@ -165,6 +173,29 @@ describe("execute_google_workspace approval", () => {
     // Execution repeats the check before any credential is touched.
     await expect(executeRaw({ argv: ["calendar", "events", "insert", "--json", "{}"] }, turn))
       .rejects.toMatchObject({ code, isExpectedRefusal: true });
+  });
+
+  it.each([
+    ["a wake-up in the conversation", WAKEUP_TURN],
+    ["a wake-up continued after its own button press", WAKEUP_APPROVED_TURN],
+  ] as const)("lets %s change Google like a live turn, the person's own task going on without them", async (_name, turn) => {
+    expect(approval(["gmail", "+send", "--to", "a@example.com", "--subject", "s", "--body", "b"], turn)).toBe("not-applicable");
+    expect(approval(["calendar", "events", "insert", "--json", "{}"], turn)).toBe("not-applicable");
+    // Opening data to other people still waits for the owner's button, as in a live private turn.
+    expect(approval(DRIVE_SHARING, turn)).toBe("user-approval");
+    // Execution passes the presence check and goes on to the credentials, which this test does not provide.
+    const outcome = await executeRaw({ argv: ["calendar", "events", "insert", "--json", "{}"] }, turn).catch((error: unknown) => error);
+    expect(outcome).not.toMatchObject({ code: "AGENT_GOOGLE_WORKSPACE_SCENARIO_WRITE_FORBIDDEN" });
+    expect(outcome).not.toMatchObject({ code: "AGENT_GOOGLE_WORKSPACE_SUBAGENT_WRITE_FORBIDDEN" });
+  });
+
+  it("reads a letter's file only into a file of the chat's folder, and takes a place to save to for nothing else (#618)", async () => {
+    const get = ["gmail", "users", "messages", "attachments", "get", "--params", '{"userId":"me","messageId":"m","id":"a"}'];
+    await expect(executeRaw({ argv: get })).rejects.toMatchObject({ code: "AGENT_GOOGLE_WORKSPACE_SAVE_TO_REQUIRED" });
+    await expect(executeRaw({ argv: ["gmail", "+triage"], saveTo: "/workspace/personal/a.pdf" } as never))
+      .rejects.toMatchObject({ code: "AGENT_GOOGLE_WORKSPACE_SAVE_TO_INVALID" });
+    const schema = (executeGoogleWorkspace as unknown as { inputSchema: { shape: Record<string, unknown> } }).inputSchema.shape;
+    expect(Object.keys(schema).sort()).toEqual(["argv", "saveTo"]);
   });
 
   it("denies unreviewed commands and raw Gmail message changes", () => {
@@ -234,7 +265,38 @@ describe("createGoogleWorkspaceExecutor", () => {
       auth,
       "live-access-token",
       expect.anything(),
+      [],
     );
+  });
+
+  it("sends a letter with the runner's copies of its files instead of the chat's paths (#618)", async () => {
+    const deps = dependencies();
+    const copies = [{ contentBase64: "YWt0", name: "акт.docx" }];
+    deps.stageAttachments.mockResolvedValueOnce({
+      argv: ["gmail", "+send", "--to", "a@example.com", "-a", "/attachments/1/акт.docx"], attachments: copies,
+    });
+    const execute = createGoogleWorkspaceExecutor(deps as never);
+
+    await execute({ argv: ["gmail", "+send", "--to", "a@example.com", "-a", "/workspace/personal/акт.docx"] }, {} as never);
+
+    expect(deps.run).toHaveBeenCalledWith(
+      ["gmail", "+send", "--to", "a@example.com", "-a", "/attachments/1/акт.docx"],
+      "mutation",
+      personalAuth,
+      "live-access-token",
+      expect.anything(),
+      copies,
+    );
+  });
+
+  it("reads no token when a file to attach is missing", async () => {
+    const deps = dependencies();
+    deps.stageAttachments.mockRejectedValueOnce(Object.assign(new Error("нет файла"), { code: "AGENT_GOOGLE_WORKSPACE_ATTACHMENT_NOT_FOUND" }));
+    const execute = createGoogleWorkspaceExecutor(deps as never);
+
+    await expect(execute({ argv: ["gmail", "+send", "--to", "a@example.com", "-a", "/workspace/personal/нет.pdf"] }, {} as never))
+      .rejects.toMatchObject({ code: "AGENT_GOOGLE_WORKSPACE_ATTACHMENT_NOT_FOUND" });
+    expect(deps.withAuthorizedExecution).not.toHaveBeenCalled();
   });
 
   it("passes shell metacharacters as one unchanged argument", async () => {
@@ -290,6 +352,16 @@ describe("createGoogleWorkspaceExecutor", () => {
       { argv: ["calendar", "events", "list", "--params", "{}"] },
       {} as never,
     )).rejects.toThrowError(/AGENT_GOOGLE_WORKSPACE_OUTPUT_TOO_LARGE/u);
+  });
+
+  it("returns a read's whole answer when it goes to a file, not to the model (#618)", async () => {
+    const deps = dependencies();
+    const stdout = JSON.stringify({ data: "QUJD".repeat(100_000), size: 300_000 });
+    deps.run.mockResolvedValueOnce({ exitCode: 0, stderr: "", stdout });
+    const execute = createGoogleWorkspaceExecutor(deps as never);
+
+    await expect(execute({ argv: ["gmail", "users", "messages", "attachments", "get", "--params", "{}"], rawOutput: true }, {} as never))
+      .resolves.toMatchObject({ completed: true, kind: "read", stdout });
   });
 
   it("reports bounded success after an oversized mutation result", async () => {

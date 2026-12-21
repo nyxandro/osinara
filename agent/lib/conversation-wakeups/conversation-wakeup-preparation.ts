@@ -19,6 +19,7 @@ import type { ScheduleCheckTrigger } from "../agent-schedules/agent-schedule-che
 import { loadLiveConversationSession } from "./conversation-live-session.js";
 import {
   CONVERSATION_CHANGED_CODE,
+  CONVERSATION_ROTATING_CODE,
   closeWakeup,
   failUnstartedRun,
   inTransaction,
@@ -212,6 +213,11 @@ export async function prepareConversationWakeup(
     if (live.pendingOperation) {
       await defer(client, claim.id);
       return { kind: "deferred" };
+    }
+    // The conversation waits to be replaced (#618): the task goes on at its next time, in the new one.
+    if (live.rotationRequested) {
+      await withdraw(client, row, claim.id, CONVERSATION_ROTATING_CODE);
+      return { kind: "withdrawn" };
     }
     return {
       kind: "ready",

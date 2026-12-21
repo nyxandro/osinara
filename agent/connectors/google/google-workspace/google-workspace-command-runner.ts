@@ -13,7 +13,7 @@ import {
   type ConnectorExecutionRequest,
   runConnectorCommand,
 } from "../../host/sandbox.js";
-import { ModelFacingError, type ToolContext } from "../../host/tools.js";
+import { AppError, ModelFacingError, type ToolContext } from "../../host/tools.js";
 import { GOOGLE_CONNECTOR_NAME, type GoogleIntegrationAuthorization } from "./google-integration-contract.js";
 import { GOOGLE_WORKSPACE_COMMAND_TIMEOUT_MS } from "./google-workspace-config.js";
 
@@ -62,6 +62,7 @@ export function createGoogleWorkspaceCommandRunner(
     auth: GoogleIntegrationAuthorization,
     accessToken: string,
     ctx: Pick<ToolContext, "abortSignal">,
+    attachments?: ConnectorExecutionRequest["attachments"],
   ): Promise<GoogleWorkspaceCommandResult> {
     // A credentialed command must never reach the runner with an invented or empty token.
     if (!accessToken) {
@@ -79,10 +80,19 @@ export function createGoogleWorkspaceCommandRunner(
       result = await dependencies.run({
         accessToken,
         argv: [...argv],
+        // The copies of the files a letter attaches (#618); a request without them carries no field at all.
+        ...(attachments === undefined || attachments.length === 0 ? {} : { attachments }),
         timeoutMs: GOOGLE_WORKSPACE_COMMAND_TIMEOUT_MS,
         workspaceId: auth.workspaceId,
       }, ctx.abortSignal);
     } catch (error) {
+      // A read's answer larger than the runner keeps (#618): the read did nothing, and a narrower one may pass.
+      if (kind === "read" && error instanceof Error && error.message.startsWith("AGENT_SANDBOX_RUNNER_OUTPUT_TOO_LARGE")) {
+        throw new AppError(
+          "AGENT_GOOGLE_WORKSPACE_OUTPUT_TOO_LARGE",
+          "Результат Google Workspace слишком велик. Уточните фильтр, период или размер страницы",
+        );
+      }
       console.error(JSON.stringify({
         code: "AGENT_GOOGLE_WORKSPACE_EXECUTION_FAILED",
         error: boundedDiagnostic(error instanceof Error ? error.message : String(error), accessToken),

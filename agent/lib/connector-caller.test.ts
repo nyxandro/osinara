@@ -115,10 +115,10 @@ describe("connectorCaller", () => {
     await expect(connectorCaller(ctx(PRIVATE_OWNER, { initiator: run }))).resolves.toMatchObject({ presence: "scenario", scenario });
   });
 
-  it("carries a wake-up's schedule as a wake-up, without a title", async () => {
+  it("carries a wake-up's schedule as a wake-up, without a title, acting like a live turn (#618)", async () => {
     const wakeup = withAttributes(PRIVATE_OWNER, { conversationScheduleId: "schedule", conversationScheduleRunId: "run" });
     await expect(connectorCaller(ctx(wakeup))).resolves.toMatchObject({
-      presence: "scenario", scenario: { kind: "wakeup", runId: "run", scheduleId: "schedule", title: null },
+      presence: "wakeup", scenario: { kind: "wakeup", runId: "run", scheduleId: "schedule", title: null },
     });
   });
 
