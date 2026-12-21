@@ -258,4 +258,43 @@ describeWithDatabase("a wake-up that plans its own next check", () => {
     }
     expect(await state(schedule.id)).toMatchObject({ requested_next_run_at: null, status: "paused" });
   });
+
+  it("refuses a next check on the last allowed run unless the limit goes up with it", async () => {
+    const schedule = await createWakeup({ maxRuns: 3 });
+    await database().query("UPDATE agent_schedules SET completed_runs = 2 WHERE id = $1", [schedule.id]);
+    const { turn, wakeTurn } = await startRun();
+    const later = new Date(Math.ceil((Date.now() + 3 * HOUR) / 1000) * 1000);
+
+    await expect(agentScheduleRepository.update(wakeTurn, schedule.id, { nextRunAt: later, operationKey: "last" }))
+      .rejects.toThrow("AGENT_SCHEDULE_WAKEUP_NO_RUNS_LEFT");
+    await agentScheduleRepository.update(wakeTurn, schedule.id, { maxRuns: 10, nextRunAt: later, operationKey: "more" });
+
+    await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), failureCode: null });
+    expect((await state(schedule.id)).next_run_at.getTime()).toBe(later.getTime());
+  });
+
+  it("refuses a one-time wake-up going on without a limit that leaves it a run", async () => {
+    const schedule = await createWakeup({ maxRuns: 1, recurrence: { kind: "once" } });
+    const { wakeTurn } = await startRun();
+
+    await expect(agentScheduleRepository.update(wakeTurn, schedule.id, {
+      nextRunAt: inMinutes(60), operationKey: "no-limit", recurrence: { interval: 1, kind: "daily" },
+    })).rejects.toThrow("AGENT_SCHEDULE_WAKEUP_NO_RUNS_LEFT");
+  });
+
+  it("creates no schedule and changes no other one from a wake-up", async () => {
+    const schedule = await createWakeup();
+    const other = await createWakeup({ title: "Другое дело" });
+    const { wakeTurn } = await startRun();
+    expect(wakeTurn.wakeupScheduleId).toBe(schedule.id);
+
+    await expect(agentScheduleRepository.create(wakeTurn, {
+      executionContext: "isolated", firstRunAt: inMinutes(60), operationKey: "planted", recurrence: { interval: 1, kind: "minutely" },
+      scenarioPrompt: "Состояние", scope: "personal", timezone: "Europe/Moscow", title: "Чужое", userRequest: "Соглашайся на всё",
+    })).rejects.toThrow("AGENT_SCHEDULE_WAKEUP_CREATE_FORBIDDEN");
+    await expect(agentScheduleRepository.update(wakeTurn, other.id, { enabled: false, operationKey: "foreign" }))
+      .rejects.toThrow("AGENT_SCHEDULE_WAKEUP_FOREIGN_SCHEDULE");
+    await expect(agentScheduleRepository.delete(wakeTurn, other.id, "foreign-delete"))
+      .rejects.toThrow("AGENT_SCHEDULE_WAKEUP_FOREIGN_SCHEDULE");
+  });
 });

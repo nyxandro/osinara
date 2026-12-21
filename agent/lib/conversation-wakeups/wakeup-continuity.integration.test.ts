@@ -2,8 +2,9 @@
  * PostgreSQL integration tests: a long task does not stop by itself (#618).
  *
  * Constructs covered:
- * - A wake-up runs in its conversation while that conversation waits to be replaced, and moves into the new
- *   conversation when the chat's next message replaces it: by the person's request, after a failure or after a pause.
+ * - A wake-up does not run in a conversation that waits to be replaced — it goes to its next time quietly — and moves
+ *   into the new conversation when the chat's next message replaces it: by the person's request, after a failure or
+ *   after a pause.
  * - A wake-up whose turn never started, or that failed before its hand-off, goes on at its next time instead of
  *   stopping: the run is written off, the schedule stays active, and a failure raises one incident per cause.
  * - A wake-up whose author is gone still ends.
@@ -110,16 +111,21 @@ describeWithDatabase("a long task that does not stop by itself", () => {
     await closeDatabase();
   });
 
-  it("runs in its conversation while that conversation waits to be replaced", async () => {
+  it("waits for the new conversation instead of running in one that waits to be replaced", async () => {
     const schedule = await createWakeup();
-    await queueDue();
-    // «Начать заново», or a failure of a message: the new conversation starts only with the next message.
+    const job = await queueDue();
+    // «Начать заново», or a failure that broke the conversation: the new one starts only with the next message.
+    // A turn in the old one could fail on the same history again, at the model's cost, run after run.
     await database().query("UPDATE conversation_sessions SET rotation_requested_at = now() WHERE id = $1", [sessionId]);
 
     const claim = await conversationWakeupRepository.claimNext(LEASE);
-    const prepared = await conversationWakeupRepository.prepare(claim!, conversationCanonicalRouteToken);
+    expect(await conversationWakeupRepository.prepare(claim!, conversationCanonicalRouteToken)).toEqual({ kind: "withdrawn" });
 
-    expect(prepared).toMatchObject({ kind: "ready", wakeup: { applicationSessionId: sessionId, scheduleId: schedule.id } });
+    expect(await state(schedule.id)).toMatchObject({
+      last_error_code: "AGENT_SCHEDULE_CONVERSATION_ROTATING", later: true, status: "active",
+    });
+    expect((await database().query("SELECT 1 FROM agent_schedule_runs WHERE id = $1", [job.runId])).rowCount).toBe(0);
+    expect((await database().query("SELECT 1 FROM operational_incidents")).rowCount).toBe(0);
   });
 
   it("moves into the new conversation when the chat's next message replaces the old one", async () => {
@@ -176,7 +182,7 @@ describeWithDatabase("a long task that does not stop by itself", () => {
     expect(await state(schedule.id)).toMatchObject({ last_error_code: WAKEUP_NOT_STARTED_CODE, later: true, status: "active" });
   });
 
-  it("goes on at its next time when it failed before its hand-off, and the failure is still reported", async () => {
+  it("goes on at its next time when it failed before its hand-off, and reports the failure once a day", async () => {
     const schedule = await createWakeup();
     const job = await queueDue();
     const claim = await conversationWakeupRepository.claimNext(LEASE);
@@ -186,9 +192,10 @@ describeWithDatabase("a long task that does not stop by itself", () => {
     expect(await state(schedule.id)).toMatchObject({ last_error_code: "AGENT_SANDBOX_RUNNER_UNAVAILABLE", later: true, status: "active" });
     const run = await database().query("SELECT status FROM agent_schedule_runs WHERE id = $1", [job.runId]);
     expect(run.rows[0]).toEqual({ status: "failed" });
-    // One incident for the wake-up and the cause: a failure that repeats at every run does not flood the owner.
+    // One incident for the wake-up and the cause a day: a failure that repeats at every run does not flood the owner.
     const incidents = await database().query(
-      "SELECT code FROM operational_incidents WHERE operation_key = $1", [`schedule-skip:${schedule.id}:AGENT_SANDBOX_RUNNER_UNAVAILABLE`],
+      "SELECT code FROM operational_incidents WHERE operation_key = $1",
+      [`schedule-skip:${schedule.id}:AGENT_SANDBOX_RUNNER_UNAVAILABLE:${new Date().toISOString().slice(0, 10)}`],
     );
     expect(incidents.rows).toEqual([{ code: "AGENT_SCHEDULE_EXECUTION_FAILED" }]);
 

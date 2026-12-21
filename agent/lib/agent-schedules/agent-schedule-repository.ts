@@ -18,7 +18,11 @@ import {
 } from "./agent-schedule-limits.js";
 import { requireMonitorWindowOpen, resolveCreatedScheduleCheck, resolveUpdatedScheduleCheck } from "./agent-schedule-check-policy.js";
 import { advanceReactivatedSchedule } from "./agent-schedule-next-occurrence.js";
-import { requireWakeupScheduleUpdate } from "./agent-schedule-wakeup-update.js";
+import {
+  requireNoScheduleCreatedFromWakeup,
+  requireOwnScheduleFromWakeup,
+  requireWakeupScheduleUpdate,
+} from "./agent-schedule-wakeup-update.js";
 import type { AgentScheduleAuthorization } from "./agent-schedule-context.js";
 import { recurrenceValues } from "./agent-schedule-recurrence.js";
 import {
@@ -120,6 +124,7 @@ export const agentScheduleRepository = {
     auth: AgentScheduleAuthorization,
     input: AgentScheduleCreateInput,
   ): Promise<AgentScheduleRecord> {
+    requireNoScheduleCreatedFromWakeup(auth.wakeupScheduleId);
     const title = requireAgentScheduleTitle(input.title);
     const userRequest = requireAgentScheduleUserRequest(input.userRequest);
     const scenarioPrompt = requireAgentSchedulePrompt(input.scenarioPrompt);
@@ -333,7 +338,11 @@ export const agentScheduleRepository = {
       }
       // A wake-up turn changes only what `agent-schedule-wakeup-update.ts` allows (#618).
       const fromWakeup = auth.wakeupScheduleId === undefined ? null : requireWakeupScheduleUpdate({
-        id, nextRunAt, now: new Date(), recurrence, schedule: { recurrenceKind: schedule.recurrence_kind, status: schedule.status },
+        id, maxRuns, nextRunAt, now: new Date(), recurrence,
+        schedule: {
+          completedRuns: schedule.completed_runs, maxRuns: schedule.max_runs, recurrenceKind: schedule.recurrence_kind,
+          status: schedule.status,
+        },
         userRequest, wakeupScheduleId: auth.wakeupScheduleId,
       });
       const deferNextRun = fromWakeup?.deferNextRun === true;
@@ -469,6 +478,7 @@ export const agentScheduleRepository = {
     operationKey: string,
     requiredScope?: AgentScheduleScope,
   ): Promise<boolean> {
+    requireOwnScheduleFromWakeup(auth.wakeupScheduleId, id);
     const inputHash = agentScheduleOperationHash({ id });
     const client = await database().connect();
     try {
@@ -521,6 +531,7 @@ export const agentScheduleRepository = {
     operationKey: string,
     requiredScope?: AgentScheduleScope,
   ): Promise<AgentScheduleRecord> {
+    requireOwnScheduleFromWakeup(auth.wakeupScheduleId, id);
     const inputHash = agentScheduleOperationHash({ id });
     const client = await database().connect();
     try {

@@ -22,6 +22,7 @@
  */
 import type { SessionAuth } from "../../runtime/context.js";
 
+import { EMPTY_DELIVERY_MARKER } from "../../runtime/turn/step-history.js";
 import { isScheduledSession } from "../agent-schedules/scheduled-session.js";
 import { database } from "../database.js";
 import { isMemoryReviewSession } from "../memory-review/memory-review-session.js";
@@ -47,7 +48,9 @@ const CARDS_GUIDE =
 export const LONG_TASK_CARDS_UNAVAILABLE_BLOCK = [
   LONG_TASK_CARDS_OPEN_TAG,
   "AGENT_LONG_TASK_CARDS_UNAVAILABLE: the long-task cards of this chat could not be read in this turn. " +
-    "manage_agent_schedule with action list shows the wake-ups; do not claim there are none.",
+    "manage_agent_schedule with action list shows the wake-ups; do not claim there are none. " +
+    // Without its card a wake-up would act blind to the person's limits.
+    `In a wake-up, act on nothing this run: end it with exactly the line ${EMPTY_DELIVERY_MARKER}; the task goes on at its next check.`,
   LONG_TASK_CARDS_CLOSE_TAG,
 ].join("\n");
 

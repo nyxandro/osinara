@@ -39,7 +39,7 @@ function client(wakeupScheduleOfTurn: Record<string, string>) {
       queries.push({ params, sql });
       if (sql.includes("FROM users")) return { rows: [{ family_id: FAMILY, role: "owner", user_id: OWNER }] };
       if (sql.includes("FROM agent_schedule_runs")) {
-        const scheduleId = wakeupScheduleOfTurn[params[0] as string];
+        const scheduleId = wakeupScheduleOfTurn[params[1] as string];
         return { rows: scheduleId === undefined ? [] : [{ schedule_id: scheduleId }] };
       }
       throw new Error(`unexpected query: ${sql}`);
@@ -67,7 +67,8 @@ describe("resolveCurrentApprovalAuth", () => {
     await resolveCurrentApprovalAuth(fake, ROW);
     const lookup = fake.queries.find((query) => query.sql.includes("FROM agent_schedule_runs"))!;
     expect(lookup.sql).toContain("execution_context = 'conversation'");
-    expect(lookup.params).toEqual(["turn-parked", FAMILY]);
+    expect(lookup.sql).toContain("recovery_protocol = 2");
+    expect(lookup.params).toEqual(["agent-session", "turn-parked", FAMILY]);
   });
 
   it("does not look for a wake-up when the button has no parked turn", async () => {

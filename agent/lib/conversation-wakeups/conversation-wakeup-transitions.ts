@@ -4,7 +4,8 @@
  * Exports:
  * - `CONVERSATION_CHANGED_CODE`: the conversation is gone with no replacement it moved into; the wake-up is parked.
  * - `WAKEUP_NOT_STARTED_CODE`: the turn never started; the wake-up goes on at its next time (#618).
- * - `WAKEUP_HANDOFF_FAILED_CODE`: the runtime refused the hand-off; the wake-up is parked.
+ * - `CONVERSATION_ROTATING_CODE`: the conversation waits to be replaced; the wake-up goes on at its next time.
+ * - `WAKEUP_HANDOFF_FAILED_CODE`: a pause code kept for wake-ups that stopped this way before; nothing writes it now.
  * - `WAKEUP_LEASE_LOST_CODE`: the queue item is no longer owned by this processor.
  * - `inTransaction`: runs one wake-up transition atomically.
  * - `closeWakeup`: makes the queue item terminal and frees its chat's lane.
@@ -27,6 +28,8 @@ import { database } from "../database.js";
 import { moveLeasedScheduleToNextRun } from "./conversation-wakeup-next-run.js";
 
 export const CONVERSATION_CHANGED_CODE = "AGENT_SCHEDULE_CONVERSATION_CHANGED";
+/** The conversation waits to be replaced (#618): the wake-up goes on at its next time, in the new one. */
+export const CONVERSATION_ROTATING_CODE = "AGENT_SCHEDULE_CONVERSATION_ROTATING";
 export const WAKEUP_NOT_STARTED_CODE = "AGENT_CONVERSATION_WAKEUP_NOT_STARTED";
 export const WAKEUP_HANDOFF_FAILED_CODE = "AGENT_CONVERSATION_WAKEUP_HANDOFF_FAILED";
 // The item shares the chat's Telegram lane and its lease, so the ingress observer's code applies.
@@ -91,7 +94,8 @@ export async function withdrawUnstartedRun(
     [runId],
   );
   if (removed.rowCount !== 1) return false;
-  if (code === WAKEUP_NOT_STARTED_CODE) await moveLeasedScheduleToNextRun(client, scheduleId, code);
+  if (code === WAKEUP_NOT_STARTED_CODE) await moveLeasedScheduleToNextRun(client, scheduleId, code, { routine: false });
+  else if (code === CONVERSATION_ROTATING_CODE) await moveLeasedScheduleToNextRun(client, scheduleId, code, { routine: true });
   else await parkLeasedSchedule(client, scheduleId, code);
   return true;
 }
@@ -132,7 +136,7 @@ export async function failUnstartedRun(client: PoolClient, scheduleId: string, r
       [scheduleId, code],
     );
   } else {
-    await moveLeasedScheduleToNextRun(client, scheduleId, code);
+    await moveLeasedScheduleToNextRun(client, scheduleId, code, { routine: false });
   }
   await client.query(
     `INSERT INTO operational_incidents (operation_key, code, summary, context)
@@ -141,7 +145,8 @@ export async function failUnstartedRun(client: PoolClient, scheduleId: string, r
              jsonb_build_object('scheduleId', $2::text, 'runId', $3::text, 'causeCode', $4::text))
      ON CONFLICT (operation_key) DO NOTHING`,
     // The owner gets each incident privately: a wake-up that goes on and fails the same way at every run (#618)
-    // raises one incident for that cause, not one per run.
-    [ending ? `schedule-run:${runId}` : `schedule-skip:${scheduleId}:${code}`, scheduleId, runId, code],
+    // raises one incident for that cause a day, not one per run.
+    [ending ? `schedule-run:${runId}` : `schedule-skip:${scheduleId}:${code}:${new Date().toISOString().slice(0, 10)}`,
+      scheduleId, runId, code],
   );
 }

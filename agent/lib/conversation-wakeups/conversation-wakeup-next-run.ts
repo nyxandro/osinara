@@ -37,7 +37,13 @@ async function park(client: PoolClient, scheduleId: string, code: string | null)
   );
 }
 
-export async function moveLeasedScheduleToNextRun(client: PoolClient, scheduleId: string, code: string): Promise<void> {
+export async function moveLeasedScheduleToNextRun(
+  client: PoolClient,
+  scheduleId: string,
+  code: string,
+  // A routine move (the conversation waits to be replaced) is information, not a failure.
+  options: { readonly routine: boolean },
+): Promise<void> {
   const leased = await client.query<LeasedScheduleRow>(
     `SELECT family_id, recurrence_kind, requested_next_run_at, occurrence_index, max_runs, completed_runs, check_until,
             pause_requested
@@ -71,7 +77,12 @@ export async function moveLeasedScheduleToNextRun(client: PoolClient, scheduleId
      VALUES ($1, 'agent_schedule.conversation_skipped', $2, jsonb_build_object('code', $3::text))`,
     [row.family_id, scheduleId, code],
   );
-  console.error(JSON.stringify({
-    causeCode: code, code: "AGENT_CONVERSATION_WAKEUP_SKIPPED", nextRunAt: next.next_run_at.toISOString(), scheduleId,
-  }));
+  const line = JSON.stringify({
+    causeCode: code,
+    code: options.routine ? "AGENT_CONVERSATION_WAKEUP_WAITS_FOR_NEW_CONVERSATION" : "AGENT_CONVERSATION_WAKEUP_SKIPPED",
+    nextRunAt: next.next_run_at.toISOString(),
+    scheduleId,
+  });
+  if (options.routine) console.info(line);
+  else console.error(line);
 }

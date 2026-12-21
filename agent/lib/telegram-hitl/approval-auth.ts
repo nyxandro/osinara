@@ -52,15 +52,17 @@ interface GroupRow {
 }
 
 /** The schedule of the wake-up in the conversation whose run the parked turn was, if it was one. */
-async function wakeupScheduleOf(client: PoolClient, agentTurnId: string | null, familyId: string): Promise<string | null> {
-  if (agentTurnId === null) return null;
+async function wakeupScheduleOf(client: PoolClient, row: ApprovalAuthRow): Promise<string | null> {
+  if (row.agent_turn_id === null) return null;
+  // A wake-up's run names its session and turn under the wake-up protocol, which the runs' index covers.
   const result = await client.query<{ schedule_id: string }>(
     `SELECT run.schedule_id::text AS schedule_id
        FROM agent_schedule_runs run
        JOIN agent_schedules schedule ON schedule.id = run.schedule_id
-      WHERE run.agent_turn_id = $1 AND schedule.family_id = $2 AND schedule.execution_context = 'conversation'
+      WHERE run.agent_session_id = $1 AND run.agent_turn_id = $2 AND run.recovery_protocol = 2
+        AND schedule.family_id = $3 AND schedule.execution_context = 'conversation'
       LIMIT 1`,
-    [agentTurnId, familyId],
+    [row.agent_session_id, row.agent_turn_id, row.family_id],
   );
   return result.rows[0]?.schedule_id ?? null;
 }
@@ -117,7 +119,7 @@ export async function resolveCurrentApprovalAuth(client: PoolClient, row: Approv
     }
   }
 
-  const wakeupScheduleId = await wakeupScheduleOf(client, row.agent_turn_id, row.family_id);
+  const wakeupScheduleId = await wakeupScheduleOf(client, row);
   // Only freshly read database policy enters the continuation turn.
   return {
     attributes: {
