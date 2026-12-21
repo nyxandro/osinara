@@ -19,6 +19,12 @@ import {
   googleWorkspaceCommandForbidden as forbidden,
   validateGoogleWorkspaceArgv,
 } from "./google-workspace-command-errors.js";
+import {
+  attachmentValueProblem,
+  attachmentValues,
+  isAttachmentFlag,
+  MAX_ATTACHMENTS,
+} from "./google-workspace-attachment-policy.js";
 
 export type GoogleWorkspaceCommandKind = "mutation" | "read";
 
@@ -384,8 +390,28 @@ function validateRouteArguments(route: string, argv: readonly string[]): void {
   const flags = route.includes(" +") ? HELPER_FLAGS[route] : API_FLAGS;
   if (!flags) throw forbidden();
 
+  let attachments = 0;
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]!;
+    // A sending command may attach files of the chat's folder or the runner's copies of them (#618).
+    if (isAttachmentFlag(route, argument)) {
+      const inline = argument.startsWith("--attach=");
+      const value = inline ? argument.slice("--attach=".length) : argv[index + 1];
+      if (value === undefined || value === "" || value.startsWith("-")) {
+        throw forbidden("Для -a/--attach отсутствует путь к файлу.", "Передайте путь к файлу рабочей папки сразу после -a.");
+      }
+      const problem = attachmentValueProblem(value);
+      if (problem !== null) {
+        throw forbidden(`Вложение ${value} не принято: ${problem}.`,
+          "Сохраните файл в рабочей папке чата и передайте путь вида /workspace/personal/имя.pdf.");
+      }
+      attachments += 1;
+      if (attachments > MAX_ATTACHMENTS) {
+        throw forbidden(`В одном письме больше ${MAX_ATTACHMENTS} вложений.`, "Отправьте файлы несколькими письмами.");
+      }
+      if (!inline) index += 1;
+      continue;
+    }
     if (isFilePathFlag(argument)) {
       throw forbidden(
         `Файловый flag ${argument.split("=", 1)[0]} запрещён в credentialed runner.`,
@@ -478,6 +504,13 @@ export function classifyGoogleWorkspaceCommand(
     JSON.stringify(argv).length <= MAX_APPROVABLE_ARGUMENTS_LENGTH;
   if (!approvable) throw googleWorkspaceArgumentsTooLarge();
   return reviewed.kind;
+}
+
+/** The files a valid sending command attaches, in order; none for any other command (#618). */
+export function googleWorkspaceAttachmentArguments(argv: readonly string[]): string[] {
+  if (classifyGoogleWorkspaceCommand(argv) !== "mutation" || argv.at(-1) === "--help") return [];
+  const reviewed = resolveReviewedRoute(argv);
+  return attachmentValues(reviewed.route, argv.slice(reviewed.argumentOffset));
 }
 
 /** Whether a valid command opens the user's data to other people and waits for the owner's button. */

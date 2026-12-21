@@ -127,6 +127,21 @@ describe("manage_google_workspace_connection policy", () => {
     }
   });
 
+  it("lets a wake-up only read the connection status: connecting and disconnecting need the person", () => {
+    for (const wakeup of [
+      turnWith({ conversationScheduleRunId: "00000000-0000-4000-8000-000000000011" }, "wakeup"),
+      turnWith({ conversationScheduleId: "00000000-0000-4000-8000-000000000012", telegramApprovalContinuation: "true" }, "wakeup"),
+    ]) {
+      expect(approvalFor({ action: "status" }, wakeup)).toBe("not-applicable");
+      for (const action of ["connect", "disconnect", "restore_reminders_calendar"]) {
+        expect(approvalFor({ action }, wakeup)).toMatchObject({
+          reason: expect.stringContaining("AGENT_GOOGLE_WORKSPACE_CONNECTION_NEEDS_PERSON"),
+          type: "denied",
+        });
+      }
+    }
+  });
+
   it("does not report incomplete grants as connected or ready", () => {
     const peopleApiScopes = [
       "https://www.googleapis.com/auth/contacts",

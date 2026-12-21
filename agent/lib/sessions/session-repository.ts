@@ -13,6 +13,7 @@ import {
   SESSION_RETENTION_DAYS,
 } from "../../config.js";
 import { AppError } from "../app-error.js";
+import { rebindConversationWakeups } from "../conversation-wakeups/conversation-wakeup-rebind.js";
 import { database } from "../database.js";
 import {
   continuationTokenForGeneration,
@@ -254,6 +255,8 @@ async function rotateSession(
     "UPDATE conversation_session_routes SET session_id = $2, updated_at = now() WHERE session_id = $1",
     [current.id, replacement.id],
   );
+  // So do the chat's long tasks (#618): they go on in the new conversation instead of pausing.
+  await rebindConversationWakeups(client, current.id, replacement.id);
   await client.query(
     `INSERT INTO audit_events (family_id, event_type, subject_id, metadata)
      VALUES ($1, 'session.rotated', $2, jsonb_build_object('generation', $3::integer))`,

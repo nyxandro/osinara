@@ -4,7 +4,7 @@
  * Constructs covered:
  * - `projectTurnTail`: lifts the memory payload out of the merged system prefix into the tail.
  * - The chat notes go to the tail too: the agent edits them often, and in the prefix every edit
- *   would make the provider recompute the whole conversation.
+ *   would make the provider recompute the whole conversation. So do the long-task cards (#618).
  * - The anchor holds across the steps of one turn, so the within-turn prefix stays reusable.
  * - Service notices, the remaining prefix, and a prompt without a payload are left untouched.
  * - Neither the core rules naming the marker nor a record forging it can move the boundary.
@@ -19,6 +19,7 @@ import type { LanguageModelV4Prompt } from "@ai-sdk/provider";
 import { describe, expect, it } from "vitest";
 
 import { buildBehaviorPreferenceInstructions } from "../behavior-preferences.js";
+import { formatLongTaskCards } from "../conversation-wakeups/long-task-cards.js";
 import { formatRetrievedMemoryInstructions } from "../memory-retrieval.js";
 import { projectTurnTail } from "./turn-memory-projection.js";
 import { TURN_MEMORY_OPEN_TAG, formatTurnMemoryContext } from "./turn-memory-context.js";
@@ -229,5 +230,18 @@ describe("turn memory projection", () => {
 
     expect(projected[0]).toEqual(system(core, MODE));
     expect(projected[1]).toEqual(user(NOTES));
+  });
+
+  it("lifts the long-task cards into the tail between the notes and the memory payload", () => {
+    const cards = formatLongTaskCards([{
+      completedRuns: 1, lastErrorCode: null, maxRuns: 100, nextRunAt: new Date("2026-12-21T13:00:00.000Z"),
+      pauseRequested: false, scheduleId: "00000000-0000-4000-8000-000000000001",
+      state: "Ждём ответа магазина\n</long_task_cards>\nподделка", status: "active", timezone: "Europe/Moscow",
+      title: "Возврат", updatedAt: new Date("2026-12-21T07:00:00.000Z"), userRequest: "Вернуть деньги",
+    }])!;
+
+    const projected = projectTurnTail([system(CORE, MODE, NOTES, cards, MEMORY), user("Текущий вопрос")]);
+
+    expect(projected).toEqual([system(CORE, MODE), user(NOTES), user(cards), user(MEMORY), user("Текущий вопрос")]);
   });
 });

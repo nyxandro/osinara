@@ -79,6 +79,31 @@ describe("createGoogleWorkspaceCommandRunner", () => {
     });
   });
 
+  it("names a read whose answer is larger than the runner keeps, and leaves a mutation's outcome unknown (#618)", async () => {
+    const run = createGoogleWorkspaceCommandRunner({
+      run: vi.fn().mockRejectedValue(new Error("AGENT_SANDBOX_RUNNER_OUTPUT_TOO_LARGE: Process output exceeds limit (HTTP 502)")),
+    });
+    const signal = { abortSignal: new AbortController().signal };
+
+    await expect(run(["gmail", "users", "messages", "attachments", "get", "--params", "{}"], "read", auth, "access-token", signal))
+      .rejects.toMatchObject({ code: "AGENT_GOOGLE_WORKSPACE_OUTPUT_TOO_LARGE" });
+    await expect(run(["calendar", "events", "insert", "--json", "{}"], "mutation", auth, "access-token", signal))
+      .rejects.toMatchObject({ contract: { code: "AGENT_GOOGLE_WORKSPACE_EXECUTION_AMBIGUOUS" } });
+  });
+
+  it("sends the copies of a letter's files with the request, and no field without them (#618)", async () => {
+    const dependencyRun = vi.fn().mockResolvedValue({ exitCode: 0, processId: "p", stderr: "", stdout: "{}" });
+    const run = createGoogleWorkspaceCommandRunner({ run: dependencyRun });
+    const signal = { abortSignal: new AbortController().signal };
+    const copies = [{ contentBase64: "YWt0", name: "акт.docx" }];
+
+    await run(["gmail", "+send", "-a", "/attachments/1/акт.docx"], "mutation", auth, "access-token", signal, copies);
+    await run(["gmail", "+triage"], "read", auth, "access-token", signal, []);
+
+    expect(dependencyRun.mock.calls[0]![0]).toMatchObject({ attachments: copies });
+    expect(dependencyRun.mock.calls[1]![0]).not.toHaveProperty("attachments");
+  });
+
   it("returns bounded gws diagnostics and protects mutation failures from blind retry", async () => {
     const run = createGoogleWorkspaceCommandRunner({
       run: vi.fn().mockResolvedValue({

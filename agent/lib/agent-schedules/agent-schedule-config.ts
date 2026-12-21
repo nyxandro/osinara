@@ -16,8 +16,12 @@ export const AGENT_SCHEDULE_RECURRENCE_INTERVAL_MAX = 365;
 export const AGENT_SCHEDULE_WEEKDAYS = [1, 2, 3, 4, 5, 6, 7] as const;
 // Each wake-up is a full model call over the whole chat history and holds the chat while it runs.
 export const AGENT_SCHEDULE_CONVERSATION_MAX_ACTIVE = 3;
-// Caps the cost of one wake-up schedule: at most this many full model calls over the chat history.
-export const AGENT_SCHEDULE_CONVERSATION_MAX_RUNS = 50;
+// Caps the cost of one wake-up schedule: at most this many full model calls over the chat history. The owner set
+// one hundred on 20.12.2026 (#618): a long task lasts weeks, and the agent extends its limit itself up to this cap.
+export const AGENT_SCHEDULE_CONVERSATION_MAX_RUNS = 100;
+// From a wake-up, its next check comes no sooner than this, as a monitor's check: a model that keeps waking itself
+// "in a minute" would hold the chat and the model's hub.
+export const AGENT_SCHEDULE_WAKEUP_MIN_INTERVAL_MILLISECONDS = 5 * 60_000;
 // A conversation that waits for a person's approval answer is retried this long after it was found busy.
 export const AGENT_SCHEDULE_CONVERSATION_DEFER_MILLISECONDS = 60_000;
 // A wake-up turn must start within this window (its admission deadline); the chat is idle when it

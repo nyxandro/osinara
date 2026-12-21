@@ -80,13 +80,13 @@ const manageAgentScheduleSchema = z.object({
   executionContext: z.enum(EXECUTION_CONTEXTS).optional().describe("Only in create: conversation or isolated."),
   firstRunAt: z.string().optional().describe("Only in create: the first run, for example 2026-07-15T23:33:00+03:00."),
   id: z.string().optional().describe("The id from the list; for every action except list and create."),
-  nextRunAt: z.string().optional().describe("Only in update: the new time of the next run with a UTC offset."),
+  nextRunAt: z.string().optional().describe("Only in update: the time of the next run with a UTC offset; the rhythm goes on from it. A wake-up sets its own next check with it, at least 5 minutes ahead."),
   recurrence: agentScheduleRecurrenceSchema.optional(),
   scenarioPrompt: z.string().max(AGENT_SCHEDULE_PROMPT_MAX_LENGTH).optional().describe("The task for the agent on every run. A run sends what a live answer in this chat sends, but saves no memory, changes no notes or skills and gets no answer back: the schedules skill lists what it cannot do and how a read button stops repeats."),
   scope: z.enum(SCOPES).optional().describe("Only in create."),
   timezone: z.string().max(AGENT_SCHEDULE_TIMEZONE_MAX_LENGTH).optional().describe("Only in create: IANA, for example Europe/Moscow."),
   title: z.string().max(AGENT_SCHEDULE_TITLE_MAX_LENGTH).optional().describe("A short name for the list of schedules."),
-  userRequest: z.string().max(AGENT_SCHEDULE_USER_REQUEST_MAX_LENGTH).optional().describe("The person's original request."),
+  userRequest: z.string().max(AGENT_SCHEDULE_USER_REQUEST_MAX_LENGTH).optional().describe("The person's request with their limits: what they agree to and what to ask them about. Only a turn with the person changes it, never a wake-up."),
 }).strict();
 
 const INPUT_ERROR_CODE = "AGENT_SCHEDULE_INPUT_INVALID";

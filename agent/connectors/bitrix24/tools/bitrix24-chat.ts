@@ -15,13 +15,16 @@
  *   automation writes unsigned.
  */
 import type { DynamicConnectorTool } from "../../host/contract.js";
-import { callerNames, type CallerNames, type ConnectorCaller, connectorCaller } from "../../host/caller.js";
+import { callerNames, type CallerNames, type ConnectorCaller, connectorCaller, noteWakeupExternalChange } from "../../host/caller.js";
 import { defineTool, type ToolContext } from "../../host/tools.js";
 import { chatAccess, isGroupCaller, isOwnerCaller, mayWrite, requireRight, requireWriter, signature } from "../bitrix24-chat-access.js";
 import { chatActions } from "../bitrix24-chat-actions.js";
 import { bitrix24LinkRepository } from "../bitrix24-link-repository.js";
 import { bitrix24Repository } from "../bitrix24-repository.js";
 import { type Bitrix24ChatAction, type Bitrix24ChatCall, chatInputSchema } from "./bitrix24-chat-input.js";
+
+/** The connector's name in the log line of a change a wake-up made (`connector.ts`). */
+const BITRIX24_CONNECTOR_NAME = "bitrix24";
 
 const NAME = "bitrix24_chat";
 const READING: readonly Bitrix24ChatAction[] = ["status", "read"];
@@ -76,7 +79,9 @@ export function createBitrix24Chat(dependencies: Dependencies) {
         requireWriter(caller);
         // Only a group's variant has removeAfterSend, and only inside the group's folder.
         const cleanup = input.removeAfterSend === undefined ? undefined : { ctx, path: input.removeAfterSend, scope: "group" as const };
-        return await actions.send(target, input, signature(caller, await dependencies.namesOf(ctx)), cleanup);
+        const sent = await actions.send(target, input, signature(caller, await dependencies.namesOf(ctx)), cleanup);
+        noteWakeupExternalChange(caller, { action: "send", connector: BITRIX24_CONNECTOR_NAME });
+        return sent;
       }
       case "upload": {
         requireRight(target, "write");
@@ -84,13 +89,15 @@ export function createBitrix24Chat(dependencies: Dependencies) {
         const names = await dependencies.namesOf(ctx);
         const owner = isOwnerCaller(caller);
         // The owner's variant always has a scope: the schema requires it.
-        return await actions.upload(ctx, target, {
+        const uploaded = await actions.upload(ctx, target, {
           archivePrefix: owner ? null : names.groupTitle,
           path: input.path,
           removeAfterUpload: input.removeAfterUpload,
           scope: owner ? input.scope! : "group",
           text: input.text,
         }, signature(caller, names));
+        noteWakeupExternalChange(caller, { action: "upload", connector: BITRIX24_CONNECTOR_NAME });
+        return uploaded;
       }
     }
   }

@@ -41,18 +41,19 @@ gws gmail +send --to alice@example.com --subject 'Hello' --body 'Hi!' --cc bob@e
 gws gmail +send --to alice@example.com --subject 'Hello' --body '<b>Bold</b> text' --html
 gws gmail +send --to alice@example.com --subject 'Hello' --body 'Hi!' --from alias@example.com
 gws gmail +send --to alice@example.com --subject 'Hello' --body 'Hi!' --draft
+gws gmail +send --to alice@example.com --subject 'Act' --body 'The act is attached' -a /workspace/personal/act.docx
 ```
 
 ## Tips
 
 - Handles RFC 5322 formatting, MIME encoding, and base64 automatically.
 - Use --from to send from a configured send-as alias instead of your primary address.
-- File attachments are not available through Osinara's credential boundary.
+- Attach files of the workspace with `-a` and the file's path, such as `/workspace/personal/act.docx`; repeat `-a` for each file, up to 10 files and 25 MB together. A document you prepared yourself goes to the person for approval before you send it; files the person gave you for the matter need none.
 - With --html, use fragment tags (<p>, <b>, <a>, <br>, etc.) - no <html>/<body> wrapper needed.
 - Use --draft to save the message as a draft instead of sending it immediately.
 
 > [!CAUTION]
-> This is a **write** command. Execute it once on the user's direct request; it runs at once, without a confirmation card.
+> This is a **write** command. Execute it once, on the person's request or within a long task they set; it runs at once, without a confirmation card.
 
 ## See Also
 

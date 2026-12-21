@@ -8,7 +8,8 @@
  * - `listWorkspaceStoredFilesUnder`: confines discovery to one verified relative directory.
  * - `readWorkspaceFile`, `writeWorkspaceFile`, `deleteWorkspaceFile`: confined file I/O.
  */
-import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, readdir, readlink, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 
 import { WORKSPACE_MAX_FILE_BYTES } from "../../config.js";
@@ -164,20 +165,44 @@ export async function getWorkspaceStoredFile(
   return { byteSize: metadata.size, path: safePath, updatedAt: metadata.mtime };
 }
 
+/**
+ * Reads one confined file. The path is checked segment by segment, but the sandbox shares the volume and can swap a
+ * checked folder for a link before the open (#618): the file is opened without following a final link, its real
+ * location is taken from the open descriptor itself, and it is read from that descriptor only if it lies inside the
+ * workspace. Otherwise the application's own files could leave in a letter or a chat message.
+ */
 export async function readWorkspaceFile(
   root: string,
   workspaceId: string,
   path: string,
 ): Promise<Buffer> {
+  let handle;
   try {
-    const content = await readFile(await physicalPath(root, workspaceId, path, false));
+    handle = await open(await physicalPath(root, workspaceId, path, false), constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ELOOP") throw new AppError("AGENT_WORKSPACE_SYMLINK_FORBIDDEN", "Символические ссылки запрещены в workspace");
+    if (code !== "ENOENT") throw error;
+    throw new AppError("AGENT_WORKSPACE_FILE_NOT_FOUND", "Файл не найден в выбранном workspace");
+  }
+  try {
+    const opened = await readlink(`/proc/self/fd/${handle.fd}`);
+    const workspaceRoot = await realpath(workspaceDirectory(root, workspaceId));
+    if (!opened.startsWith(`${workspaceRoot}${sep}`)) {
+      throw new AppError("AGENT_WORKSPACE_SYMLINK_FORBIDDEN", "Символические ссылки запрещены в workspace");
+    }
+    const metadata = await handle.stat();
+    if (!metadata.isFile()) throw new AppError("AGENT_WORKSPACE_FILE_NOT_FOUND", "Путь не указывает на обычный файл");
+    if (metadata.size > WORKSPACE_MAX_FILE_BYTES) {
+      throw new AppError("AGENT_WORKSPACE_FILE_TOO_LARGE", "Файл превышает допустимый размер 50 МБ");
+    }
+    const content = await handle.readFile();
     if (content.byteLength > WORKSPACE_MAX_FILE_BYTES) {
       throw new AppError("AGENT_WORKSPACE_FILE_TOO_LARGE", "Файл превышает допустимый размер 50 МБ");
     }
     return content;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    throw new AppError("AGENT_WORKSPACE_FILE_NOT_FOUND", "Файл не найден в выбранном workspace");
+  } finally {
+    await handle.close();
   }
 }
 

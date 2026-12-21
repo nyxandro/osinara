@@ -12,6 +12,8 @@
  *   executions, and a limited scenario that keeps finding nothing to report must still end.
  * - A monitor's next tick never lands after its window, and the run due at the window's end is its
  *   last: the watch is over once the agent reported how it went.
+ * - The time a wake-up's own run set for its next check (#618) replaces the rhythm's, whatever the run's outcome;
+ *   the rhythm then counts from that time, which the update already made its anchor.
  */
 import type { PoolClient } from "pg";
 
@@ -23,6 +25,8 @@ import type { AgentScheduleRecurrenceKind } from "./agent-schedule-record.js";
 
 interface ActiveRunRow {
   delivery_may_have_happened: boolean;
+  occurrence_index: number;
+  requested_next_run_at: Date | null;
   monitor_window_closed: boolean;
   completed_runs: number;
   max_runs: number | null;
@@ -76,6 +80,7 @@ export async function finishActiveAgentScheduleRun(
   const active = await client.query<ActiveRunRow>(
     `SELECT run.id AS run_id, schedule.id AS schedule_id, schedule.family_id,
             schedule.recurrence_kind, schedule.max_runs, schedule.completed_runs, schedule.pause_requested,
+            schedule.occurrence_index, schedule.requested_next_run_at,
             coalesce(run.scheduled_for >= schedule.check_until, false) AS monitor_window_closed,
             EXISTS (
               SELECT 1 FROM telegram_final_deliveries delivery
@@ -122,14 +127,16 @@ export async function finishActiveAgentScheduleRun(
   // An unconfirmed run is never repeated — the run row above is terminal and the next occurrence is a new
   // one — but it no longer stops a recurring scenario for good (owner's decision 18.11.2026): a Telegram
   // 5xx or a lost connection once a month would otherwise leave an hourly scenario off until re-enabled.
+  const requested = row.requested_next_run_at === null
+    ? null : { next_index: row.occurrence_index, next_run_at: row.requested_next_run_at };
   const next = limitReached || row.monitor_window_closed
-    ? null : await nextAgentScheduleOccurrence(client, row.schedule_id, row.recurrence_kind, input.completedAt);
+    ? null : requested ?? await nextAgentScheduleOccurrence(client, row.schedule_id, row.recurrence_kind, input.completedAt);
   if (!next) {
     await client.query(
       `UPDATE agent_schedules
           SET status = $2, lease_token = NULL, lease_expires_at = NULL,
               dispatch_started_at = NULL, last_error_code = $3, updated_at = $4,
-              completed_runs = $5, pause_requested = false
+              completed_runs = $5, pause_requested = false, requested_next_run_at = NULL
         WHERE id = $1`,
       [
         row.schedule_id,
@@ -147,7 +154,7 @@ export async function finishActiveAgentScheduleRun(
         SET status = $6, occurrence_index = $2, next_run_at = least($3::timestamptz, check_until),
             attempts = 0, lease_token = NULL, lease_expires_at = NULL,
             dispatch_started_at = NULL, last_error_code = $4, updated_at = $5,
-            completed_runs = $7, pause_requested = false
+            completed_runs = $7, pause_requested = false, requested_next_run_at = NULL
       WHERE id = $1`,
     [row.schedule_id, next.next_index, next.next_run_at, errorCode, input.completedAt,
       row.pause_requested ? "paused" : "active", completedRuns],

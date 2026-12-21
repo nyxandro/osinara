@@ -28,9 +28,10 @@ export function requireScheduleLimitRemaining(maxRuns: number | null, completedR
     "Расписание уже выполнило заданное количество раз. Увеличьте или снимите лимит перед возобновлением");
 }
 
-// What a wake-up turn may adjust in its own schedule while that schedule is still leased by the turn:
-// the check, the window and the note, never when or how often it runs.
-const WAKEUP_CONTENT_FIELDS = new Set(["checkCommand", "checkUntil", "scenarioPrompt", "title", "userRequest"]);
+// What a wake-up turn may adjust in its own schedule while that schedule is still leased by the turn (#618): the
+// check, the window, the state of the task, its next check and rhythm, and its run limit. The person's assignment
+// (`userRequest`) is not among them: a wake-up never changes it (`agent-schedule-wakeup-update.ts`).
+const WAKEUP_CONTENT_FIELDS = new Set(["checkCommand", "checkUntil", "maxRuns", "nextRunAt", "recurrence", "scenarioPrompt", "title"]);
 
 export function isWakeupContentUpdate(input: AgentScheduleUpdateInput): boolean {
   const changed = Object.entries(input).filter(([key, value]) =>

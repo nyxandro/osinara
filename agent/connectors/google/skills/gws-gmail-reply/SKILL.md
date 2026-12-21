@@ -48,7 +48,7 @@ gws gmail +reply --message-id 18f1a2b3c4d --body 'Draft reply' --draft
 - Automatically sets In-Reply-To, References, and threadId headers.
 - Quotes the original message in the reply body.
 - --to adds extra recipients to the To field.
-- File attachments are not available through Osinara's credential boundary.
+- Attach files of the workspace with `-a` and the file's path, such as `/workspace/personal/act.docx`; repeat `-a` for each file, up to 10 files and 25 MB together. A document you prepared yourself goes to the person for approval before you send it; files the person gave you for the matter need none.
 - With --html, the quoted block uses Gmail's gmail_quote CSS classes and preserves HTML formatting. Use fragment tags (<p>, <b>, <a>, etc.) - no <html>/<body> wrapper needed.
 - With --html, inline images in the quoted message are preserved via cid: references.
 - Use --draft to save the reply as a draft instead of sending it immediately.
