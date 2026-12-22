@@ -5,15 +5,19 @@
  * - `answerWorkspaceAuthorization`: workspace rights from the verified session, or null where the
  *   chat has no workspace at all.
  * - `checkTelegramAnswer`: the runtime's pre-delivery check of a final answer: its Telegram tags,
- *   its buttons and its files, named together, since the answer goes back to the model only once.
+ *   its buttons, its files and, in a group, foreign letters in its Russian text, named together, since
+ *   the answer goes back to the model only once.
  * - `prepareTelegramAnswerFiles`: the answer laid out for delivery, files that cannot go logged.
  *
  * Key construct:
  * - Only a turn that answers a Telegram chat delivers files. A delegated child answers its parent:
  *   its file paths are text the parent may show in its own answer, where they are checked.
+ * - Foreign letters are not checked in a private chat (owner's decision, 2026-12-22): a slip there bothers nobody,
+ *   and the answer, already written on the person's screen, would vanish and be written again.
  */
 import type { SessionAuth } from "../../runtime/context.js";
 import type { StepStartContext } from "../../runtime/agent-definition.js";
+import { containsEmptyDeliveryMarker } from "../../runtime/turn/step-history.js";
 
 import { isAppError } from "../app-error.js";
 import { readReplyButtonMarkup } from "../reply-buttons/reply-button-markup.js";
@@ -24,6 +28,8 @@ import { answerFilesNotice } from "./answer-file-check.js";
 import { prepareAnswerFiles, type PreparedTelegramAnswer } from "./answer-file-delivery.js";
 import { answerFileResolver } from "./answer-file-resolution.js";
 import { isRestrictedChildTurn } from "../restricted-child-turn.js";
+import { errorCauseFields } from "../error-cause.js";
+import { foreignLettersAnswerNotice } from "../text-check/foreign-letters-notice.js";
 
 export function answerWorkspaceAuthorization(session: { readonly auth: SessionAuth }): WorkspaceAuthorization | null {
   try {
@@ -31,6 +37,21 @@ export function answerWorkspaceAuthorization(session: { readonly auth: SessionAu
   } catch (error) {
     if (isAppError(error) && error.code === "AGENT_WORKSPACE_CONTEXT_INVALID") return null;
     throw error;
+  }
+}
+
+const GROUP_CHAT_TYPES = new Set<unknown>(["group", "supergroup"]);
+
+function groupTextNotice(context: StepStartContext & { readonly text: string }): string | undefined {
+  if (!GROUP_CHAT_TYPES.has(context.session.auth.current?.attributes.telegramChatType)) return undefined;
+  // A deliberate silence goes to nobody: written again without its line, it would become a message.
+  if (containsEmptyDeliveryMarker(context.text)) return undefined;
+  try {
+    return foreignLettersAnswerNotice(context.text, context.session.turn.id);
+  } catch (error) {
+    // A finished answer is never lost over the look of its words.
+    console.error(JSON.stringify({ code: "AGENT_TEXT_CHECK_FAILED", surface: "answer", turnId: context.session.turn.id, ...errorCauseFields(error) }));
+    return undefined;
   }
 }
 
@@ -53,7 +74,7 @@ export async function checkTelegramAnswer(
     resolver: answerFileResolver,
     text: context.text,
   });
-  const notices = [tags, buttons, files].filter((notice) => notice !== undefined);
+  const notices = [tags, buttons, files, groupTextNotice(context)].filter((notice) => notice !== undefined);
   return notices.length === 0 ? undefined : notices.join("\n\n");
 }
 

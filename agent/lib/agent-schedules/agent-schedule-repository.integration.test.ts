@@ -132,13 +132,15 @@ describeWithDatabase("agent schedule repositories", () => {
     });
 
     expect(schedule).toMatchObject({
+      nextRunAtLocal: "2026-07-17 09:00:00 Europe/Moscow",
       recurrence: { daysOfWeek: [1, 2, 3, 4, 5], interval: 1, kind: "weekly" },
+      repeats: "every week on Monday, Tuesday, Wednesday, Thursday, Friday at 09:00 Europe/Moscow",
       scope: "personal",
       status: "active",
       title: "Новости ИИ",
     });
     await expect(agentScheduleRepository.list(auth, { limit: 100 })).resolves.toEqual({
-      items: [{ ...schedule, nextRunAtLocal: "2026-07-17 09:00:00 Europe/Moscow", lastRun: null }],
+      items: [{ ...schedule, lastRun: null }],
       nextCursor: null,
     });
     await expect(agentScheduleRepository.findById(auth, schedule.id)).resolves.toEqual(schedule);

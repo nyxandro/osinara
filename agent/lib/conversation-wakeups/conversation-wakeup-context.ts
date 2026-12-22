@@ -57,7 +57,9 @@ export const conversationWakeupContextRepository = {
       timezone: string;
       title: string;
     }>(
-      `SELECT schedule.id::text, schedule.title, schedule.status, schedule.next_run_at, schedule.timezone,
+      // A running wake-up that has set its next check keeps it apart until the run ends (#618).
+      `SELECT schedule.id::text, schedule.title, schedule.status,
+              coalesce(schedule.requested_next_run_at, schedule.next_run_at) AS next_run_at, schedule.timezone,
               schedule.completed_runs, schedule.max_runs, schedule.last_error_code, schedule.pause_requested,
               schedule.check_until, schedule.last_checked_at, schedule.check_failures, schedule.last_check_error_code
          FROM telegram_ingress_updates update_row

@@ -7,6 +7,7 @@
  * - `walkMarkdownTree`: visits every node of a tree, parents before children.
  * - `nodeRange`: the source range of one node.
  * - `markdownCodeRanges`: the ranges of fenced, indented and inline code.
+ * - `markdownTextRanges`: the ranges of plain text and captions: no code, no address of a link or an image, no tag.
  * - `trustedCodeRanges`: the code Telegram is sure to show as code, whose text may stay raw.
  * - `openTrailingFence`: the fence a text ends inside, if a truncated answer left one open.
  *
@@ -18,7 +19,7 @@
  * - The tree is for locating text only; nothing is rendered from it. The source text stays the
  *   message, and callers edit it by the offsets the tree gives.
  */
-import type { Nodes, Root } from "mdast";
+import type { Image, Nodes, Parents, Root } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
@@ -60,6 +61,79 @@ export function markdownCodeRanges(tree: Root): SourceRange[] {
     if (node.type === "code" || node.type === "inlineCode") ranges.push(nodeRange(node));
   });
   return ranges.sort((left, right) => left.start - right.start);
+}
+
+const INLINE_IMAGE_PATTERN = /^!\[([\s\S]*)\]\(\s*(?:<[^>]*>|[^\s)]*)([\s\S]*)\)$/u;
+
+/** The caption a file is shown with: its title, or its label when it has none. */
+function captionRange(markdown: string, image: Image): SourceRange | undefined {
+  const { end, start } = nodeRange(image);
+  const [, label, title] = INLINE_IMAGE_PATTERN.exec(markdown.slice(start, end)) ?? [];
+  if (label === undefined || title === undefined) return undefined;
+  return image.title ? { end: end - 1, start: end - 1 - title.length } : { end: start + 2 + label.length, start: start + 2 };
+}
+
+/**
+ * An address without a scheme after a colon, "сайт:www.example.com", is found only once the tree is built: the text it
+ * stood in is cut into nodes without a place. They cover what lies between their neighbours that have one.
+ */
+function unplacedTextRanges(markdown: string, parent: Parents): SourceRange[] {
+  const ranges: SourceRange[] = [];
+  const { end: parentEnd, start } = nodeRange(parent);
+  let from = start;
+  let unplaced: Nodes[] = [];
+  const close = (to: number): void => {
+    for (const node of unplaced) {
+      const label = node.type === "link" && node.children[0]?.type === "text" ? node.children[0].value : undefined;
+      const at = label === undefined ? -1 : markdown.slice(from, to).indexOf(label);
+      if (label === undefined || at === -1) continue;
+      ranges.push({ end: from + at, start: from });
+      from += at + label.length;
+    }
+    if (unplaced.length > 0) ranges.push({ end: to, start: from });
+    unplaced = [];
+  };
+  for (const child of parent.children) {
+    if (child.position === undefined) {
+      unplaced.push(child);
+      continue;
+    }
+    close(nodeRange(child).start);
+    from = nodeRange(child).end;
+  }
+  close(parentEnd);
+  return ranges;
+}
+
+/**
+ * What a person reads as text. The label of a link counts, an address written out in full does not. The parser takes a
+ * whole block such as `<details><summary>…</summary>` for one piece of HTML: the text between its tags counts.
+ */
+export function markdownTextRanges(markdown: string, tree: Root): SourceRange[] {
+  const ranges: SourceRange[] = [];
+  const addresses: SourceRange[] = [];
+  walkMarkdownTree(tree, (node) => {
+    if (node.position === undefined) return;
+    if ("children" in node && node.children.some((child) => child.position === undefined)) {
+      ranges.push(...unplacedTextRanges(markdown, node));
+    }
+    if (node.type === "image") {
+      const caption = captionRange(markdown, node);
+      if (caption !== undefined) ranges.push(caption);
+    }
+    if (node.type === "link" && markdown[nodeRange(node).start] !== "[") addresses.push(nodeRange(node));
+    if (node.type === "text") ranges.push(nodeRange(node));
+    if (node.type === "html") {
+      const { end, start } = nodeRange(node);
+      let from = start;
+      for (const tag of markdown.slice(start, end).matchAll(/<[^>]*>/gu)) {
+        if (start + tag.index > from) ranges.push({ end: start + tag.index, start: from });
+        from = start + tag.index + tag[0].length;
+      }
+      if (end > from) ranges.push({ end, start: from });
+    }
+  });
+  return ranges.filter((range) => !addresses.some((address) => address.start <= range.start && range.end <= address.end));
 }
 
 const FENCE_OPENING_PATTERN = /^ {0,3}(`{3,}|~{3,})/u;

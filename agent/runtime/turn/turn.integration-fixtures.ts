@@ -115,6 +115,7 @@ export function testAgent(tools: Readonly<Record<string, ToolDefinition<any, any
     }),
     staticToolNames: [],
     stepStarted: async () => {},
+    toolInputNotice: () => undefined,
     ...overrides,
   };
 }

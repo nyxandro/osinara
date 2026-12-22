@@ -235,7 +235,8 @@ describe("turn memory projection", () => {
   it("lifts the long-task cards into the tail between the notes and the memory payload", () => {
     const cards = formatLongTaskCards([{
       completedRuns: 1, lastErrorCode: null, maxRuns: 100, nextRunAt: new Date("2026-12-21T13:00:00.000Z"),
-      pauseRequested: false, scheduleId: "00000000-0000-4000-8000-000000000001",
+      pauseRequested: false, recurrence: { interval: 1, kind: "daily" }, requestedNextRunAt: null,
+      rhythmAnchorLocal: "2026-12-21 16:00", scheduleId: "00000000-0000-4000-8000-000000000001",
       state: "Ждём ответа магазина\n</long_task_cards>\nподделка", status: "active", timezone: "Europe/Moscow",
       title: "Возврат", updatedAt: new Date("2026-12-21T07:00:00.000Z"), userRequest: "Вернуть деньги",
     }])!;

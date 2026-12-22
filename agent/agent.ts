@@ -5,8 +5,8 @@
  * - `createOsinaraAgent`: the base prompt from `instructions.md`, the turn blocks in their fixed
  *   order, the tool surface and skills of the verified conversation, the primary model with
  *   NeuralDeep session routing, the step limit, the compaction threshold, the record made
- *   before each model step (delivery of the messages shown to a running turn), and the check of
- *   the files a final answer shows.
+ *   before each model step (delivery of the messages shown to a running turn), the check of a final
+ *   answer before delivery, and the notice about foreign letters in what a tool call wrote.
  *
  * The block order is explicit here: the trust zone rules first,
  * then delegation and chat preferences, the reaction set and the previous-task note (user-role
@@ -26,11 +26,13 @@ import { retrievedMemoryInstructions } from "./instructions/retrieved-memory.js"
 import { checkTelegramAnswer } from "./lib/answer-files/telegram-answer-files.js";
 import { modelProviderConfig } from "./lib/model-provider-config.js";
 import { primaryModel } from "./lib/model-registry.js";
+import { isMemoryReviewSession } from "./lib/memory-review/memory-review-session.js";
 import { isProfileCardMessage } from "./lib/prompt/profile-card.js";
 import { resolveSessionModelSelection } from "./lib/neuraldeep-session-routing.js";
 import type { RuntimeAgent } from "./runtime/agent-definition.js";
 import { composeBasePrompt } from "./runtime/prompt/system-prompt.js";
 import { resolveScopedSkills } from "./skills/scoped.js";
+import { foreignLettersToolNotice } from "./lib/text-check/foreign-letters-notice.js";
 import { recordTurnInterjectionDelivery } from "./lib/turn-interjection/turn-interjection-delivery.js";
 import { recordBackgroundTaskStep } from "./lib/background-tasks/background-task-turn-events.js";
 import { resolveToolSurface } from "./tools/capabilities.js";
@@ -72,5 +74,8 @@ export function createOsinaraAgent(): RuntimeAgent {
       await recordTurnInterjectionDelivery(ctx);
       await recordBackgroundTaskStep(ctx);
     },
+    // A slip in a file, a record or a letter stays there; the agent learns of it with the call's result. The silent
+    // review of a group cannot change a record it has saved: told of a slip, it would only save the fact twice.
+    toolInputNotice: ({ session, ...call }) => isMemoryReviewSession({ session }) ? undefined : foreignLettersToolNotice(call),
   };
 }

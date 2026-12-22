@@ -5,6 +5,7 @@
  * - `chatNotesRules`: what goes into the notes, who changes them and how, for one kind of chat.
  *
  * Key construct:
+ * - A long task has its own card, so the trusted chats keep no copy of its state (#623).
  * - In a personal chat and the family chat the agent keeps the notes on its own. In an external
  *   group a participant's explicit request adds or changes a note, and the agent only clears out
  *   what has become outdated: a stranger's offhand phrase must not become a rule for everyone.
@@ -36,14 +37,27 @@ Never put passwords, tokens, codes, payment details or whole documents into the 
 // everyday examples, and a one-off event is named as the case without one.
 const TRUSTED_MEMORY_LINK = `The notes and long-term memory do not exclude each other: the notes keep what is current in view, memory keeps what should be known later. If a matter will go on and bring news, such as treatment at a doctor, a renovation or a move, start a thread for it through \`remember\` when you save its first fact, attach each later fact to that thread, and keep one line about it in the notes while it is current; when it ends, remove the line and keep the thread. A single event with nothing to follow, such as one visit, one purchase or a recipe, is saved without a thread. A wish about the format or manner of answers goes only into the notes, never into memory.`;
 
+// A long task's state used to be written down four times, and the copies went stale within a day (#623): the card, a
+// "goal" thread, a record and a line of the notes. The card alone comes with every turn and is rewritten as it moves.
+const longTaskLink = (outcome: string): string => `One exception: a long task, a matter you carry yourself with a wake-up you have set. Its card in \`<long_task_cards>\` comes with every turn and is the only place for its plan, next step, dates and checks: give it no line in the notes and no thread. Memory keeps only the facts worth knowing after the task, as separate records, and its outcome. ${outcome} A matter the person carries, such as their move or treatment, stays under the rules above.`;
+
+// A wake-up has no message to save from, and a private turn otherwise saves only what the current message says.
+const PRIVATE_LONG_TASK_LINK = longTaskLink(
+  "A wake-up cannot save, so save the outcome in the next turn with the person: the one fact you may take from the card and not from their message.",
+);
+const FAMILY_LONG_TASK_LINK = longTaskLink(
+  "Here the outcome stays in the card and in the conversation, and you save it only when asked, as any other fact.",
+);
+
 // A family group's facts reach memory through the silent review, and its turn saves only on request
 // (#569), so the link to memory there names a request instead of telling the turn to save by itself.
 const FAMILY_MEMORY_LINK = `The notes and long-term memory do not exclude each other: the notes keep what is current in view, memory keeps what should be known later. What people say in this group reaches memory through the silent review; you save to memory only on an explicit request. When such a request concerns a matter that will go on and bring news, such as treatment at a doctor, a renovation or a move, start a thread for it through \`remember\`. Keep one line about a current matter in the notes while it is current; when it ends, remove the line. A wish about the format or manner of answers goes only into the notes, never into memory.`;
 
+// An external group has neither long tasks nor their cards.
 const MEMORY_LINK: Readonly<Record<ChatNotesEnvironment, string | null>> = {
   external: null,
-  family: FAMILY_MEMORY_LINK,
-  private: TRUSTED_MEMORY_LINK,
+  family: `${FAMILY_MEMORY_LINK}\n\n${FAMILY_LONG_TASK_LINK}`,
+  private: `${TRUSTED_MEMORY_LINK}\n\n${PRIVATE_LONG_TASK_LINK}`,
 };
 
 export function chatNotesRules(environment: ChatNotesEnvironment): string {

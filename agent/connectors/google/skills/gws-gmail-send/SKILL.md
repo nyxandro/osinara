@@ -51,9 +51,10 @@ gws gmail +send --to alice@example.com --subject 'Act' --body 'The act is attach
 - Attach files of the workspace with `-a` and the file's path, such as `/workspace/personal/act.docx`; repeat `-a` for each file, up to 10 files and 25 MB together. A document you prepared yourself goes to the person for approval before you send it; files the person gave you for the matter need none.
 - With --html, use fragment tags (<p>, <b>, <a>, <br>, etc.) - no <html>/<body> wrapper needed.
 - Use --draft to save the message as a draft instead of sending it immediately.
+- A letter that matters (you judge which: a claim, an application, documents, personal data, anything official) goes through a draft, since a sent letter cannot be taken back. Save it with `--draft`, read the result and the text check under it; if something is wrong, save a corrected draft and delete the old one with `gmail users drafts delete`. Then send exactly that draft by its `id`: `{"argv":["gmail","users","drafts","send","--params","{\"userId\":\"me\"}","--json","{\"id\":\"DRAFT_ID\"}"]}`. A draft does not replace the person's approval of a document you prepared yourself. Any other letter goes out at once.
 
 > [!CAUTION]
-> This is a **write** command. Execute it once, on the person's request or within a long task they set; it runs at once, without a confirmation card.
+> This is a **write** command. Send a letter once, on the person's request or within a long task they set; it runs at once, without a confirmation card.
 
 ## See Also
 

@@ -4,6 +4,8 @@
  * Constructs covered:
  * - The block names each wake-up of the chat with its assignment (the person's request and limits) and its state
  *   (the agent's own note), as untrusted data that cannot close the block early.
+ * - The next check and the rhythm after it are said in the schedule's clock; a check that is going now and set no time
+ *   of its own names no next one, and a task that ended, is paused or is being paused names neither (#623).
  * - Open ones come first, a task that ended stays visible for a week, and a chat without tasks gets no block.
  * - The chat a turn reads: in a private chat the author's own, in a family group that group's or topic's; a delegated
  *   child, a background task, an isolated scenario and an external group read none.
@@ -27,6 +29,9 @@ function card(overrides: Partial<LongTaskCard> = {}): LongTaskCard {
     maxRuns: 100,
     nextRunAt: new Date("2026-12-21T13:00:00.000Z"),
     pauseRequested: false,
+    recurrence: { interval: 1, kind: "daily" },
+    requestedNextRunAt: null,
+    rhythmAnchorLocal: "2026-12-19 16:00",
     scheduleId: "00000000-0000-4000-8000-000000000001",
     state: "Сделано: претензия отправлена. Ждём ответа магазина",
     status: "active",
@@ -52,7 +57,8 @@ describe("formatLongTaskCards", () => {
       assignment: "Вернуть деньги за наушники; на бонусы — спросить",
       executionsDone: 3,
       maxRuns: 100,
-      nextCheckLocal: expect.stringContaining("16:00"),
+      nextCheckLocal: "2026-12-21 16:00:00 Europe/Moscow",
+      repeats: "every day at 16:00 Europe/Moscow",
       scheduleId: "00000000-0000-4000-8000-000000000001",
       state: "Сделано: претензия отправлена. Ждём ответа магазина",
       status: "scheduled",
@@ -70,6 +76,25 @@ describe("formatLongTaskCards", () => {
       card({ status: "failed" }),
     ])!).tasks.map((task) => task.status);
     expect(tasks).toEqual(["finished", "paused_by_itself", "paused", "pausing", "running_now", "failed"]);
+  });
+
+  it("shows the check the running wake-up has set, not the time of the run that is going", () => {
+    const [moved, going, ...stopped] = payload(formatLongTaskCards([
+      card({ requestedNextRunAt: new Date("2026-12-21T15:30:00.000Z"), rhythmAnchorLocal: "2026-12-21 18:30", status: "leased" }),
+      card({ status: "leased" }),
+      card({ status: "completed" }),
+      // A finished task is paused by the agent itself, and its row still holds the rhythm's next time.
+      card({ status: "paused" }),
+      card({ pauseRequested: true, requestedNextRunAt: new Date("2026-12-21T15:30:00.000Z"), status: "leased" }),
+    ])!).tasks;
+    expect(moved).toMatchObject({ nextCheckLocal: "2026-12-21 18:30:00 Europe/Moscow", repeats: "every day at 18:30 Europe/Moscow" });
+    expect(going).toMatchObject({ repeats: "every day at 16:00 Europe/Moscow" });
+    expect(going).not.toHaveProperty("nextCheckLocal");
+    expect(stopped).toHaveLength(3);
+    for (const task of stopped) {
+      expect(task).not.toHaveProperty("nextCheckLocal");
+      expect(task).not.toHaveProperty("repeats");
+    }
   });
 
   it("keeps a state that tries to close the block inside it", () => {

@@ -170,7 +170,7 @@ export const GROUP_TURN_MEMORY_CONTRACT = [
   `These rules are firm:\n${GROUP_RECORD_FIRM_RULES}`,
   GROUP_RECORD_SHAPE,
   GROUP_DISCUSSION_SUMMARY_RULE,
-  `Create a thread only on a strong signal: the user explicitly asked to create a thread; a long-running goal is stated; future updates or results are expected; there is an open question, other than one a discussion ended with, which goes into its summary; a multi-step project is described; or the message unambiguously continues an existing process. Save a single observation, a general view or a finished episode as a separate record of a suitable kind without a thread. Do not create a thread only because of a message's length, repeated words or the general topic of the chat.`,
+  `Create a thread only on a strong signal: the user explicitly asked to create a thread; a person states a long-running goal of their own; future updates or results are expected; there is an open question, other than one a discussion ended with, which goes into its summary; a multi-step project is described; or the message unambiguously continues an existing process. Save a single observation, a general view or a finished episode as a separate record of a suitable kind without a thread. Do not create a thread only because of a message's length, repeated words or the general topic of the chat.`,
 ].join("\n\n");
 
 const MEMORY_EDIT_EXAMPLES: Readonly<Record<MemoryEditAction, string>> = {

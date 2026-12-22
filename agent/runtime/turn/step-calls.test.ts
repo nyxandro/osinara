@@ -7,6 +7,9 @@
  *   an ordinary failure is a completed call with its error text, as before.
  * - A tool result and a subagent's answer reach the journal, and so the history, without their encoded
  *   data, and each omission is logged (#615).
+ * - The application's notice about a call's input follows the result of a call that ran, whatever the kind of
+ *   result, and is journaled with it; an unknown outcome and a subagent's answer get none, and a failing notice
+ *   leaves the result as it is.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -42,10 +45,12 @@ function journal() {
   return { markIntent: vi.fn(async () => undefined), park: vi.fn(async () => undefined), settle: vi.fn(async () => undefined) };
 }
 
-async function run(execute: ToolDefinition<Record<string, never>, unknown>["execute"]) {
+type InputNotice = Parameters<typeof executeStepCalls>[0]["inputNotice"];
+
+async function run(execute: ToolDefinition<Record<string, never>, unknown>["execute"], inputNotice: InputNotice = () => undefined) {
   const calls = journal();
   const [result] = await executeStepCalls({
-    calls: [CALL], contextFor: () => CONTEXT, delegateCall: vi.fn(), journal: calls, tools: { remember: tool(execute) },
+    calls: [CALL], contextFor: () => CONTEXT, delegateCall: vi.fn(), inputNotice, journal: calls, tools: { remember: tool(execute) },
   });
   return { calls, result: result! };
 }
@@ -75,7 +80,7 @@ describe("step calls", () => {
     }));
     const calls = journal();
     const [result] = await executeStepCalls({
-      calls: [CALL], contextFor: () => CONTEXT, delegateCall: vi.fn(), journal: calls, tools: { remember: wrapped },
+      calls: [CALL], contextFor: () => CONTEXT, delegateCall: vi.fn(), inputNotice: () => undefined, journal: calls, tools: { remember: wrapped },
     });
     expect(result).toMatchObject({ output: STORAGE_OUTCOME_UNKNOWN_OUTPUT, state: "unknown" });
   });
@@ -85,6 +90,26 @@ describe("step calls", () => {
     const { calls, result } = await run(async () => { throw new AppError("AGENT_PROBE_FAILED", "Не получилось"); });
     expect(result).toMatchObject({ output: { type: "error-text", value: "AppError: AGENT_PROBE_FAILED: Не получилось" }, state: "completed" });
     expect(calls.settle).toHaveBeenCalledWith("call-1", "completed", expect.anything());
+  });
+
+  it.each<[string, () => Promise<unknown>, unknown]>([
+    ["text", async () => "Записано", { type: "text", value: "Записано\n\nзамечание" }],
+    ["json", async () => ({ ok: true }), { type: "text", value: "{\"ok\":true}\n\nзамечание" }],
+    ["error", async () => { throw new AppError("AGENT_PROBE_FAILED", "Нет"); }, { type: "error-text", value: "AppError: AGENT_PROBE_FAILED: Нет\n\nзамечание" }],
+  ])("journals a %s result with the notice about the call's input after it", async (kind, execute, output) => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const inputNotice = vi.fn(() => "замечание");
+    const { calls, result } = await run(execute, inputNotice);
+    expect(result).toMatchObject({ output, state: "completed" });
+    expect(calls.settle).toHaveBeenCalledWith("call-1", "completed", output);
+    expect(inputNotice).toHaveBeenCalledWith({ callId: "call-1", failed: kind === "error", input: {}, toolName: "remember" });
+  });
+
+  it("keeps the result when the notice fails: the call has already taken effect", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { calls } = await run(async () => "Записано", () => { throw new Error("сбой проверки"); });
+    expect(calls.settle).toHaveBeenCalledWith("call-1", "completed", { type: "text", value: "Записано" });
+    expect(JSON.parse(error.mock.calls[0]![0] as string)).toMatchObject({ callId: "call-1", code: "AGENT_TEXT_CHECK_FAILED", toolName: "remember" });
   });
 
   it("settles a tool result and a subagent's answer without their encoded data (#615)", async () => {
@@ -100,7 +125,7 @@ describe("step calls", () => {
     const [answer] = await executeStepCalls({
       calls: [{ ...CALL, toolName: "agent" }], contextFor: () => CONTEXT,
       delegateCall: vi.fn(async () => ({ kind: "output" as const, output: { type: "text" as const, value: `Нашёл: ${encoded}` } })),
-      journal: delegated, tools: { agent: { ...tool(async () => undefined), runtimeAction: "subagent" } as ToolDefinition },
+      inputNotice: () => "агенту не показывается", journal: delegated, tools: { agent: { ...tool(async () => undefined), runtimeAction: "subagent" } as ToolDefinition },
     });
     expect(answer).toMatchObject({ output: { type: "text", value: `Нашёл: ${note}` }, state: "completed" });
     expect(delegated.settle).toHaveBeenCalledWith("call-1", "completed", { type: "text", value: `Нашёл: ${note}` });
