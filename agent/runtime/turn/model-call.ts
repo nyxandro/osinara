@@ -9,14 +9,14 @@
  * - `EMPTY_RESPONSE_NUDGE`, `REASONING_EXHAUSTED_NUDGE`: the wire-only notices of the one reissue
  *   after an empty answer or after an output limit spent on reasoning alone.
  * - `assistantStepText`: the visible text of a step's response.
- * - `createModelOutageWait`: the outage wait a summary call shares with the step's call.
  *
  * Recovery, in order:
  * - AI SDK's own transport retries cover a request that never got a response (its default, 2).
- * - A provider still refusing after them is an outage: the call is repeated with growing pauses for
- *   about two minutes since the first such refusal, each repeat with its own inactivity windows.
+ * - A provider still refusing after them is an outage: the call is repeated with growing pauses for as
+ *   long as the turn's patience allows (`model-outage.ts`), each repeat with its own inactivity windows.
  * - A `retry`-class failure — a stream broken after it started, an inactivity window — repeats the
  *   call up to three attempts with exponential backoff. No side effect can repeat: tools run later.
+ *   After them a patient turn waits for the model as in an outage; any other turn fails.
  * - An empty answer, or one whose output limit went on reasoning before any word, is reissued once
  *   with its notice appended to that request only. A call earns one reissue, whichever it was.
  * - A final answer the application's check refuses (`checkAnswer`) is that reissue too: the model
@@ -28,8 +28,6 @@
  * tools execute.
  * Contains code adapted from eve 0.40.0 (Apache-2.0); see THIRD_PARTY_NOTICES.md.
  */
-import { setTimeout as delay } from "node:timers/promises";
-
 import { NoOutputGeneratedError, streamText, type LanguageModel, type ModelMessage, type ToolSet } from "ai";
 import type { SharedV4ProviderOptions } from "@ai-sdk/provider";
 
@@ -42,6 +40,9 @@ import {
   normalizeModelCallError,
   TurnCancelledError,
 } from "./model-errors.js";
+import {
+  createModelOutageWait, mayStillWait, pauseOrCancel, REAL_TIMING, type ModelCallTiming, type ModelOutagePatience,
+} from "./model-outage.js";
 import { markPromptCache, usesAnthropicPromptCache } from "./prompt-cache.js";
 
 export const MODEL_INACTIVITY_TIMEOUT = Object.freeze({ firstOutputMs: 5 * 60 * 1000, gapMs: 5 * 60 * 1000 });
@@ -51,13 +52,7 @@ export const REASONING_EXHAUSTED_NUDGE =
   "Your previous reply spent its whole output limit on reasoning and was not delivered. Keep your reasoning short this time: answer or call the next tool right away; do not mention this notice.";
 
 const MODEL_CALL_MAX_ATTEMPTS = 3;
-/**
- * The model hub's short outages ran 30 s to 2 min and outlasted AI SDK's own retries (~6 s), failing
- * whole turns (#417). A call has no side effect, tools run after it, so it waits the outage out.
- * The budget is time, not attempts: a refusal that itself takes a minute must not stretch the wait.
- */
-const MODEL_OUTAGE_BUDGET_MS = 2 * 60 * 1000;
-const MODEL_OUTAGE_PAUSES_MS = [10_000, 20_000, 40_000] as const;
+const CORRECTION_WAIT_MS = 2 * 60 * 1000;
 const MODEL_CALL_RETRY_BASE_DELAY_MS = 500;
 const MODEL_CALL_RETRY_JITTER_MS = 250;
 // Output that proves the model is generating; metadata and empty deltas do not.
@@ -80,6 +75,8 @@ export interface StepModelCall {
    * wait, and its failure is logged, never the call's.
    */
   readonly onTextDelta?: (textSoFar: string) => void;
+  /** How long the call waits for a provider that refuses every request. */
+  readonly outagePatience: ModelOutagePatience;
   readonly providerOptions: SharedV4ProviderOptions | undefined;
   readonly system: string;
   readonly toolChoice: "none" | undefined;
@@ -101,47 +98,6 @@ export interface StepModelResponse {
   readonly text: string;
   readonly toolCalls: readonly StepToolCall[];
   readonly usage: unknown;
-}
-
-export interface ModelCallTiming {
-  readonly now: () => number;
-  readonly random: () => number;
-  /** Rejects early once `signal` aborts. */
-  readonly sleep: (milliseconds: number, signal: AbortSignal) => Promise<void>;
-}
-
-const REAL_TIMING: ModelCallTiming = {
-  now: Date.now,
-  random: Math.random,
-  sleep: (milliseconds, signal) => delay(milliseconds, undefined, { signal }),
-};
-
-async function pauseOrCancel(timing: ModelCallTiming, milliseconds: number, signal: AbortSignal): Promise<void> {
-  try {
-    await timing.sleep(milliseconds, signal);
-  } catch (error) {
-    if (signal.aborted) throw new TurnCancelledError({ cause: signal.reason });
-    throw error;
-  }
-}
-
-/**
- * The outage wait of one model call: once AI SDK's own retries run out on a refusing provider, it
- * pauses and answers true to try again, until the outage has lasted its budget. Any other failure
- * answers false at once; a cancellation ends a pause with `TurnCancelledError`.
- */
-export function createModelOutageWait(signal: AbortSignal, timing: ModelCallTiming = REAL_TIMING) {
-  let startedAt: number | undefined;
-  let pauses = 0;
-  return async (error: unknown): Promise<boolean> => {
-    if (!isModelTransportExhausted(error)) return false;
-    startedAt ??= timing.now();
-    const pause = MODEL_OUTAGE_PAUSES_MS[Math.min(pauses, MODEL_OUTAGE_PAUSES_MS.length - 1)]!;
-    if (timing.now() - startedAt + pause > MODEL_OUTAGE_BUDGET_MS) return false;
-    pauses += 1;
-    await pauseOrCancel(timing, pause, signal);
-    return true;
-  };
 }
 
 /** The step's visible text: the last assistant message that has any. */
@@ -239,16 +195,24 @@ async function callOnce(input: StepModelCall, trailing: readonly ModelMessage[])
 }
 
 async function callWithRetries(input: StepModelCall, trailing: readonly ModelMessage[], timing: ModelCallTiming) {
-  const waitOutage = createModelOutageWait(input.abortSignal, timing);
+  const patience = input.outagePatience;
+  const outage = createModelOutageWait(input.abortSignal, patience, timing);
   for (let attempt = 1; ; ) {
     try {
-      return await callOnce(input, trailing);
+      const response = await callOnce(input, trailing);
+      outage.answered();
+      return response;
     } catch (error) {
-      if (!await waitOutage(error)) {
-        if (attempt === MODEL_CALL_MAX_ATTEMPTS || classifyModelCallError(error) !== "retry") throw error;
+      const broken = classifyModelCallError(error) === "retry";
+      if (broken && attempt < MODEL_CALL_MAX_ATTEMPTS) {
+        // A model that hangs holds a call for minutes: an update must not wait through another one.
+        if (!await mayStillWait(patience)) throw error;
         const backoff = MODEL_CALL_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1) + Math.floor(timing.random() * MODEL_CALL_RETRY_JITTER_MS);
         await pauseOrCancel(timing, backoff, input.abortSignal);
         attempt += 1;
+      } else {
+        const unavailable = isModelTransportExhausted(error) || (broken && patience.outlastsBrokenAnswers);
+        if (!unavailable || !await outage.pause()) throw error;
       }
       if (input.abortSignal.aborted) throw new TurnCancelledError({ cause: input.abortSignal.reason });
     }
@@ -278,8 +242,13 @@ async function checkedAnswer(input: StepModelCall, response: StepModelResponse, 
   }
   if (notice === undefined) return response;
   showText(input, "", { reported: false });
+  const patience = input.outagePatience;
+  // The refused answer is ready: it does not lie for an hour because the model went away before correcting it.
+  const correction: StepModelCall = { ...input, outagePatience: {
+    ...patience, outlastsBrokenAnswers: false, until: (startedAt) => Math.min(patience.until(startedAt), startedAt + CORRECTION_WAIT_MS),
+  } };
   try {
-    return await callWithRetries(input, [{ role: "assistant", content: response.text }, { role: "user", content: notice }], timing);
+    return await callWithRetries(correction, [{ role: "assistant", content: response.text }, { role: "user", content: notice }], timing);
   } catch (error) {
     if (error instanceof TurnCancelledError) throw error;
     console.error(JSON.stringify({

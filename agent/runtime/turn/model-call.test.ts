@@ -13,6 +13,8 @@ import { callStepModel, EMPTY_RESPONSE_NUDGE, REASONING_EXHAUSTED_NUDGE, type St
 
 const USAGE = { inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 2, text: 2, reasoning: 0 } };
 const FINISH = (unified: "stop" | "tool-calls"): LanguageModelV4StreamPart => ({ type: "finish", finishReason: { raw: undefined, unified }, usage: USAGE });
+const MINUTE = 60_000;
+const TWO_MINUTES = { outlastsBrokenAnswers: false, pausesMs: [10_000, 20_000, 40_000], until: (startedAt: number) => startedAt + 2 * MINUTE };
 const FAST = { firstOutputMs: 60, gapMs: 60 };
 // Pauses take no real time, but the clock moves by them: the outage budget is measured on it.
 let clock = 0;
@@ -89,6 +91,7 @@ function call(provider: LanguageModel, overrides: Partial<StepModelCall> = {}): 
     inactivity: FAST,
     messages: [{ role: "user", content: "привет" }],
     model: provider,
+    outagePatience: TWO_MINUTES,
     providerOptions: undefined,
     system: "Instructions (instructions)\nправила",
     toolChoice: undefined,
@@ -442,6 +445,82 @@ describe("step model call", () => {
     await expect(callStepModel(call(down), NO_WAIT)).rejects.toMatchObject({ code: "AGENT_MODEL_TEMPORARILY_UNAVAILABLE" });
     expect(down.doStreamCalls).toHaveLength(15);
     expect(pauses).toEqual([10_000, 20_000, 40_000, 40_000]);
+  });
+
+  describe("with the patience of a turn nobody waits for", () => {
+    const refused = () => new RetryError({
+      message: "retries exhausted", reason: "maxRetriesExceeded",
+      errors: [new APICallError({ message: "unavailable", url: "u", requestBodyValues: {}, statusCode: 503, isRetryable: true })],
+    });
+    const brokenOff = async () => ({ stream: streamOf([
+      { type: "stream-start", warnings: [] }, { type: "text-start", id: "t" }, { type: "text-delta", id: "t", delta: "нача" },
+      { type: "error", error: new APICallError({ isRetryable: true, message: "reset", requestBodyValues: {}, statusCode: 503, url: "u" }) },
+    ]) });
+    const patient = (overrides = {}) => {
+      const startedAt = clock;
+      return { outlastsBrokenAnswers: true, pausesMs: [10_000, MINUTE, 5 * MINUTE], until: () => startedAt + 60 * MINUTE, ...overrides };
+    };
+
+    it("answers once the model is back after twenty minutes, and reports the wait", async () => {
+      const startedAt = clock;
+      const report = vi.fn();
+      const provider = model(async () => {
+        if (clock - startedAt < 20 * MINUTE) throw refused();
+        return { stream: streamOf(textParts("дайджест")) };
+      });
+
+      expect((await callStepModel(call(provider, { outagePatience: patient({ report }) }), NO_WAIT)).text).toBe("дайджест");
+      expect(clock - startedAt).toBeLessThanOrEqual(25 * MINUTE);
+      expect(report.mock.calls).toEqual([[{ kind: "started" }], [{ kind: "recovered", waitedMs: clock - startedAt }]]);
+    });
+
+    it.each([["refuses", async () => { throw refused(); }], ["breaks off its answers", brokenOff]] as const)(
+      "gives up at the end of its patience when the model only %s", async (_name, script) => {
+        const startedAt = clock;
+        await expect(callStepModel(call(model(script), { outagePatience: patient() }), NO_WAIT)).rejects.toThrow();
+        expect(clock - startedAt).toBeGreaterThan(50 * MINUTE);
+        expect(clock - startedAt).toBeLessThanOrEqual(60 * MINUTE);
+      },
+    );
+
+    it("waits for a model that takes the request and stays silent", async () => {
+      const startedAt = clock;
+      const provider = model(async (options) => ({
+        stream: clock - startedAt < 5 * MINUTE ? hangUntilAborted(options) : streamOf(textParts("дайджест")),
+      }));
+      expect((await callStepModel(call(provider, { outagePatience: patient() }), NO_WAIT)).text).toBe("дайджест");
+    });
+
+    it("stops in the middle of a pause once it may wait no longer", async () => {
+      const startedAt = clock;
+      const mayWait = async () => clock - startedAt < 3 * MINUTE;
+
+      await expect(callStepModel(call(model(async () => { throw refused(); }), { outagePatience: patient({ mayWait }) }), NO_WAIT))
+        .rejects.toMatchObject({ code: "AGENT_MODEL_TEMPORARILY_UNAVAILABLE" });
+      expect(clock - startedAt).toBeLessThanOrEqual(3 * MINUTE + 15_000);
+    });
+
+    it("does not call a silent model again once it may wait no longer", async () => {
+      const provider = model(async (options) => ({ stream: hangUntilAborted(options) }));
+      await expect(callStepModel(call(provider, { outagePatience: patient({ mayWait: async () => false }) }), NO_WAIT)).rejects.toThrow();
+      expect(provider.doStreamCalls).toHaveLength(1);
+    });
+
+    it("does not hold a ready answer for an hour when the model goes away before correcting it", async () => {
+      const startedAt = clock;
+      let calls = 0;
+      const provider = model(async () => {
+        calls += 1;
+        if (calls > 1) throw refused();
+        return { stream: streamOf(textParts("дайджест")) };
+      });
+      const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+      const response = await callStepModel(call(provider, { checkAnswer: async () => "поправь", outagePatience: patient() }), NO_WAIT);
+      expect(response.text).toBe("дайджест");
+      expect(clock - startedAt).toBeLessThanOrEqual(2 * MINUTE);
+      log.mockRestore();
+    });
   });
 
   it("ends an outage pause at once when the turn is cancelled", async () => {

@@ -24,6 +24,7 @@ import { previousTaskStepsInstructions } from "./instructions/previous-task-step
 import { reactionSetInstructions } from "./instructions/reaction-set.js";
 import { retrievedMemoryInstructions } from "./instructions/retrieved-memory.js";
 import { checkTelegramAnswer } from "./lib/answer-files/telegram-answer-files.js";
+import { modelOutagePatience } from "./lib/model-outage-patience.js";
 import { modelProviderConfig } from "./lib/model-provider-config.js";
 import { primaryModel } from "./lib/model-registry.js";
 import { isMemoryReviewSession } from "./lib/memory-review/memory-review-session.js";
@@ -58,6 +59,8 @@ export function createOsinaraAgent(): RuntimeAgent {
       retrievedMemoryInstructions,
     ],
     maxModelSteps: AGENT_MAX_MODEL_STEPS_PER_TURN,
+    // A run by schedule waits out an outage that would only have lost it; a chat hears of it in two minutes.
+    modelOutagePatience,
     restatedAfterCompaction: isProfileCardMessage,
     resolveSkills: resolveScopedSkills,
     resolveTools: resolveToolSurface,

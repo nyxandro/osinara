@@ -53,7 +53,7 @@ import { apiKeyUsageRoute } from "./lib/api-keys/api-key-usage-route.js";
 import { withConnectorRoutes, withConnectorSchedules } from "./lib/connector-routes-schedules.js";
 import { handleBotMembershipUpdate } from "./lib/group-connection/group-connection-membership.js";
 import { isTelegramGroupDisconnected } from "./lib/group-connection/group-connection-repository.js";
-import { withRuntimeAdmission } from "./lib/runtime-maintenance.js";
+import { readRuntimePhase, withRuntimeAdmission } from "./lib/runtime-maintenance.js";
 import { SandboxRunnerClient } from "./lib/sandbox-runner/runner-client.js";
 import { AppError } from "./lib/app-error.js";
 import { createApprovalTimeoutResolver } from "./lib/telegram-hitl/approval-timeout.js";
@@ -90,13 +90,6 @@ const TURN_WAIT_MILLISECONDS = 1_000;
 const STARTUP_REPORTS_WAIT_MILLISECONDS = 30_000;
 // How often background tasks are looked for, and how soon a stop request cuts a task's step.
 const BACKGROUND_TASK_POLL_MILLISECONDS = 3_000;
-
-async function readRuntimePhase(): Promise<string> {
-  const result = await database().query<{ phase: string }>("SELECT phase FROM runtime_maintenance WHERE singleton");
-  const phase = result.rows[0]?.phase;
-  if (phase === undefined) throw new AppError("AGENT_RUNTIME_MAINTENANCE_MISSING", "Не удалось проверить готовность обработки запросов");
-  return phase;
-}
 
 export interface ApplicationOptions {
   readonly agent: RuntimeAgent;

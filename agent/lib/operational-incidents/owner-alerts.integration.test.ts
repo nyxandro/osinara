@@ -22,6 +22,8 @@ suite("owner-only operational incidents", () => {
     expect(deliver).toHaveBeenCalledOnce();
     expect(deliver.mock.calls[0]?.[0]).toMatchObject({ chatId: owner.telegram_user_id });
     expect(deliver.mock.calls[0]?.[0].chatId).not.toBe("-1001");
+    // The plain words come before the codes.
+    expect(deliver.mock.calls[0]?.[0].text).toMatch(/^Не удалось обработать сообщение\n\n[\s\S]*AGENT_TELEGRAM_INGRESS_FAILED/u);
     expect((await database().query("SELECT status FROM operational_incidents")).rows).toEqual([{ status: "delivered" }]);
   });
 

@@ -3,6 +3,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppError } from "../app-error.js";
 import { deliverTelegramFinalOutput } from "../telegram-final-delivery.js";
 import { telegramFinalDeliveryRepository } from "../telegram-final-delivery-repository.js";
+import { newTestSession, startMessageTurn } from "../../runtime/turn/turn.integration-fixtures.js";
 import { closeDatabase, database } from "../database.js";
 import { sessionRepository } from "../sessions/session-repository.js";
 import { agentScheduleRepository as schedules } from "./agent-schedule-repository.js";
@@ -95,6 +96,56 @@ if (enabled && !new URL(process.env.DATABASE_URL!).pathname.endsWith("_test")) {
     const next = await start(auth, "2026-09-14T12:01:00Z");
     await dispatch.completeDeliveredRun(next.receipt);
     expect(await schedules.findById(auth, schedule.id)).toMatchObject({ status: "completed", completedRuns: 1 });
+  });
+
+  describe("the owner's message about a failed run", () => {
+    async function failedRunSummary(prepare: (run: { scheduleId: string; userId: string }) => Promise<void> = async () => {}) {
+      await database().query("TRUNCATE operational_incidents");
+      const { auth, schedule } = await setup(null);
+      const { receipt } = await start(auth, "2026-09-14T12:00:00Z");
+      await prepare({ scheduleId: schedule.id, userId: auth.userId });
+      await dispatch.failRun(receipt.applicationSessionId, receipt.agentSessionId, "AGENT_MODEL_TEMPORARILY_UNAVAILABLE", receipt.deliveredAt);
+      const incidents = await database().query<{ summary: string }>("SELECT summary FROM operational_incidents");
+      expect(incidents.rows).toHaveLength(1);
+      return incidents.rows[0]!.summary;
+    }
+
+    it("names the scenario, the reason and the run that comes next", async () => {
+      const summary = await failedRunSummary();
+      expect(summary).toMatch(/«Погода».*модель.*можно запустить заново.*14 .*12:01/u);
+    });
+
+    it("says when an update cut the wait for the model", async () => {
+      try {
+        const summary = await failedRunSummary(async () => {
+          await database().query("UPDATE runtime_maintenance SET phase = 'draining', owner_token = gen_random_uuid()");
+        });
+        expect(summary).toContain("обновление");
+      } finally {
+        await database().query("UPDATE runtime_maintenance SET phase = 'ready', owner_token = NULL");
+      }
+    });
+
+    it("does not name another member's personal scenario", async () => {
+      const summary = await failedRunSummary(async ({ userId }) => {
+        await database().query("UPDATE family_memberships SET role = 'member' WHERE user_id = $1", [userId]);
+      });
+      expect(summary).not.toContain("Погода");
+    });
+
+    it("warns when the run had already called a tool", async () => {
+      const summary = await failedRunSummary(async ({ scheduleId }) => {
+        const sessionId = await newTestSession();
+        const turn = await startMessageTurn(sessionId, "Пришли погоду");
+        await database().query("UPDATE agent_schedule_runs SET agent_turn_id = $2 WHERE schedule_id = $1", [scheduleId, turn.id]);
+        await database().query("INSERT INTO agent_turn_steps (turn_id, step_index, response, finish_reason) VALUES ($1, 0, '[]', 'tool-calls')", [turn.id]);
+        await database().query(
+          "INSERT INTO agent_tool_calls (turn_id, step_index, call_id, position, tool_name, input, output, state) VALUES ($1, 0, 'c1', 0, 'web_search', '{}', '{}', 'completed')",
+          [turn.id],
+        );
+      });
+      expect(summary).not.toContain("можно запустить заново");
+    });
   });
 
   it("keeps ordinary mutations blocked during a run", async () => {
