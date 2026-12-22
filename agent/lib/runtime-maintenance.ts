@@ -16,6 +16,18 @@ export function isRuntimeAdmissionActive(id: string): boolean {
   return activeAdmissions.has(id);
 }
 
+export async function readRuntimePhase(): Promise<string> {
+  const result = await database().query<{ phase: string }>("SELECT phase FROM runtime_maintenance WHERE singleton");
+  const phase = result.rows[0]?.phase;
+  if (phase === undefined) throw new AppError("AGENT_RUNTIME_MAINTENANCE_MISSING", "Не удалось проверить готовность обработки запросов");
+  return phase;
+}
+
+/** An update has asked the runtime to settle: work that can end now should not hold it. */
+export async function isRuntimeUpdateWaiting(): Promise<boolean> {
+  return await recoverDatabaseBookkeeping(readRuntimePhase) !== "ready";
+}
+
 export async function withRuntimeAdmission<T>(
   kind: "ordinary" | "callback",
   work: (admissionId: string) => Promise<T>,

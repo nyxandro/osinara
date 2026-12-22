@@ -55,6 +55,7 @@ import {
 } from "./compaction.js";
 import { assistantStepText, MODEL_INACTIVITY_TIMEOUT, type StepModelCall, type StepModelResponse } from "./model-call.js";
 import { isRequestRefusal, modelCallFailure, normalizeModelCallError } from "./model-errors.js";
+import type { ModelOutagePatience } from "./model-outage.js";
 import { orderStepTools, toModelToolSet } from "./model-tools.js";
 import { executeStepCalls, planStepCalls, type CallJournal } from "./step-calls.js";
 import { failParkedTurn, failTurn, ParkedTurnTakenOver } from "./turn-failure.js";
@@ -292,6 +293,7 @@ async function compactIfNeeded(runtime: TurnRuntime, input: {
   readonly history: SessionHistory;
   readonly measurement: PromptMeasurement;
   readonly messages: readonly ModelMessage[];
+  readonly outagePatience: ModelOutagePatience;
   readonly selection: StepModelSelection;
   readonly signal: AbortSignal;
   readonly turn: TurnRecord;
@@ -316,7 +318,8 @@ async function compactIfNeeded(runtime: TurnRuntime, input: {
       summary.refusal = null;
       try {
         return await runtime.summarize({
-          ...request, abortSignal: input.signal, model: input.selection.model, providerOptions: input.selection.providerOptions,
+          ...request, abortSignal: input.signal, model: input.selection.model, outagePatience: input.outagePatience,
+          providerOptions: input.selection.providerOptions,
         });
       } catch (error) {
         // The SDK retries the summary call itself and ends an outage in a RetryError with no status
@@ -372,6 +375,7 @@ async function callModel(runtime: TurnRuntime, input: {
   readonly answerCheck: AnswerCheckState;
   readonly frame: StepFrame;
   readonly messages: readonly ModelMessage[];
+  readonly outagePatience: ModelOutagePatience;
   readonly parent: SessionParent | undefined;
   readonly selection: StepModelSelection;
   readonly signal: AbortSignal;
@@ -398,6 +402,7 @@ async function callModel(runtime: TurnRuntime, input: {
       messages: input.messages,
       model: selection.model,
       ...(progress === undefined ? {} : { onTextDelta: (textSoFar: string) => progress({ stepIndex, textSoFar, turn }) }),
+      outagePatience: input.outagePatience,
       providerOptions: selection.providerOptions,
       system: input.frame.system,
       toolChoice,
@@ -430,13 +435,14 @@ async function runStep(
     const selection = runtime.agent.selectModel({ sessionId: turn.sessionId, stepIndex });
     const frame = stepFrame(runtime.agent, turn, tools);
     const measurement = { counters: history.compaction, frameTokens: await estimateFrameTokens(frame.system, frame.tools) };
-    const compacted = await compactIfNeeded(runtime, { history, measurement, messages, selection, signal, turn });
+    const outagePatience = runtime.agent.modelOutagePatience({ session: sessionOf(turn, parent) });
+    const compacted = await compactIfNeeded(runtime, { history, measurement, messages, outagePatience, selection, signal, turn });
     if (compacted !== null) {
       messages = compacted;
       turnInput = [];
     }
     await runtime.agent.stepStarted({ channel: turn.channel, session: sessionOf(turn, parent) });
-    const response = await callModel(runtime, { answerCheck, frame, messages, parent, selection, signal, stepIndex, turn });
+    const response = await callModel(runtime, { answerCheck, frame, messages, outagePatience, parent, selection, signal, stepIndex, turn });
     const calls = await planStepCalls({
       contextFor: toolContexts(runtime, turn, parent, signal, messages), toolCalls: response.toolCalls, tools,
     });

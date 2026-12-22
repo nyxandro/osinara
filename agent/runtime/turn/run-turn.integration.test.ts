@@ -1,4 +1,6 @@
-import { APICallError, InvalidToolInputError, RetryError, TypeValidationError } from "ai";
+import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
+import { APICallError, InvalidToolInputError, RetryError, simulateReadableStream, TypeValidationError } from "ai";
+import { MockLanguageModelV4 } from "ai/test";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
@@ -9,6 +11,7 @@ import { defineTool } from "../tool.js";
 import { loadSkill } from "../tools/load-skill.js";
 import { estimateTokens } from "./compaction-estimate.js";
 import { loadStep, loadTurn } from "./journal-repository.js";
+import { callStepModel } from "./model-call.js";
 import { EmptyModelResponseError } from "./model-errors.js";
 import { runTurn, type TurnRuntime } from "./run-turn.js";
 import { failTurn } from "./turn-failure.js";
@@ -143,6 +146,41 @@ async function releaseRunner(turnId: string) {
     // The second final answer is not checked again: what still cannot go is shown to the person.
     expect(checks).toEqual(["download the picture first", undefined]);
     expect(checkFinalAnswer).toHaveBeenCalledOnce();
+  });
+
+  it("goes on from the same step once the model is back, without running the earlier tools again", async () => {
+    const sessionId = await newTestSession();
+    const turn = await startMessageTurn(sessionId, "собери дайджест");
+    const sent = vi.fn(({ text }: { text: string }) => `sent:${text}`);
+    let clock = 0;
+    const timing = { now: () => clock, random: () => 0, sleep: async (milliseconds: number) => { clock += milliseconds; } };
+    const refusal = new RetryError({ message: "Failed after 3 attempts", reason: "maxRetriesExceeded", errors: [
+      new APICallError({ isRetryable: true, message: "unavailable", requestBodyValues: {}, statusCode: 503, url: "u" }),
+    ] });
+    let calls = 0;
+    const provider = new MockLanguageModelV4({
+      doStream: async () => {
+        calls += 1;
+        if (calls > 1 && clock < 30 * 60_000) throw refusal;
+        const usage = { inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 2, text: 2, reasoning: 0 } };
+        return { stream: simulateReadableStream<LanguageModelV4StreamPart>({ chunks: calls === 1
+          ? [{ type: "stream-start", warnings: [] }, { type: "tool-call", toolCallId: "call-1", toolName: "note", input: '{"text":"письмо"}' },
+            { type: "finish", finishReason: { raw: undefined, unified: "tool-calls" }, usage }]
+          : [{ type: "stream-start", warnings: [] }, { type: "text-start", id: "t" }, { type: "text-delta", id: "t", delta: "Дайджест" },
+            { type: "text-end", id: "t" }, { type: "finish", finishReason: { raw: undefined, unified: "stop" }, usage }] }) };
+      },
+    });
+    const agent = testAgent({ note: noteTool(sent) }, {
+      modelOutagePatience: () => ({ outlastsBrokenAnswers: true, pausesMs: [10_000, 5 * 60_000], until: () => 60 * 60_000 }),
+      selectModel: () => ({ contextWindowTokens: 200_000, model: provider, providerOptions: undefined }),
+    });
+    const { observer } = recordingObserver();
+
+    const outcome = await runTurn(testRuntime({ agent, callModel: (input) => callStepModel(input, timing), observer }), turn.id, RUN);
+
+    expect(outcome).toEqual({ status: "completed", text: "Дайджест" });
+    expect(clock).toBeGreaterThanOrEqual(30 * 60_000);
+    expect(sent).toHaveBeenCalledTimes(1);
   });
 
   it("runs the step's tools once, concurrently, and continues with their results", async () => {

@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { database, closeDatabase } from "./database.js";
 import { reconcileRuntimeAdmissions, runtimeProcessIdentity } from "./runtime-admission-reconciliation.js";
-import { isRuntimeAdmissionActive, withRuntimeAdmission } from "./runtime-maintenance.js";
+import { isRuntimeAdmissionActive, isRuntimeUpdateWaiting, withRuntimeAdmission } from "./runtime-maintenance.js";
 
 type ProcessIdentity = Awaited<ReturnType<typeof runtimeProcessIdentity>>;
 const REPORT_IDENTITY = 'import {runtimeProcessIdentity} from "./agent/lib/runtime-admission-reconciliation.ts"; '
@@ -48,6 +48,16 @@ suite("runtime admission reconciliation", () => {
   afterAll(async () => {
     await database().query("TRUNCATE runtime_admission_holders");
     await closeDatabase();
+  });
+  it("tells running work that an update waits for it, until the runtime is ready again", async () => {
+    expect(await isRuntimeUpdateWaiting()).toBe(false);
+    try {
+      await database().query("UPDATE runtime_maintenance SET phase = 'draining', owner_token = gen_random_uuid()");
+      expect(await isRuntimeUpdateWaiting()).toBe(true);
+    } finally {
+      await database().query("UPDATE runtime_maintenance SET phase = 'ready', owner_token = NULL");
+    }
+    expect(await isRuntimeUpdateWaiting()).toBe(false);
   });
   it("releases exited processes and settled work of this one, never running work or another live process", async () => {
     const current = await runtimeProcessIdentity();

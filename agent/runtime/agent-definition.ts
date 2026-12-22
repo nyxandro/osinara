@@ -3,8 +3,8 @@
  *
  * Exports:
  * - `RuntimeAgent`: base prompt, turn instruction resolvers, per-step tools, skills, model choice,
- *   the turn limits, the call before each model step, the check of a final answer and the notice about a
- *   tool call's input.
+ *   the turn limits, the patience with a silent model, the call before each model step, the check of a
+ *   final answer and the notice about a tool call's input.
  * - `StepStartContext`: what that call sees.
  * - `StepModelSelection`: the model of one step with its provider options and context window.
  *
@@ -18,6 +18,7 @@ import type { DynamicResolveContext, SessionAuth, SessionParent, SessionTurn } f
 import type { InstructionResolver } from "./prompt/turn-instructions.js";
 import type { SkillDefinition } from "./skills/definition.js";
 import type { ToolDefinition } from "./tool.js";
+import type { ModelOutagePatience } from "./turn/model-outage.js";
 
 export interface StepModelSelection {
   readonly contextWindowTokens: number;
@@ -50,6 +51,8 @@ export interface RuntimeAgent {
   readonly instructionResolvers: readonly InstructionResolver[];
   /** Model calls one turn may make; the next one fails the turn with a coded error. */
   readonly maxModelSteps: number;
+  /** How long this turn waits for a model that does not answer; asked before each step's model calls. */
+  modelOutagePatience(context: Pick<StepStartContext, "session">): ModelOutagePatience;
   /** History messages the application sends again after a compaction; the summary leaves them out. */
   readonly restatedAfterCompaction: (message: ModelMessage) => boolean;
   /** Authored tools placed right after the built-ins, before `agent` and the surface. */

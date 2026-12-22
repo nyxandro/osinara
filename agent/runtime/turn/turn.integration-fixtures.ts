@@ -64,7 +64,7 @@ export function scriptedModel(...steps: ScriptStep[]) {
   return {
     requests,
     async callModel(call: StepModelCall): Promise<StepModelResponse> {
-      requests.push(structuredClone({ ...call, abortSignal: undefined, checkAnswer: undefined, model: undefined, onTextDelta: undefined, tools: Object.keys(call.tools) }) as never);
+      requests.push(structuredClone({ ...call, abortSignal: undefined, checkAnswer: undefined, model: undefined, onTextDelta: undefined, outagePatience: undefined, tools: Object.keys(call.tools) }) as never);
       const step = steps[requests.length - 1];
       if (step === undefined) throw new Error(`TEST_MODEL_SCRIPT_EXHAUSTED: call ${requests.length}`);
       return typeof step === "function" ? await step(call) : step;
@@ -105,6 +105,7 @@ export function testAgent(tools: Readonly<Record<string, ToolDefinition<any, any
     checkFinalAnswer: async () => undefined,
     instructionResolvers: [],
     maxModelSteps: 32,
+    modelOutagePatience: () => ({ outlastsBrokenAnswers: false, pausesMs: [10_000], until: (startedAt) => startedAt + 120_000 }),
     restatedAfterCompaction: () => false,
     resolveSkills: async () => ({}),
     resolveTools: async () => tools,

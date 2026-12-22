@@ -19,9 +19,10 @@ import type { PoolClient } from "pg";
 
 import { AppError } from "../app-error.js";
 import { recordOperationalIncident } from "../operational-incidents/owner-alerts.js";
+import { scheduleFailureSummary } from "./agent-schedule-failure-summary.js";
 import { nextAgentScheduleOccurrence } from "./agent-schedule-next-occurrence.js";
 import { recordProactiveDelivery } from "../proactive-deliveries/proactive-delivery-repository.js";
-import type { AgentScheduleRecurrenceKind } from "./agent-schedule-record.js";
+import type { AgentScheduleExecutionContext, AgentScheduleRecurrenceKind } from "./agent-schedule-record.js";
 
 interface ActiveRunRow {
   delivery_may_have_happened: boolean;
@@ -35,6 +36,12 @@ interface ActiveRunRow {
   recurrence_kind: AgentScheduleRecurrenceKind;
   run_id: string;
   schedule_id: string;
+  execution_context: AgentScheduleExecutionContext;
+  owner_may_read_title: boolean;
+  timezone: string;
+  title: string;
+  tool_called: boolean;
+  update_waiting: boolean;
 }
 
 export type AgentScheduleRunOutcome =
@@ -82,6 +89,12 @@ export async function finishActiveAgentScheduleRun(
             schedule.recurrence_kind, schedule.max_runs, schedule.completed_runs, schedule.pause_requested,
             schedule.occurrence_index, schedule.requested_next_run_at,
             coalesce(run.scheduled_for >= schedule.check_until, false) AS monitor_window_closed,
+            schedule.title, schedule.timezone, schedule.execution_context,
+            (schedule.scope <> 'personal' OR EXISTS (
+              SELECT 1 FROM family_memberships owner WHERE owner.user_id = schedule.owner_user_id AND owner.role = 'owner'
+            )) AS owner_may_read_title,
+            EXISTS (SELECT 1 FROM agent_tool_calls call WHERE call.turn_id = run.agent_turn_id) AS tool_called,
+            EXISTS (SELECT 1 FROM runtime_maintenance WHERE phase <> 'ready') AS update_waiting,
             EXISTS (
               SELECT 1 FROM telegram_final_deliveries delivery
               WHERE delivery.application_session_id = run.application_session_id
@@ -108,9 +121,16 @@ export async function finishActiveAgentScheduleRun(
     ? { errorCode: SILENCE_AFTER_DELIVERY_CODE, kind: "failed" }
     : input.outcome;
   const errorCode = outcome.kind === "failed" ? outcome.errorCode : null;
-  if (errorCode !== null) await recordOperationalIncident({ key: `schedule-run:${row.run_id}`,
-    code: "AGENT_SCHEDULE_EXECUTION_FAILED", summary: "Агентный сценарий завершился с ошибкой. Проверьте результат перед повтором.",
-    context: { runId: row.run_id, scheduleId: row.schedule_id, causeCode: errorCode } }, client);
+  const reportFailure = async (nextRunAt: Date | null): Promise<void> => {
+    if (errorCode === null) return;
+    await recordOperationalIncident({ key: `schedule-run:${row.run_id}`, code: "AGENT_SCHEDULE_EXECUTION_FAILED",
+      summary: scheduleFailureSummary({
+        answerMayHaveArrived: row.delivery_may_have_happened, errorCode, executionContext: row.execution_context, nextRunAt,
+        paused: row.pause_requested, timezone: row.timezone, title: row.owner_may_read_title ? row.title : null,
+        toolCalled: row.tool_called, updateWaiting: row.update_waiting,
+      }),
+      context: { runId: row.run_id, scheduleId: row.schedule_id, causeCode: errorCode } }, client);
+  };
 
   // The run row is terminal before the schedule is re-opened, avoiding overlap windows.
   await client.query(
@@ -146,19 +166,22 @@ export async function finishActiveAgentScheduleRun(
         completedRuns,
       ],
     );
+    await reportFailure(null);
     return true;
   }
 
-  await client.query(
+  const planned = await client.query<{ next_run_at: Date }>(
     `UPDATE agent_schedules
         SET status = $6, occurrence_index = $2, next_run_at = least($3::timestamptz, check_until),
             attempts = 0, lease_token = NULL, lease_expires_at = NULL,
             dispatch_started_at = NULL, last_error_code = $4, updated_at = $5,
             completed_runs = $7, pause_requested = false, requested_next_run_at = NULL
-      WHERE id = $1`,
+      WHERE id = $1
+      RETURNING next_run_at`,
     [row.schedule_id, next.next_index, next.next_run_at, errorCode, input.completedAt,
       row.pause_requested ? "paused" : "active", completedRuns],
   );
+  await reportFailure(planned.rows[0]!.next_run_at);
   return true;
 }
 

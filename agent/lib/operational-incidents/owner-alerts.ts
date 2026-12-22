@@ -90,7 +90,8 @@ export async function dispatchOperationalIncidents(dependencies = { deliver: mem
         .map(([key, value]) => `${key}: ${value}`).join("\n");
       try {
         await dependencies.deliver({ chatId: incident.recipient_telegram_id,
-          text: `${incident.code}\n\n${incident.summary}${context ? `\n\n${context}` : ""}` });
+          // The plain words come first; the codes under them are what a diagnosis starts from.
+          text: `${incident.summary}\n\nДля разбора:\n${incident.code}${context ? `\n${context}` : ""}` });
         status = "delivered";
       } catch (error) {
         status = "ambiguous";
