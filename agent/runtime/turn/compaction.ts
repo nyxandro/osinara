@@ -28,8 +28,8 @@ import { AppError } from "../../lib/app-error.js";
 import { cutToCodeUnits } from "../../lib/unicode-text.js";
 import type { CompactionCounters } from "../history/history-repository.js";
 import { estimateTokens } from "./compaction-estimate.js";
-import { createModelOutageWait, type ModelCallTiming } from "./model-call.js";
-import { normalizeModelCallError } from "./model-errors.js";
+import { isModelTransportExhausted, normalizeModelCallError } from "./model-errors.js";
+import { createModelOutageWait, type ModelCallTiming, type ModelOutagePatience } from "./model-outage.js";
 import {
   COMPACTION_BRIEF_SUMMARY_WORD_LIMIT,
   COMPACTION_CHECKPOINT_MARKER,
@@ -59,12 +59,13 @@ export type Summarize = (request: CompactionPrompt) => Promise<string>;
 export interface CompactionSummaryRequest extends CompactionPrompt {
   readonly abortSignal: AbortSignal;
   readonly model: LanguageModel;
+  readonly outagePatience: ModelOutagePatience;
   readonly providerOptions: SharedV4ProviderOptions | undefined;
 }
 
 /** The step's own model and provider options, deterministic; a provider outage is waited out like a step's (#417). */
 export async function summarizeWithModel(request: CompactionSummaryRequest, timing?: ModelCallTiming): Promise<string> {
-  const waitOutage = createModelOutageWait(request.abortSignal, timing);
+  const outage = createModelOutageWait(request.abortSignal, request.outagePatience, timing);
   for (;;) {
     try {
       const result = await generateText({
@@ -75,9 +76,10 @@ export async function summarizeWithModel(request: CompactionSummaryRequest, timi
         providerOptions: request.providerOptions,
         temperature: 0,
       });
+      outage.answered();
       return result.text;
     } catch (error) {
-      if (!await waitOutage(normalizeModelCallError(error))) throw error;
+      if (!isModelTransportExhausted(normalizeModelCallError(error)) || !await outage.pause()) throw error;
     }
   }
 }

@@ -646,7 +646,7 @@ describe("history compaction", () => {
 });
 
 describe("summary call", () => {
-  it("waits out a provider outage past AI SDK's own retries within the same two-minute budget", async () => {
+  it("waits out a provider outage past AI SDK's own retries with the patience of its turn", async () => {
     let calls = 0;
     const model = new MockLanguageModelV4({
       doGenerate: async () => {
@@ -675,7 +675,8 @@ describe("summary call", () => {
     };
 
     await expect(summarizeWithModel({
-      abortSignal: new AbortController().signal, model, prompt: "История", providerOptions: undefined, system: "Перескажи",
+      abortSignal: new AbortController().signal, model, outagePatience: { outlastsBrokenAnswers: false, pausesMs: [10_000, 20_000], until: (startedAt: number) => startedAt + 120_000 },
+      prompt: "История", providerOptions: undefined, system: "Перескажи",
     } as never, timing)).resolves.toBe("Сводка");
     expect(calls).toBe(4);
     expect(pauses).toEqual([10_000]);
