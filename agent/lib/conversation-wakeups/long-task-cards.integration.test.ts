@@ -102,7 +102,11 @@ describeWithDatabase("long-task cards", () => {
     const cards = await longTaskCardsRepository.list({ authorUserId: userId, familyId, kind: "personal", telegramChatId: "101" });
 
     expect(cards.map((card) => card.title)).toEqual(["Возврат", "Доставка", "Справка"]);
-    expect(cards[0]).toMatchObject({ scheduleId: open.id, state: "Состояние: Возврат", status: "active", userRequest: "Поручение: Возврат" });
+    expect(cards[0]).toMatchObject({
+      recurrence: { interval: 1, kind: "daily" }, requestedNextRunAt: null, scheduleId: open.id, state: "Состояние: Возврат",
+      status: "active", userRequest: "Поручение: Возврат",
+    });
+    expect(cards[0]!.rhythmAnchorLocal).toBe(open.nextRunAtLocal!.slice(0, 16));
   });
 
   it("reads a family group's tasks of its own topic only", async () => {

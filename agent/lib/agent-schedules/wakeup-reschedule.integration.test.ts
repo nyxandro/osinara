@@ -4,6 +4,8 @@
  * Constructs covered:
  * - A wake-up turn sets the time of its next check; the run ends there whatever its outcome, and the rhythm goes
  *   on from that time. Without a time set, the next check follows the rhythm, as before.
+ * - The answer to that change, the list and the chat's blocks name the new time and rhythm at once, not the time of
+ *   the run that is going (#623).
  * - From a wake-up, a check comes no sooner than in five minutes, a new rhythm comes with the time it counts from,
  *   a one-time wake-up must turn into a repeating one to go on, and the run limit stays at most one hundred.
  * - The person's assignment and limits (`userRequest`) change only in a turn with the person.
@@ -13,10 +15,12 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
+import { conversationWakeupContextRepository } from "../conversation-wakeups/conversation-wakeup-context.js";
 import { conversationWakeupRepository } from "../conversation-wakeups/conversation-wakeup-repository.js";
 import { conversationWakeupRunRepository } from "../conversation-wakeups/conversation-wakeup-run-repository.js";
 import { parkLeasedSchedule } from "../conversation-wakeups/conversation-wakeup-transitions.js";
 import { conversationCanonicalRouteToken } from "../conversation-wakeups/conversation-wakeup-turn.js";
+import { formatLongTaskCards, longTaskCardsRepository } from "../conversation-wakeups/long-task-cards.js";
 import { closeDatabase, database } from "../database.js";
 import { sessionRepository } from "../sessions/session-repository.js";
 import { telegramIngressRepository } from "../telegram-ingress-repository.js";
@@ -140,6 +144,31 @@ describeWithDatabase("a wake-up that plans its own next check", () => {
     expect(after.next_run_at.getTime()).toBe(sixHours.getTime());
     // The daily rhythm now counts from 6 hours ahead: the run after that comes a day later at the same time.
     expect(after.recurrence_anchor_at.getTime()).toBe(sixHours.getTime());
+  });
+
+  it("answers a moved check with its new time and rhythm while the run is still going", async () => {
+    const schedule = await createWakeup();
+    const { wakeTurn } = await startRun();
+    const evening = new Date("2027-03-10T15:30:00.000Z");
+
+    const noted = await agentScheduleRepository.update(wakeTurn, schedule.id, { operationKey: "state", scenarioPrompt: "Состояние: ждём" });
+    expect(noted).toMatchObject({ repeats: schedule.repeats, status: "leased" });
+    expect(noted).not.toHaveProperty("nextRunAtLocal");
+    expect(noted).not.toHaveProperty("nextRunAt");
+
+    const expected = {
+      nextRunAt: evening.toISOString(), nextRunAtLocal: "2027-03-10 18:30:00 Europe/Moscow", repeats: "every day at 18:30 Europe/Moscow",
+      status: "leased",
+    };
+    await expect(agentScheduleRepository.update(wakeTurn, schedule.id, { nextRunAt: evening, operationKey: "evening" }))
+      .resolves.toMatchObject(expected);
+    expect((await agentScheduleRepository.list(auth, { limit: 10 })).items).toEqual([expect.objectContaining(expected)]);
+    const cards = await longTaskCardsRepository.list({
+      authorUserId: auth.userId, familyId: auth.familyId, kind: "personal", telegramChatId: auth.telegramChatId,
+    });
+    expect(formatLongTaskCards(cards)).toContain("2027-03-10 18:30:00 Europe/Moscow");
+    const [planned] = await conversationWakeupContextRepository.listPlanned("1000", auth.familyId, auth.userId);
+    expect(planned!.nextRunAt).toEqual(evening);
   });
 
   it("follows the rhythm when the turn set no time", async () => {

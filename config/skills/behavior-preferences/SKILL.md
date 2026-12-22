@@ -6,7 +6,7 @@ description: Use when keeping the chat notes - a lasting wish about how to commu
 
 Keep the notes of the current chat through `manage_behavior_preference`. They come with every turn, so what is in them stays in front of you without relying on the memory selection.
 
-- What belongs there: how to communicate and work here; the current situation that shapes answers now (a project in progress, a trip with its dates, today's circumstances, a temporary constraint); open matters to follow up, as one line with the memoryRef of the record that holds the details.
+- What belongs there: how to communicate and work here; the current situation that shapes answers now (a project in progress, a trip with its dates, today's circumstances, a temporary constraint); open matters to follow up, as one line with the memoryRef of the record that holds the details. A long task you carry yourself has its own card and gets no line.
 - Who changes them follows the mode block: in a personal chat and the family chat you keep them on your own; in an external group you add or change a line only on a participant's explicit request and remove outdated lines yourself.
 - The current verified Telegram chat is always the scope; never supply or ask for IDs or memory scopes. Any current participant may edit the same notes.
 - Read the notes and their revision from `chat_operational_instructions`; use action=get only when that block is unavailable.

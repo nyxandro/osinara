@@ -183,7 +183,7 @@ if (enabled && !new URL(process.env.DATABASE_URL!).pathname.endsWith("_test")) {
     await schedules.update(auth, schedule.id, { maxRuns: 2, operationKey: "extend" });
     const resumed = await schedules.update(auth, schedule.id, { enabled: true, operationKey: "resume" });
     expect(resumed.nextRunAt).not.toBe(schedule.nextRunAt);
-    const next = await start(auth, resumed.nextRunAt);
+    const next = await start(auth, resumed.nextRunAt!);
     await dispatch.completeDeliveredRun(next.receipt);
     expect(await schedules.findById(auth, schedule.id)).toMatchObject({ status: "completed", completedRuns: 2 });
   });
@@ -218,7 +218,7 @@ if (enabled && !new URL(process.env.DATABASE_URL!).pathname.endsWith("_test")) {
     await dispatch.completeDeliveredRun(receipt);
     await schedules.update(auth, schedule.id, { maxRuns: 2, operationKey: "extend" });
     const resumed = await schedules.update(auth, schedule.id, { enabled: true, operationKey: "resume" });
-    const next = await start(auth, resumed.nextRunAt);
+    const next = await start(auth, resumed.nextRunAt!);
     await dispatch.completeDeliveredRun(next.receipt);
     expect(await schedules.findById(auth, schedule.id)).toMatchObject({ status: "completed", completedRuns: 2 });
   });

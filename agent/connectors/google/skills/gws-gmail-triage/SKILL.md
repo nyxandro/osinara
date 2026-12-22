@@ -37,6 +37,22 @@ Call `execute_google_workspace`:
 {"argv":["gmail","+triage","--labels"]}
 ```
 
+## Letters since a known moment
+
+Gmail reads a date in `after:` and `before:` as midnight Pacific time, about 11:00 in Moscow. So
+`after:2026/12/21` misses the letters that came that morning, and a date with a clock time, such as
+`after:2026/12/21/1215`, finds nothing. This holds for every Gmail search, `users messages list` included.
+
+Take the day before the moment, however long ago it was, and skip by `date` what you have already seen. For
+letters since the morning of December 21, or since any hour of that day:
+
+```json
+{"argv":["gmail","+triage","--max","20","--query","from:support.example.com after:2026/12/20"]}
+```
+
+For an exact moment `after:` takes Unix seconds, `after:1797844500`. Get them from
+`date -d '2026-12-21 12:15 +0300' +%s` in Bash, never in your head.
+
 ## Tips
 
 - Read-only - never modifies your mailbox.
