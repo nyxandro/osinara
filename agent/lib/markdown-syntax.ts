@@ -7,6 +7,7 @@
  * - `walkMarkdownTree`: visits every node of a tree, parents before children.
  * - `nodeRange`: the source range of one node.
  * - `markdownCodeRanges`: the ranges of fenced, indented and inline code.
+ * - `markdownTextRanges`: the ranges of plain text: no code, no address of a link or an image, no tag.
  * - `trustedCodeRanges`: the code Telegram is sure to show as code, whose text may stay raw.
  * - `openTrailingFence`: the fence a text ends inside, if a truncated answer left one open.
  *
@@ -60,6 +61,29 @@ export function markdownCodeRanges(tree: Root): SourceRange[] {
     if (node.type === "code" || node.type === "inlineCode") ranges.push(nodeRange(node));
   });
   return ranges.sort((left, right) => left.start - right.start);
+}
+
+/**
+ * What a person reads as text. The label of a link counts, an address written out in full does not. The parser takes a
+ * whole block such as `<details><summary>…</summary>` for one piece of HTML: the text between its tags counts.
+ */
+export function markdownTextRanges(markdown: string, tree: Root): SourceRange[] {
+  const ranges: SourceRange[] = [];
+  const addresses: SourceRange[] = [];
+  walkMarkdownTree(tree, (node) => {
+    if (node.type === "link" && markdown[nodeRange(node).start] !== "[") addresses.push(nodeRange(node));
+    if (node.type === "text") ranges.push(nodeRange(node));
+    if (node.type === "html") {
+      const { end, start } = nodeRange(node);
+      let from = start;
+      for (const tag of markdown.slice(start, end).matchAll(/<[^>]*>/gu)) {
+        if (start + tag.index > from) ranges.push({ end: start + tag.index, start: from });
+        from = start + tag.index + tag[0].length;
+      }
+      if (end > from) ranges.push({ end, start: from });
+    }
+  });
+  return ranges.filter((range) => !addresses.some((address) => address.start <= range.start && range.end <= address.end));
 }
 
 const FENCE_OPENING_PATTERN = /^ {0,3}(`{3,}|~{3,})/u;

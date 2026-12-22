@@ -4,6 +4,7 @@
  * Constructs covered:
  * - A delegated child answers its parent, and a turn of another channel answers no chat: their file
  *   paths are text, never checked or resolved.
+ * - Foreign letters in Russian text send a group's answer back; in a private chat it goes out as it is.
  */
 import { describe, expect, it, vi } from "vitest";
 
@@ -59,6 +60,25 @@ describe("answer file check scope", () => {
 
     expect(notice).toContain("Telegram tags");
     expect(notice).toContain("buttons cannot go out");
+  });
+
+  it.each([["supergroup", true], ["group", true], ["private", false]])("checks foreign letters in a %s: %s", async (telegramChatType, checked) => {
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const notice = await checkTelegramAnswer({
+      channel: { kind: "telegram" },
+      session: { ...session, auth: { current: { attributes: { telegramChatType } } } } as never,
+      text: "Есть уютный restaurанный дворик.",
+    });
+    if (checked) expect(notice).toContain("[restaurанный]");
+    else expect(notice).toBeUndefined();
+  });
+
+  it("leaves a deliberate silence in a group alone", async () => {
+    expect(await checkTelegramAnswer({
+      channel: { kind: "telegram" },
+      session: { ...session, auth: { current: { attributes: { telegramChatType: "supergroup" } } } } as never,
+      text: "Ничего нового 所以 жду.\n<empty-delivery/>",
+    })).toBeUndefined();
   });
 
   it("does not check the answer of a turn that answers no Telegram chat", async () => {

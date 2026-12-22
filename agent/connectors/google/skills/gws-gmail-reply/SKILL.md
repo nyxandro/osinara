@@ -52,6 +52,7 @@ gws gmail +reply --message-id 18f1a2b3c4d --body 'Draft reply' --draft
 - With --html, the quoted block uses Gmail's gmail_quote CSS classes and preserves HTML formatting. Use fragment tags (<p>, <b>, <a>, etc.) - no <html>/<body> wrapper needed.
 - With --html, inline images in the quoted message are preserved via cid: references.
 - Use --draft to save the reply as a draft instead of sending it immediately.
+- A letter that matters (you judge which: a claim, an application, documents, personal data, anything official) goes through a draft, since a sent letter cannot be taken back. Save it with `--draft`, read the result and the text check under it; if something is wrong, save a corrected draft and delete the old one with `gmail users drafts delete`. Then send exactly that draft by its `id`: `{"argv":["gmail","users","drafts","send","--params","{\"userId\":\"me\"}","--json","{\"id\":\"DRAFT_ID\"}"]}`. A draft does not replace the person's approval of a document you prepared yourself. Any other letter goes out at once.
 - For reply-all, use +reply-all instead.
 
 ## See Also

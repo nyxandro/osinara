@@ -3,7 +3,8 @@
  *
  * Exports:
  * - `RuntimeAgent`: base prompt, turn instruction resolvers, per-step tools, skills, model choice,
- *   the turn limits, the call before each model step and the check of a final answer.
+ *   the turn limits, the call before each model step, the check of a final answer and the notice about a
+ *   tool call's input.
  * - `StepStartContext`: what that call sees.
  * - `StepModelSelection`: the model of one step with its provider options and context window.
  *
@@ -63,4 +64,16 @@ export interface RuntimeAgent {
    * the previous step is in that call's prompt. Not run again for a step recorded before a crash.
    */
   stepStarted(context: StepStartContext): Promise<void>;
+  /**
+   * What the model should read about the input of a call that has run, after its result; `undefined` adds
+   * nothing. Computed from the call alone, so a call run again after a restart reads the same.
+   */
+  toolInputNotice(call: {
+    readonly callId: string;
+    /** The call ended with an error the model reads. */
+    readonly failed: boolean;
+    readonly input: unknown;
+    readonly session: StepStartContext["session"];
+    readonly toolName: string;
+  }): string | undefined;
 }

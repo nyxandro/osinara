@@ -228,6 +228,7 @@ async function runCalls(runtime: TurnRuntime, input: {
     delegateCall: (call) => runChildTurn(runtime, {
       call, journalTurnId: input.journalTurnId, parent: input.turn, run: runTurn, signal: input.signal,
     }),
+    inputNotice: (call) => runtime.agent.toolInputNotice({ ...call, session: sessionOf(input.turn, input.parent) }),
     journal: callJournal(runtime, input.journalTurnId),
     tools: input.tools,
   });
