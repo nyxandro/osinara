@@ -16,6 +16,19 @@ import type { AgentScheduleRecurrence, AgentScheduleStatus } from "./agent-sched
 const ISO_WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
 const UNITS = { daily: "day", hourly: "hour", minutely: "minute", monthly: "month", weekly: "week", yearly: "year" } as const;
 
+const SHORTEST_MONTH_DAYS = 28;
+
+/** The rhythm counts from its first day, so a month or a year without that day runs on its last one. */
+function monthDay(date: string): string {
+  const day = Number(date.slice(8));
+  return day > SHORTEST_MONTH_DAYS ? `day ${day} (the last day of a shorter month)` : `day ${day}`;
+}
+
+function yearDay(date: string): string {
+  const day = date.slice(5);
+  return day === "02-29" ? `${day} (02-28 in a common year)` : day;
+}
+
 /** `anchorLocal` is the moment the rhythm counts from in the schedule's timezone: `YYYY-MM-DD HH:MM`. */
 export function describeScheduleRhythm(
   recurrence: AgentScheduleRecurrence,
@@ -31,7 +44,7 @@ export function describeScheduleRhythm(
   }
   const day = kind === "weekly"
     ? ` on ${[...recurrence.daysOfWeek].sort((left, right) => left - right).map((value) => ISO_WEEKDAYS[value - 1]).join(", ")}`
-    : kind === "monthly" ? ` on day ${Number(date.slice(8))}` : kind === "yearly" ? ` on ${date.slice(5)}` : "";
+    : kind === "monthly" ? ` on ${monthDay(date)}` : kind === "yearly" ? ` on ${yearDay(date)}` : "";
   return `${every}${day} at ${time} ${timezone}${interval === 1 ? "" : `, counted from ${date}`}`;
 }
 

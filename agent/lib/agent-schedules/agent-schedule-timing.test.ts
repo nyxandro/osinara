@@ -29,6 +29,14 @@ describe("describeScheduleRhythm", () => {
     expect(describeScheduleRhythm(mutable, ANCHOR, MOSCOW)).toBe(expected);
   });
 
+  it.each([
+    [{ interval: 1, kind: "monthly" }, "2026-01-31 09:00", "every month on day 31 (the last day of a shorter month) at 09:00 Europe/Moscow"],
+    [{ interval: 1, kind: "monthly" }, "2026-01-28 09:00", "every month on day 28 at 09:00 Europe/Moscow"],
+    [{ interval: 1, kind: "yearly" }, "2028-02-29 09:00", "every year on 02-29 (02-28 in a common year) at 09:00 Europe/Moscow"],
+  ] as const)("says where a day that a month lacks goes: %j from %s", (recurrence, anchor, expected) => {
+    expect(describeScheduleRhythm(recurrence, anchor, MOSCOW)).toBe(expected);
+  });
+
   it("has nothing to say about a one-time schedule", () => {
     expect(describeScheduleRhythm({ kind: "once" }, ANCHOR, MOSCOW)).toBeNull();
   });

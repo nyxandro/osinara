@@ -149,7 +149,10 @@ describeWithDatabase("a wake-up that plans its own next check", () => {
   it("answers a moved check with its new time and rhythm while the run is still going", async () => {
     const schedule = await createWakeup();
     const { wakeTurn } = await startRun();
-    const evening = new Date("2027-03-10T15:30:00.000Z");
+    // Moscow keeps UTC+3 all year: 15:30 UTC is 18:30 there on the same date.
+    const evening = new Date(Date.now() + 30 * 24 * HOUR);
+    evening.setUTCHours(15, 30, 0, 0);
+    const eveningLocal = `${evening.toISOString().slice(0, 10)} 18:30:00 Europe/Moscow`;
 
     const noted = await agentScheduleRepository.update(wakeTurn, schedule.id, { operationKey: "state", scenarioPrompt: "Состояние: ждём" });
     expect(noted).toMatchObject({ repeats: schedule.repeats, status: "leased" });
@@ -157,7 +160,7 @@ describeWithDatabase("a wake-up that plans its own next check", () => {
     expect(noted).not.toHaveProperty("nextRunAt");
 
     const expected = {
-      nextRunAt: evening.toISOString(), nextRunAtLocal: "2027-03-10 18:30:00 Europe/Moscow", repeats: "every day at 18:30 Europe/Moscow",
+      nextRunAt: evening.toISOString(), nextRunAtLocal: eveningLocal, repeats: "every day at 18:30 Europe/Moscow",
       status: "leased",
     };
     await expect(agentScheduleRepository.update(wakeTurn, schedule.id, { nextRunAt: evening, operationKey: "evening" }))
@@ -166,7 +169,7 @@ describeWithDatabase("a wake-up that plans its own next check", () => {
     const cards = await longTaskCardsRepository.list({
       authorUserId: auth.userId, familyId: auth.familyId, kind: "personal", telegramChatId: auth.telegramChatId,
     });
-    expect(formatLongTaskCards(cards)).toContain("2027-03-10 18:30:00 Europe/Moscow");
+    expect(formatLongTaskCards(cards)).toContain(eveningLocal);
     const [planned] = await conversationWakeupContextRepository.listPlanned("1000", auth.familyId, auth.userId);
     expect(planned!.nextRunAt).toEqual(evening);
   });
