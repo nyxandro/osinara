@@ -137,6 +137,19 @@ describe("classifyGoogleWorkspaceCommand", () => {
     ])).toThrowError(/AGENT_GOOGLE_WORKSPACE_COMMAND_FORBIDDEN/u);
   });
 
+  it("lets a letter that matters wait as a draft and go out by the draft's id", () => {
+    for (const argv of [
+      ["gmail", "+send", "--to", "shop@example.com", "--subject", "Претензия", "--body", "Прошу вернуть деньги", "--draft"],
+      ["gmail", "+reply", "--message-id", "18f1a2b3c4d", "--body", "Отвечаю", "--draft"],
+      ["gmail", "users", "drafts", "delete", "--params", "{\"userId\":\"me\",\"id\":\"r-1\"}"],
+      ["gmail", "users", "drafts", "send", "--params", "{\"userId\":\"me\"}", "--json", "{\"id\":\"r-1\"}"],
+    ]) {
+      expect(classifyGoogleWorkspaceCommand(argv), argv.join(" ")).toBe("mutation");
+      expect(isGoogleWorkspaceAccessGrant(argv), argv.join(" ")).toBe(false);
+    }
+    expect(classifyGoogleWorkspaceCommand(["gmail", "users", "drafts", "list", "--params", "{\"userId\":\"me\"}"])).toBe("read");
+  });
+
   it("requires bounded one-shot Gmail watch execution", () => {
     expect(classifyGoogleWorkspaceCommand([
       "gmail",

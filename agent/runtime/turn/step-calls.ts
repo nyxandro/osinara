@@ -8,7 +8,8 @@
  * - `executeStepCalls`: runs the planned calls concurrently, writing the intent before each one;
  *   after a crash it reruns an interrupted call only when the tool is replay-safe, and a call whose
  *   tool is no longer granted does not run. An `agent` call runs as a child turn (`DelegateCall`).
- *   A result, a child's answer included, is journaled without its encoded data (#615).
+ *   A result, a child's answer included, is journaled without its encoded data (#615). The application's
+ *   notice about a call's input (`inputNotice`) follows the result of a call that ran.
  * - `UNKNOWN_OUTCOME_OUTPUT`: what the model reads about a call whose outcome is unknown.
  * - `STORAGE_OUTCOME_UNKNOWN_OUTPUT`: the same for a call whose write may have been committed before the
  *   storage connection broke (#539).
@@ -47,6 +48,33 @@ function withoutEncodedData(call: { readonly callId: string; readonly toolName: 
     }));
   }
   return result.output;
+}
+
+function appended(output: ToolResultOutput, notice: string): ToolResultOutput {
+  switch (output.type) {
+    case "content": return { ...output, value: [...output.value, { text: notice, type: "text" }] };
+    case "text": case "error-text": return { ...output, value: `${output.value}\n\n${notice}` };
+    case "json": return { type: "text", value: `${JSON.stringify(output.value)}\n\n${notice}` };
+    default: return output;
+  }
+}
+
+type InputNotice = (call: {
+  readonly callId: string; readonly failed: boolean; readonly input: unknown; readonly toolName: string;
+}) => string | undefined;
+
+/** The call has taken effect already: a failing notice must not leave its result unrecorded. */
+function withInputNotice(call: ToolCallRecord, output: ToolResultOutput, inputNotice: InputNotice): ToolResultOutput {
+  try {
+    const notice = inputNotice({ callId: call.callId, failed: output.type === "error-text", input: call.input, toolName: call.toolName });
+    return notice === undefined ? output : appended(output, notice);
+  } catch (error) {
+    console.error(JSON.stringify({
+      callId: call.callId, code: "AGENT_TEXT_CHECK_FAILED", error: error instanceof Error ? error.message : String(error),
+      surface: "tool", toolName: call.toolName,
+    }));
+    return output;
+  }
 }
 
 function unavailableOutput(toolName: string): ToolResultOutput {
@@ -125,6 +153,7 @@ export async function executeStepCalls(input: {
   readonly calls: readonly ToolCallRecord[];
   readonly contextFor: (call: { readonly callId: string; readonly toolName: string }) => ToolContext;
   readonly delegateCall: DelegateCall;
+  readonly inputNotice: InputNotice;
   readonly journal: CallJournal;
   readonly tools: Readonly<Record<string, AnyToolDefinition>>;
 }): Promise<ToolCallRecord[]> {
@@ -146,7 +175,8 @@ export async function executeStepCalls(input: {
     if (call.state === "planned") await input.journal.markIntent(call.callId);
     let output: ToolResultOutput;
     try {
-      output = withoutEncodedData(call, await executeToolCall(definition, call.input, input.contextFor(call)));
+      const result = withoutEncodedData(call, await executeToolCall(definition, call.input, input.contextFor(call)));
+      output = withInputNotice(call, result, input.inputNotice);
     } catch (error) {
       if (!(error instanceof ToolOutcomeUnknownError)) throw error;
       await input.journal.settle(call.callId, "unknown", STORAGE_OUTCOME_UNKNOWN_OUTPUT);

@@ -74,7 +74,9 @@ result. Never call the tool once per message:
 ```
 
 To collect a batch, search once with `+triage` and an explicit query; its result lists `id`, `from`,
-`subject` and `date` of every match. Without `--query`, `+triage` returns unread mail only:
+`subject` and `date` of every match. A day in `after:` and `before:` begins at about 11:00 Moscow time: to
+find letters since a known moment, pass the day before it and skip by `date`, as
+[`+triage`](../gws-gmail-triage/SKILL.md) explains. Without `--query`, `+triage` returns unread mail only:
 
 ```json
 {"argv":["gmail","+triage","--max","30","--query","from:news@example.com older_than:30d"]}

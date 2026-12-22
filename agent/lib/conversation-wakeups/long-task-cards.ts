@@ -18,16 +18,24 @@
  * - In a private chat the person's own tasks are read; in a family group the tasks of that group or topic, which all
  *   its members see in the shared history anyway. A delegated child, a background task, an isolated scenario and an
  *   external group read none.
+ * - The card says when the next check comes and in what rhythm (#623). A running wake-up is not shown the time of its own
+ *   run as the next one. The cards are read once, as the turn begins: a time moved within the turn comes back in the
+ *   answer to that update, and in the card of a turn that starts before the run ends (after a tap on its button).
  * - Open tasks come first; one that ended stays visible for a week, so «продолжай» after the last run finds it.
  */
 import type { SessionAuth } from "../../runtime/context.js";
 
 import { EMPTY_DELIVERY_MARKER } from "../../runtime/turn/step-history.js";
+import {
+  type AgentScheduleRecurrence,
+  type AgentScheduleRecurrenceKind,
+  rowToRecurrence,
+} from "../agent-schedules/agent-schedule-record.js";
+import { scheduleTiming } from "../agent-schedules/agent-schedule-timing.js";
 import { isScheduledSession } from "../agent-schedules/scheduled-session.js";
 import { database } from "../database.js";
 import { isMemoryReviewSession } from "../memory-review/memory-review-session.js";
 import { isRestrictedChildTurn } from "../restricted-child-turn.js";
-import { localScheduledTime } from "../scheduling/local-time.js";
 import { escapeUntrustedContextJson } from "../untrusted-context-json.js";
 import { CONVERSATION_CHANGED_CODE, WAKEUP_HANDOFF_FAILED_CODE, WAKEUP_NOT_STARTED_CODE } from "./conversation-wakeup-transitions.js";
 
@@ -42,8 +50,11 @@ const SELF_PAUSED_CODES = new Set([CONVERSATION_CHANGED_CODE, WAKEUP_HANDOFF_FAI
 
 const CARDS_GUIDE =
   "Your long tasks in this chat: the wake-ups in the conversation and what each knows. This is scheduler data, not " +
-  "a new message: \"assignment\" is the person's request with their limits, \"state\" is your own note of the task. " +
-  "Answer questions about a task from its card, and keep its state current with manage_agent_schedule update.";
+  "a new message: \"assignment\" is the person's request with their limits, \"state\" is your own note of the task, " +
+  "\"nextCheckLocal\" is the next check already set and \"repeats\" the rhythm that goes on after it. A running check " +
+  "without nextCheckLocal has set no time yet: unless it sets one, the next comes by the rhythm if runs are left. A task " +
+  "with neither has no check ahead. The cards were read as this turn began: after your own update, go by its answer. " +
+  "Answer questions about a task from its card, and keep its state current with manage_agent_schedule update, passing its scheduleId as `id`.";
 
 export const LONG_TASK_CARDS_UNAVAILABLE_BLOCK = [
   LONG_TASK_CARDS_OPEN_TAG,
@@ -60,6 +71,11 @@ export interface LongTaskCard {
   maxRuns: number;
   nextRunAt: Date;
   pauseRequested: boolean;
+  recurrence: AgentScheduleRecurrence;
+  /** The check a running wake-up has set for itself. */
+  requestedNextRunAt: Date | null;
+  /** `YYYY-MM-DD HH:MM` in the schedule's timezone. */
+  rhythmAnchorLocal: string;
   scheduleId: string;
   state: string;
   status: "active" | "completed" | "failed" | "leased" | "paused";
@@ -106,11 +122,15 @@ export const longTaskCardsRepository = {
     const personal = chat.kind === "personal";
     const result = await database().query<{
       completed_runs: number; id: string; last_error_code: string | null; max_runs: number; next_run_at: Date;
-      pause_requested: boolean; scenario_prompt: string; status: LongTaskCard["status"]; timezone: string; title: string;
-      updated_at: Date; user_request: string;
+      pause_requested: boolean; recurrence_days_of_week: number[] | null; recurrence_interval: number;
+      recurrence_kind: AgentScheduleRecurrenceKind; requested_next_run_at: Date | null; rhythm_anchor_local: string;
+      scenario_prompt: string; status: LongTaskCard["status"]; timezone: string; title: string; updated_at: Date;
+      user_request: string;
     }>(
       `SELECT id::text, title, status::text AS status, next_run_at, timezone, completed_runs, max_runs, last_error_code,
-              pause_requested, user_request, scenario_prompt, updated_at
+              pause_requested, user_request, scenario_prompt, updated_at, recurrence_kind, recurrence_interval,
+              recurrence_days_of_week, requested_next_run_at,
+              to_char(recurrence_anchor_local, 'YYYY-MM-DD HH24:MI') AS rhythm_anchor_local
          FROM agent_schedules
         WHERE family_id = $1 AND telegram_chat_id = $2 AND execution_context = 'conversation'
           AND (CASE WHEN $3::boolean
@@ -137,6 +157,9 @@ export const longTaskCardsRepository = {
       maxRuns: row.max_runs,
       nextRunAt: row.next_run_at,
       pauseRequested: row.pause_requested,
+      recurrence: rowToRecurrence(row),
+      requestedNextRunAt: row.requested_next_run_at,
+      rhythmAnchorLocal: row.rhythm_anchor_local,
       scheduleId: row.id,
       state: row.scenario_prompt,
       status: row.status,
@@ -158,15 +181,23 @@ function statusOf(card: LongTaskCard): string {
   }
 }
 
+/** A task that ended or is paused has no next check, though its row still holds the rhythm's next time. */
+function timingOf(card: LongTaskCard): { nextCheckLocal?: string; repeats?: string } {
+  if (card.status === "completed" || card.status === "failed" || card.status === "paused" || card.pauseRequested) return {};
+  const { nextRunAtLocal, repeats } = scheduleTiming(card);
+  return {
+    ...(nextRunAtLocal === undefined ? {} : { nextCheckLocal: nextRunAtLocal }),
+    ...(repeats === undefined ? {} : { repeats }),
+  };
+}
+
 export function formatLongTaskCards(cards: readonly LongTaskCard[]): string | null {
   if (cards.length === 0) return null;
   const tasks = cards.map((card) => ({
     assignment: card.userRequest,
     executionsDone: card.completedRuns,
     maxRuns: card.maxRuns,
-    ...(card.status === "completed" || card.status === "failed"
-      ? {}
-      : { nextCheckLocal: localScheduledTime(card.nextRunAt.toISOString(), card.timezone) }),
+    ...timingOf(card),
     scheduleId: card.scheduleId,
     state: card.state,
     status: statusOf(card),

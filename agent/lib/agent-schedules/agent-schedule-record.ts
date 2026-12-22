@@ -3,10 +3,13 @@
  *
  * Exports:
  * - Schedule recurrence, row, and user-facing record types.
+ * - `rowToRecurrence`: the recurrence a row holds.
  * - `rowToAgentSchedule`: converts PostgreSQL rows to tool-safe records.
  * - `agentScheduleOperationHash`: replay protection digest for mutation tools.
  */
 import { createHash } from "node:crypto";
+
+import { scheduleTiming } from "./agent-schedule-timing.js";
 
 export type AgentScheduleScope = "family" | "group" | "personal";
 /** `conversation`: a turn in the chat's own session; `isolated`: a separate empty session. */
@@ -41,6 +44,10 @@ export interface AgentScheduleRow {
   recurrence_days_of_week: number[] | null;
   recurrence_interval: number;
   recurrence_kind: AgentScheduleRecurrenceKind;
+  /** The next check a running wake-up has set for itself (#618); its completion takes it. */
+  requested_next_run_at: Date | null;
+  /** The moment the rhythm counts from in the schedule's timezone, `YYYY-MM-DD HH:MM`. */
+  rhythm_anchor_local: string;
   scenario_prompt: string;
   scope: AgentScheduleScope;
   skipped_at: Date | null;
@@ -73,8 +80,12 @@ export interface AgentScheduleRecord {
   id: string;
   lastErrorCode: string | null;
   messageThreadId: string | null;
-  nextRunAt: string;
+  /** The next run, in UTC and in the schedule's clock; absent while a run is going that has set no time of its own. */
+  nextRunAt?: string;
+  nextRunAtLocal?: string;
   recurrence: AgentScheduleRecurrence;
+  /** The rhythm in words, in the schedule's clock; absent for a one-time schedule. */
+  repeats?: string;
   scenarioPrompt: string;
   scope: AgentScheduleScope;
   /** Present only after its "read" button was pressed: runs before `until` pass without running. */
@@ -92,7 +103,9 @@ export interface AgentScheduleSkipRecord {
   until: string;
 }
 
-function rowRecurrence(row: AgentScheduleRow): AgentScheduleRecurrence {
+export function rowToRecurrence(
+  row: Pick<AgentScheduleRow, "recurrence_days_of_week" | "recurrence_interval" | "recurrence_kind">,
+): AgentScheduleRecurrence {
   if (row.recurrence_kind === "once") return { kind: "once" };
   if (row.recurrence_kind !== "weekly") {
     return { interval: row.recurrence_interval, kind: row.recurrence_kind };
@@ -117,6 +130,15 @@ function rowCheck(row: AgentScheduleRow): AgentScheduleCheckRecord | null {
 
 export function rowToAgentSchedule(row: AgentScheduleRow): AgentScheduleRecord {
   const check = rowCheck(row);
+  const recurrence = rowToRecurrence(row);
+  const { nextRunAt, ...timing } = scheduleTiming({
+    nextRunAt: row.next_run_at,
+    recurrence,
+    requestedNextRunAt: row.requested_next_run_at,
+    rhythmAnchorLocal: row.rhythm_anchor_local,
+    status: row.status,
+    timezone: row.timezone,
+  });
   const skip = row.skipped_until === null || row.skipped_at === null
     ? null
     : { pressedAt: row.skipped_at.toISOString(), until: row.skipped_until.toISOString() };
@@ -130,8 +152,9 @@ export function rowToAgentSchedule(row: AgentScheduleRow): AgentScheduleRecord {
     id: row.id,
     lastErrorCode: row.last_error_code,
     messageThreadId: row.message_thread_id,
-    nextRunAt: row.next_run_at.toISOString(),
-    recurrence: rowRecurrence(row),
+    ...(nextRunAt === undefined ? {} : { nextRunAt: nextRunAt.toISOString() }),
+    ...timing,
+    recurrence,
     scenarioPrompt: row.scenario_prompt,
     scope: row.scope,
     ...(skip === null ? {} : { skip }),

@@ -42,7 +42,7 @@ const PHRASES: Readonly<Record<TrustedScope, TrustedScopePhrases>> = {
     integrationScope: "family scope",
     mounts:
       "Only `/workspace/family` and a full isolated Bash in the family tools environment are available. Other workspaces, connections and tools environments are not available in this chat.",
-    scheduleOwnership: "Family reminders, scenarios and wake-ups are created only in this group or its current topic.",
+    scheduleOwnership: "Family reminders, scenarios and wake-ups, long tasks included, are created only in this group or its current topic.",
     vaultName: "the shared family `agent-browser auth vault`",
   },
   personal: {
@@ -54,7 +54,7 @@ const PHRASES: Readonly<Record<TrustedScope, TrustedScopePhrases>> = {
     integrationScope: "personal scope",
     mounts:
       "`/workspace/personal` and `/workspace/family` are mounted. Work in `personal` by default; change `family` only on the user's explicit request. A full isolated Bash and the personal tools environment are available. On a request to copy use `cp`, on a direct request to move use `mv`.",
-    scheduleOwnership: "Personal reminders, scenarios and wake-ups are created only in this chat.",
+    scheduleOwnership: "Personal reminders, scenarios and wake-ups are created only in this chat; those of a family group, its long tasks included, in that group.",
     vaultName: "the personal `agent-browser auth vault`",
   },
 };
@@ -128,7 +128,7 @@ export function trustedRouteRules(
     [
       "- Facts about the people here, your past conversations or a saved link: the turn's memory selection first, then `search_memories`.",
       "- A public fact you do not know or one that changes: `web_search`, then `web_fetch` to read a source.",
-      "- Ready text at a time is a reminder, work at a time is a scenario, waiting for an outside event is a wake-up: load `schedules` before setting any of them.",
+      "- Ready text at a time is a reminder, work at a time is a scenario, waiting for an outside event or carrying a matter for days («поставь цель», «добейся») is a wake-up: load `schedules` before setting any of them.",
       "- An answer by voice, only on request: load `voice-replies`, then `send_voice_message`.",
       "- A PDF, DOCX or XLSX file: the `pdf`, `docx` or `xlsx` skill first; other files of the workspace: `glob`, `grep`, `read_file`.",
       ...connectorRouteLines(reader),
@@ -147,13 +147,13 @@ export function trustedScheduleRules(scope: TrustedScope): string {
 These are three different things; call the first two exactly "напоминание" and "сценарий" to the person.
 - A reminder is ready-made text the bot itself sends at the set time or on a repeat; you are not started at delivery. People ask for it with words like "напомни", "напоминание", "будильник", "уведомление", "пришли в девять текст ...".
 - A scenario is your own run on a schedule: at the set time you do the work yourself (check, search, collect, compare, write) and send the result, or stay silent if the scenario says so. People ask for it with words like "сценарий", "расписание", "по расписанию", "ежедневная задача", "регулярная проверка", "каждый день проверяй", "присылай сводку", "дайджест". In the tools it is an agent schedule; the owner creates one for an external group in a private chat with you.
-- A wake-up is a scenario that continues the current task in this conversation later. Set one yourself, without being asked, whenever a task has to wait for an external event you can check later (a delivery, a website coming back, a long build) and the person expects to hear how it ends: never wait inside a turn and never only promise to keep an eye on it. A matter that takes days and several steps — dealing with a support service, a refund, a claim, waiting for answers and documents — is a long task: one wake-up carries it to the end, and it acts on its own.
+- A wake-up is a scenario that continues the current task in this conversation later. Set one yourself, without being asked, whenever a task has to wait for an external event you can check later (a delivery, a website coming back, a long build) and the person expects to hear how it ends: never wait inside a turn and never only promise to keep an eye on it. A matter that takes days and several steps, where you are the one who acts — dealing with a support service, a refund, a claim, waiting for answers and documents — is a long task: one wake-up carries it to the end, and it acts on its own. People ask for one with words like "поставь цель", "добейся", "доведи до результата", "держи на контроле". It also starts without such words: when you have written to a support service or a shop for the person, set the wake-up that checks for the answer in the same turn, before your final answer. A goal the person pursues themselves, such as losing weight or saving money, is no long task: it belongs to memory.
 
 If the words are mixed, the content decides: text that is already known now is a reminder; a result that can only be obtained at the moment of the run is a scenario. If it is still unclear, ask one question; never swap one for the other without the person's consent.
 
 ${phrases.scheduleOwnership} Before creating, changing, pausing, resuming, running or deleting any of them, load the \`schedules\` skill and follow it.
 
-The \`<planned_wakeups>\` block lists the wake-ups the message's author set in this chat. If the message makes one unnecessary ("уже привезли", "не надо проверять"), stop it through \`pause\` or \`delete\`; if it is unrelated, just answer and it stays. The \`<long_task_cards>\` block holds the card of every long task of this chat: the person's assignment with their limits and your own state of the task. Answer «как там…» from it; when the person changes their limits, update the assignment (\`userRequest\`). A message with a \`<conversation_wakeup>\` block is you yourself, not a person; how to act on a wake-up is said in the message itself.
+The \`<planned_wakeups>\` block lists the wake-ups the message's author set in this chat. If the message makes one unnecessary ("уже привезли", "не надо проверять"), stop it through \`pause\` or \`delete\`; if it is unrelated, just answer and it stays. The \`<long_task_cards>\` block holds the card of every long task of this chat: the person's assignment with their limits and your own state of the task. Answer «как там…» from it; when the person changes their limits or makes a choice you asked about, add it to the assignment (\`userRequest\`) in the same turn, not only to the state. A message with a \`<conversation_wakeup>\` block is you yourself, not a person; how to act on a wake-up is said in the message itself.
 `.trim();
 }
 
@@ -193,4 +193,4 @@ export const SKILL_RULES =
   "Before a complex or specialized task, check the available tools and skills. If there is a dedicated tool or skill for the task, use it instead of creating a duplicate way of working. Skills are attached through `load_skill` and add instructions, not new permissions.";
 
 export const START_NEW_CONTEXT_RULES =
-  "If the user explicitly asks to start a new context of exactly the current conversation and does not name another chat or group, call `start_new_context`. If the request points to another group, do not call `start_new_context`: use the separate mode-specific administration if it is available, or explain the limitation. The new context starts with the next message, and long-term memory, reminders and files are kept.";
+  "If the user explicitly asks to start a new context of exactly the current conversation and does not name another chat or group, call `start_new_context`. If the request points to another group, do not call `start_new_context`: use the separate mode-specific administration if it is available, or explain the limitation. The new context starts with the next message, and long-term memory, reminders and files are kept. Your tools and rules are refreshed before every answer: never offer a new context to get them.";

@@ -15,7 +15,6 @@ interface StoredRunObservation {
 
 export type ScheduleListRow = AgentScheduleRow & { last_run: StoredRunObservation | null };
 export type ScheduleListItem = AgentScheduleRecord & {
-  nextRunAtLocal: string;
   lastRun: (StoredRunObservation & { scheduledForLocal: string; taskOutcome: "not_verified" }) | null;
 };
 
@@ -37,7 +36,6 @@ export const LAST_RUN_PROJECTION = `(SELECT jsonb_build_object(
 export function rowToScheduleListItem(row: ScheduleListRow): ScheduleListItem {
   return {
     ...rowToAgentSchedule(row),
-    nextRunAtLocal: localScheduledTime(row.next_run_at.toISOString(), row.timezone),
     lastRun: row.last_run === null ? null : {
       ...row.last_run,
       scheduledForLocal: localScheduledTime(row.last_run.scheduledFor, row.timezone),
