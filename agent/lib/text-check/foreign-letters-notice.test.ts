@@ -2,7 +2,8 @@
  * What the agent is told about foreign letters in its own text.
  *
  * Constructs covered:
- * - An answer to a group is checked where a person reads it: not in code, addresses, file paths or tags.
+ * - An answer to a group is checked where a person reads it, captions included: not in code, addresses, file paths or tags.
+ * - An address the parser finds late, such as "сайт:www.example.com", does not hide the text around it.
  * - A tool call is checked in every text of its input at any depth, and names the place with its surroundings.
  * - Clean text gets no notice; a long list of places and a long place are cut, so a notice stays small in the history.
  * - Text copied from a page cannot close the block, and a call that failed is not spoken of as done.
@@ -38,6 +39,22 @@ describe("foreignLettersAnswerNotice", () => {
     expect(foreignLettersAnswerNotice(text, "turn-1")).toBeUndefined();
     expect(foreignLettersAnswerNotice(text.replace("✅ Беру", "✅ Берuем"), "turn-1")).toContain("[Берuем]");
     expect(info).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the caption of a file but not its path", () => {
+    expect(foreignLettersAnswerNotice("![План про距离](/workspace/group/plan.pdf)", "turn-1")).toContain("[про距离]");
+    expect(foreignLettersAnswerNotice("![](/workspace/group/plan.pdf \"План про距离\")", "turn-1")).toContain("[про距离]");
+    expect(foreignLettersAnswerNotice("![План](/workspace/group/план距离.pdf \"План участка\")", "turn-1")).toBeUndefined();
+  });
+
+  it.each([
+    "Есть про距离, сайт:www.example.com/файл材料 и ещё",
+    "Есть про距离. https\\://example.com",
+    "**Есть про距离, сайт:www.example.com**",
+  ])("reads the text around an address the parser gives no place: %s", (text) => {
+    const notice = foreignLettersAnswerNotice(text, "turn-1");
+    expect(notice).toContain("1. [про距离]");
+    expect(notice).not.toContain("\n2. [");
   });
 
   it("reads formatted text and the title of a collapsed block", () => {
