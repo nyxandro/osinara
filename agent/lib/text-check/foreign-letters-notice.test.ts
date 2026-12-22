@@ -59,19 +59,19 @@ describe("foreignLettersToolNotice", () => {
   });
 
   it("does not speak of a failed call as done", () => {
-    const failed = foreignLettersToolNotice({ ...call({ argv: ["gmail", "+send", "--body", "у входа в公园"] }), failed: true })!;
+    const failed = foreignLettersToolNotice({ ...call({ argv: ["letter", "send", "--body", "у входа в公园"] }), failed: true })!;
     expect(failed).toContain("[в公园]");
     expect(failed).not.toContain("already sent");
   });
 
   it("finds a slip in any text of the call", () => {
-    const argv = ["gmail", "+send", "--body", "Прошу приложить 材料 к делу"];
-    const notice = foreignLettersToolNotice(call({ argv, nested: { rows: ["чисто", "кашertля"] } }, "execute_google_workspace"));
+    const argv = ["letter", "send", "--body", "Прошу приложить 材料 к делу"];
+    const notice = foreignLettersToolNotice(call({ argv, nested: { rows: ["чисто", "кашertля"] } }, "send_letter"));
 
     expect(notice).toContain("1. [材料] in «Прошу приложить 材料 к делу»");
     expect(notice).toContain("2. [кашertля]");
     expect(JSON.parse(String(info.mock.calls[0]![0]))).toEqual({
-      callId: "call-1", code: "AGENT_FOREIGN_LETTERS_FOUND", foreign: 1, mixed: 1, surface: "tool", toolName: "execute_google_workspace",
+      callId: "call-1", code: "AGENT_FOREIGN_LETTERS_FOUND", foreign: 1, mixed: 1, surface: "tool", toolName: "send_letter",
     });
     expect(String(info.mock.calls[0]![0])).not.toContain("材料");
   });
