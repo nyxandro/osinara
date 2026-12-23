@@ -19,6 +19,7 @@
  *   card there still holds them (`turn-profile.ts`).
  */
 import type { SessionAuth } from "../../runtime/context.js";
+import { EMPTY_DELIVERY_MARKER } from "../../runtime/turn/step-history.js";
 import type { ModelMessage } from "ai";
 import { isPrivateQuestionSession } from "../private-questions/private-question-session.js";
 import { withPrivateQuestionRules } from "./private-question-fragments.js";
@@ -48,6 +49,7 @@ import {
   type MemoryTurnContext,
 } from "../memory-retrieval.js";
 import type { ModelMemory } from "../model-memory.js";
+import { isOpenGroupChat } from "../open-group.js";
 import {
   memoryQueryContextRepository,
   memoryTurnQueryContext,
@@ -112,15 +114,22 @@ interface EffectiveExternalCapabilities {
   includeApplicationCore: boolean;
 }
 
-const MODE_UNAVAILABLE_BLOCK = `
+/** Strangers may read a group whose mode is unknown, so there the turn ends in silence; the cause is logged. */
+function modeUnavailableBlock(auth: SessionAuth): string {
+  const chatId = (auth.current ?? auth.initiator)?.attributes.telegramChatId;
+  const answer = typeof chatId === "string" && isOpenGroupChat(auth, chatId)
+    ? `Return exactly the line \`${EMPTY_DELIVERY_MARKER}\` and nothing else.`
+    : "Answer the user with exactly one message: AGENT_CONVERSATION_ENVIRONMENT_INVALID: Не удалось определить режим текущего чата. Отправьте сообщение ещё раз. Then stop.";
+  return `
 <current_conversation_environment>
 # The mode of the current chat is not determined
 
 The capabilities of this chat could not be confirmed. Do not use memory, the workspace, credentials, tools or integrations, and do not perform any actions.
 
-Answer the user with exactly one message: AGENT_CONVERSATION_ENVIRONMENT_INVALID: Не удалось определить режим текущего чата. Отправьте сообщение ещё раз. Then stop.
+${answer}
 </current_conversation_environment>
 `.trim();
+}
 
 const MEMORY_UNAVAILABLE_BLOCK = [
   "AGENT_MEMORY_UNAVAILABLE: Long-term memory is unavailable in this turn.",
@@ -228,7 +237,7 @@ function createConversationModeBlockResolver(dependencies: {
       environment = resolveConversationEnvironment(ctx.session.auth);
     } catch (error) {
       logBlockFailure("AGENT_CONVERSATION_ENVIRONMENT_INVALID", error);
-      return MODE_UNAVAILABLE_BLOCK;
+      return modeUnavailableBlock(ctx.session.auth);
     }
     // A private question (#467) delivers nothing to the chat itself, like a scheduled run, but it is no
     // scenario and sends nothing besides its answer (#480).
@@ -250,7 +259,7 @@ function createConversationModeBlockResolver(dependencies: {
     }
     if (environment === "private") {
       const guest = await guestModeFacts(ctx.session.auth, dependencies.loadGuest);
-      if (guest === null) return MODE_UNAVAILABLE_BLOCK;
+      if (guest === null) return modeUnavailableBlock(ctx.session.auth);
       return modeInstructions({
         environment,
         ...(guest === undefined ? {} : { guest }),

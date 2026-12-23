@@ -11,12 +11,17 @@
  * - `recordTelegramAnswerDelivered`: buttons activated, the scenario's receipt, the conversation
  *   journal and the message routes, once Telegram confirmed the answer.
  * - `deliverTelegramTurnAnswer`: the live turn's whole delivery, a scenario's failed send recorded. A send
- *   that broke in the network keeps the plan for a resend a person asks for, and the turn goes on.
+ *   that broke in the network keeps the plan for a resend a person asks for, and the turn goes on. An open
+ *   group gets no notice of a failure: the broken message goes once more by itself, and a second break
+ *   fails the turn, which the owner hears privately.
  * - `TELEGRAM_ANSWER_PLAN_VERSION`: the shape of a kept plan; a resend refuses any other.
  *
  * Key construct:
  * - One owner for how an answer goes out, so an answer sent again by a person's press behaves like the
  *   first: the same files, buttons, reply anchor, journal entry and routes.
+ * - A message whose connection broke may have arrived, so sending it again may double it. In a private
+ *   chat and the family's group a person decides; in an open group the owner preferred a rare double to a
+ *   failure strangers read (23.12.2026).
  */
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -26,9 +31,10 @@ import type { TelegramChatType } from "../runtime/telegram/inbound.js";
 import { agentScheduleDispatchRepository } from "./agent-schedules/agent-schedule-dispatch-repository.js";
 import { isScheduledSession, type ScheduledDeliveryMetadata } from "./agent-schedules/scheduled-session.js";
 import { answerWorkspaceAuthorization, prepareTelegramAnswerFiles } from "./answer-files/telegram-answer-files.js";
-import { isAppError } from "./app-error.js";
+import { TELEGRAM_OPEN_GROUP_REPEAT_PAUSE_MS } from "../config.js";
+import { AppError, isAppError } from "./app-error.js";
 import { conversationTimelineRepository } from "./conversation-timeline-repository.js";
-import { errorCauseFields } from "./error-cause.js";
+import { errorCauseFields, isTelegramTransportFailure } from "./error-cause.js";
 import type { ReplyButtonRows } from "./reply-buttons/reply-button-contract.js";
 import { turnReplyButtons, type TurnReplyButtons } from "./reply-buttons/reply-button-delivery.js";
 import { asidePauseMilliseconds } from "./telegram-aside-pacing.js";
@@ -173,6 +179,34 @@ function resendOfferDraft(plan: TelegramAnswerPlan): TelegramAnswerResendOfferDr
   };
 }
 
+// Telegram names a request it cannot accept so: the same message was not accepted before either.
+const TELEGRAM_BAD_REQUEST_STATUS = 400;
+
+/**
+ * Sends one message of an answer, and once more when the connection broke under it. The first send may
+ * have arrived, so whatever stops the second one leaves the outcome unknown, unless Telegram refused the
+ * message itself.
+ */
+async function sendWithOneRepeat(agentTurnId: string, send: () => Promise<SentTelegramMessage>): Promise<SentTelegramMessage> {
+  try {
+    return await send();
+  } catch (error) {
+    if (!isTelegramTransportFailure(error)) throw error;
+    console.warn(JSON.stringify({ agentTurnId, code: "AGENT_TELEGRAM_ANSWER_REPEATED", ...errorCauseFields(error) }));
+  }
+  await sleep(TELEGRAM_OPEN_GROUP_REPEAT_PAUSE_MS);
+  try {
+    return await send();
+  } catch (error) {
+    if (isAppError(error) && error.details?.providerStatus === TELEGRAM_BAD_REQUEST_STATUS) throw error;
+    throw new AppError(
+      "AGENT_TELEGRAM_FINAL_DELIVERY_AMBIGUOUS",
+      "Связь с Telegram оборвалась при отправке ответа в группу, повторная отправка тоже не прошла. Ответ мог не дойти",
+      { cause: error },
+    );
+  }
+}
+
 /**
  * Lays out the answer's files with the plan's rights and sends it behind the outbox barrier under
  * `deliveryTurnId`: the turn's own id, or a resend's own key.
@@ -182,8 +216,11 @@ export async function sendTelegramAnswer(input: {
   readonly applicationSessionId: string | null;
   readonly channel: TelegramEventContext;
   readonly deliveryTurnId: string;
-  /** The turn's own delivery keeps a broken answer for a resend; a resend's attempt never does. */
-  readonly keepForResend: boolean;
+  /**
+   * What a break in the network under a message does: `offer` keeps the answer for a resend a person asks
+   * for, `repeat` sends that message once more, `fail` ends the delivery, as for a resend's own attempt.
+   */
+  readonly onBrokenSend: "fail" | "offer" | "repeat";
   readonly plan: TelegramAnswerPlan;
   readonly replyButtons: TurnReplyButtons | null;
 }): Promise<SentTelegramMessage[]> {
@@ -207,18 +244,21 @@ export async function sendTelegramAnswer(input: {
     agentTurnId: input.deliveryTurnId,
     answer,
     replyButtons: replyButtons !== null,
-    ...(input.keepForResend ? { resendOffer: resendOfferDraft(plan) } : {}),
+    ...(input.onBrokenSend === "offer" ? { resendOffer: resendOfferDraft(plan) } : {}),
     sendChunk: async (chunk, ordinal, last) => {
       // An authored aside is a second thought, so it arrives after a visible typing pause.
       if (chunk.pacing === "aside") {
         await channel.telegram.startTyping();
         await sleep(asidePauseMilliseconds(chunk.text));
       }
-      const post = async (text: string) => await postTelegramPresentationChunk(
-        { format: chunk.format, media: chunk.media, text },
-        channel,
-        ordinal === 0 ? replyParameters : undefined,
-      );
+      const post = async (text: string) => {
+        const send = async () => await postTelegramPresentationChunk(
+          { format: chunk.format, media: chunk.media, ...(chunk.openGroup ? { openGroup: chunk.openGroup } : {}), text },
+          channel,
+          ordinal === 0 ? replyParameters : undefined,
+        );
+        return input.onBrokenSend === "repeat" ? await sendWithOneRepeat(plan.agentTurnId, send) : await send();
+      };
       return last && replyButtons !== null ? await replyButtons.sendLast(chunk, post) : await post(chunk.text);
     },
   });
@@ -322,6 +362,8 @@ export type TelegramTurnAnswerOutcome =
 /** The live turn's final answer: sent under the turn's own key, its receipts recorded. */
 export async function deliverTelegramTurnAnswer(input: {
   readonly channel: TelegramEventContext;
+  /** People outside the family read this chat (`isOpenGroupChat`). */
+  readonly openGroup: boolean;
   readonly plan: TelegramAnswerPlan;
   readonly registerRoutes: (messageIds: readonly string[]) => Promise<void>;
   readonly replyButtons: TurnReplyButtons | null;
@@ -333,7 +375,7 @@ export async function deliverTelegramTurnAnswer(input: {
       applicationSessionId: plan.applicationSessionId,
       channel: input.channel,
       deliveryTurnId: plan.agentTurnId,
-      keepForResend: true,
+      onBrokenSend: input.openGroup ? "repeat" : "offer",
       plan,
       replyButtons: input.replyButtons,
     });

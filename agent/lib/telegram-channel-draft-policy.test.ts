@@ -32,7 +32,7 @@ describe("Telegram channel draft policy", () => {
     expect(started.indexOf("startAnswerDraft(channel, ctx)")).toBeLessThan(started.indexOf("await prepareTelegramTurn("));
     const stop = completed.indexOf("await answerDrafts.beforeMessage(ctx.session.turn.id)");
     expect(stop).toBeGreaterThan(-1);
-    expect(stop).toBeLessThan(completed.indexOf("setTelegramMessageReaction("));
+    expect(stop).toBeLessThan(completed.indexOf("await setTelegramTurnReaction("));
     expect(stop).toBeLessThan(completed.indexOf("await deliverTelegramTurnAnswer("));
     expect(failed.indexOf("await answerDrafts.close(ctx.session.turn.id)")).toBeGreaterThan(-1);
     expect(failed.indexOf("await answerDrafts.close(ctx.session.turn.id)")).toBeLessThan(failed.indexOf("await recordTelegramFailure("));

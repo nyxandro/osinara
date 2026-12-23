@@ -64,6 +64,10 @@ describe("privateAnswerContent", () => {
     expect(privateAnswerContent("<telegram-reaction>👍</telegram-reaction>")).toEqual({ kind: "empty" });
   });
 
+  it("keeps the text of an answer that also carries a reaction", () => {
+    expect(privateAnswerContent("Код 4271.\n<telegram-reaction>👍</telegram-reaction>")).toEqual({ kind: "answer", markdown: "Код 4271." });
+  });
+
   it("refuses an answer longer than one message instead of cutting it", () => {
     expect(privateAnswerContent("слово ".repeat(10_000))).toEqual({ kind: "too_long" });
     const paragraphs = Array.from({ length: 400 }, (_, index) => `Абзац ${index}: ${"текст ".repeat(30)}`).join("\n\n");

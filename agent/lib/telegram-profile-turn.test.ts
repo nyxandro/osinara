@@ -55,7 +55,7 @@ describe("Telegram R3 profile turn", () => {
     );
     expect(repository.profiles.create).not.toHaveBeenCalled();
     expect(telegram.sendMessage).toHaveBeenCalledWith(
-      "AGENT_PROFILE_PROJECTION_POLICY_NOTICE: Проекция профиля отключена.",
+      "Проекция профиля отключена.",
     );
     expect(repository.profilePolicies.markGroupNoticePresented).toHaveBeenCalledWith({
       deliveryToken: "00000000-0000-4000-8000-000000000099",

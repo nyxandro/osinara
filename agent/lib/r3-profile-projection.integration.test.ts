@@ -335,6 +335,23 @@ describeWithDatabase("R3 profile projections", () => {
     })).rejects.toThrowError(/AGENT_PROFILE_VIEW_MEMBERSHIP_REVOKED/u);
   });
 
+  it("tells a group only what its owner changed, never the switched-off state it starts in", async () => {
+    const fixture = await createFixture();
+    const externalB = (await profileProjectionPolicyRepository.list(fixture.ownerAuth))
+      .find((policy) => policy.label === "External B")!;
+    const update = async (enabled: boolean, operationKey: string) =>
+      await profileProjectionPolicyRepository.update(fixture.ownerAuth, { enabled, groupRef: externalB.groupRef, operationKey });
+    const claim = async () => await profileProjectionPolicyRepository.claimPendingGroupNotice(fixture.externalBGroupId);
+
+    await expect(claim()).resolves.toBeNull();
+    await expect(update(false, "off-again")).resolves.toMatchObject({ changed: false, policyVersion: 1 });
+    await expect(claim()).resolves.toBeNull();
+
+    await expect(update(true, "on")).resolves.toMatchObject({ changed: true, policyVersion: 2 });
+    await expect(update(false, "off")).resolves.toMatchObject({ changed: true, policyVersion: 3 });
+    expect((await claim())?.text).toMatch(/отключил проекцию/iu);
+  });
+
   it("leaves a member the turn is not about out of the family profile view until mentioned", async () => {
     const fixture = await createFixture();
     const petr = await database().query<{ id: string }>(

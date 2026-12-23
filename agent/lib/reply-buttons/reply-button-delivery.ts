@@ -24,7 +24,7 @@
  *   answer or the reminder goes out without them and the failure is logged. So it does when
  *   Telegram refuses the message carrying them: a refusal means nothing was delivered, so the same
  *   message goes once more without the buttons, which are discarded. Any other failure of the send
- *   may hide a delivered message and is never sent again.
+ *   may hide a delivered message and is not sent again here.
  */
 import { withRefusedFiles } from "../answer-files/answer-file-delivery.js";
 import { fitsTelegramRichMessage } from "../telegram-rich-markdown.js";

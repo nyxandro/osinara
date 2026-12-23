@@ -70,6 +70,8 @@ export interface PreparedTelegramAnswer {
   /** The file places of the answer; null when it shows no file. */
   readonly files: { readonly marker: string; readonly places: ReadonlyMap<number, AnswerFilePlace> } | null;
   readonly markdown: string;
+  /** An open group reads the answer: a file that could not go is named without its error code. */
+  readonly openGroup?: true;
   /** Files that could not go, for the delivery log. */
   readonly problems: ReadonlyArray<{ readonly code: string; readonly path: string }>;
   /**
@@ -81,6 +83,8 @@ export interface PreparedTelegramAnswer {
 
 export interface TelegramAnswerChunk extends TelegramFinalPresentationChunk {
   readonly media: readonly TelegramRichMediaUpload[];
+  /** As in `PreparedTelegramAnswer`, for the files Telegram itself refuses. */
+  readonly openGroup?: true;
 }
 
 export interface TelegramAnswerPresentationOptions {
@@ -159,9 +163,10 @@ export async function examineAnswerFiles(
   return outcomes;
 }
 
-function unattachedLine(fileName: string, reason: keyof typeof UNATTACHED_REASONS): string {
+/** The code stays out of an open group, where strangers read; the delivery log keeps it. */
+function unattachedLine(fileName: string, reason: keyof typeof UNATTACHED_REASONS, openGroup: boolean): string {
   const [text, code] = UNATTACHED_REASONS[reason];
-  return `⚠️ Не удалось приложить «${fileName}»: ${text} (${code})`;
+  return `⚠️ Не удалось приложить «${fileName}»: ${text}${openGroup ? "" : ` (${code})`}`;
 }
 
 function markerFor(turnId: string): string {
@@ -179,8 +184,9 @@ export async function prepareAnswerFiles(input: {
   const markdown = separateTelegramRichContainers(input.markdown);
   const { files: references } = readAnswerMedia(markdown);
   if (references.length === 0) return { files: null, markdown, problems: [], source: null };
-  const outcomes = await examineAnswerFiles(references, input.auth(), input.resolver);
-  return layOutPreparedAnswer(markdown, outcomes, input.turnId);
+  const auth = input.auth();
+  const outcomes = await examineAnswerFiles(references, auth, input.resolver);
+  return layOutPreparedAnswer(markdown, outcomes, input.turnId, auth?.groupType === "external");
 }
 
 /** The answer with a marker on every file that goes and a visible line on every one that cannot. */
@@ -188,6 +194,7 @@ export function layOutPreparedAnswer(
   markdown: string,
   outcomes: readonly AnswerFileOutcome[],
   turnId: string,
+  openGroup = false,
 ): PreparedTelegramAnswer {
   const references = outcomes.map((outcome) => outcome.reference);
   const marker = markerFor(turnId);
@@ -198,7 +205,7 @@ export function layOutPreparedAnswer(
     const outcome = outcomes[index]!;
     if ("problem" in outcome) {
       problems.push({ code: UNATTACHED_REASONS[outcome.problem][1], path: workspaceAddress(reference) });
-      return unattachedLine(reference.path.split("/").at(-1)!, outcome.problem);
+      return unattachedLine(reference.path.split("/").at(-1)!, outcome.problem, openGroup);
     }
     const key = fileKey(outcome.file);
     const id = mediaIds.get(key) ?? `f${mediaIds.size}`;
@@ -207,7 +214,13 @@ export function layOutPreparedAnswer(
     places.set(index, { caption: reference.caption, upload: { bytes, fileName, id, kind, mediaType, sha256 } });
     return `${marker}T${index}E`;
   });
-  return { files: places.size === 0 ? null : { marker, places }, markdown: laidOut, problems, source: markdown };
+  return {
+    files: places.size === 0 ? null : { marker, places },
+    markdown: laidOut,
+    ...(openGroup ? { openGroup: true as const } : {}),
+    problems,
+    source: markdown,
+  };
 }
 
 function captionText(caption: string): string {
@@ -230,6 +243,7 @@ function mediaBlock(place: AnswerFilePlace): string {
 function attachFiles(
   chunks: readonly TelegramFinalPresentationChunk[],
   files: NonNullable<PreparedTelegramAnswer["files"]>,
+  openGroup: boolean,
 ): TelegramAnswerChunk[] | null {
   const pattern = new RegExp(`${files.marker}T(\\d+)E`, "gu");
   const standalone = new RegExp(`^${files.marker}T\\d+E$`, "gmu");
@@ -248,7 +262,7 @@ function attachFiles(
       return mediaBlock(place);
     });
     if (!fitsTelegramRichMessage(text)) return null;
-    attached.push({ ...chunk, media: [...media.values()], text });
+    attached.push({ ...chunk, media: [...media.values()], ...(openGroup ? { openGroup: true as const } : {}), text });
   }
   return attached;
 }
@@ -266,7 +280,7 @@ export function attachedTelegramAnswer(
     ...options,
     requiresRich: (part) => part.includes(files.marker),
   });
-  return attachFiles(chunks, files);
+  return attachFiles(chunks, files, answer.openGroup === true);
 }
 
 export function presentTelegramAnswer(
@@ -286,14 +300,15 @@ export function withoutAnswerFiles(answer: PreparedTelegramAnswer, reason: "form
   if (files === null) return answer.markdown;
   const pattern = new RegExp(`${files.marker}T(\\d+)E`, "gu");
   return answer.markdown.replace(pattern, (_marker, index: string) =>
-    unattachedLine(files.places.get(Number(index))!.upload.fileName, reason));
+    unattachedLine(files.places.get(Number(index))!.upload.fileName, reason, answer.openGroup === true));
 }
 
 /** The text with a visible line in place of each file it shows, none of them read. */
-export function unreadAnswerFiles(markdown: string): PreparedTelegramAnswer {
+export function unreadAnswerFiles(markdown: string, openGroup: boolean): PreparedTelegramAnswer {
   const { files: references } = readAnswerMedia(markdown);
   const problems = references.map((reference) => ({ code: UNATTACHED_REASONS.read_failed[1], path: workspaceAddress(reference) }));
-  const laidOut = layOutAnswerFiles(markdown, references, (reference) => unattachedLine(reference.path.split("/").at(-1)!, "read_failed"));
+  const laidOut = layOutAnswerFiles(markdown, references, (reference) =>
+    unattachedLine(reference.path.split("/").at(-1)!, "read_failed", openGroup));
   return { files: null, markdown: laidOut, problems, source: references.length === 0 ? null : markdown };
 }
 
@@ -301,14 +316,14 @@ export function unreadAnswerFiles(markdown: string): PreparedTelegramAnswer {
  * The text of a chunk Telegram refused for good, with a visible line in place of each of its files:
  * the message was not delivered, so the same words may go once more without them.
  */
-export function withRefusedFiles(text: string, media: readonly TelegramRichMediaUpload[]): string {
+export function withRefusedFiles(text: string, media: readonly TelegramRichMediaUpload[], openGroup = false): string {
   const uploaded = new Map(media.map((upload) => [upload.id, upload]));
   let result = "";
   let cursor = 0;
   for (const block of richMediaBlockLines(text)) {
     const upload = uploaded.get(block.id);
     if (upload === undefined) continue;
-    result += text.slice(cursor, block.range.start) + unattachedLine(upload.fileName, "refused");
+    result += text.slice(cursor, block.range.start) + unattachedLine(upload.fileName, "refused", openGroup);
     cursor = block.range.end;
   }
   return result + text.slice(cursor);

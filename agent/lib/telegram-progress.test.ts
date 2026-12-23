@@ -11,7 +11,7 @@
  *   refused; an interim note never carries them, and the tags never reach a person.
  * - `telegramOutputWithoutMemoryDirective`: the memory-usage line leaves on every branch.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   completedTelegramOutput,
@@ -79,12 +79,34 @@ describe("completedTelegramOutput", () => {
     "<telegram-reaction>не emoji</telegram-reaction>",
     "<telegram-reaction>🔥🔥</telegram-reaction>",
     "<telegram-reaction>🇦</telegram-reaction>",
-    "Хорошо <telegram-reaction>👌</telegram-reaction>",
-    "<telegram-reaction>👍</telegram-reaction> Молчу",
     "<telegram-reaction></telegram-reaction>",
-  ])("rejects malformed or mixed reaction output: %s", (message) => {
+    "<telegram-reaction>ок",
+    "<telegram-reaction emoji=\"👍\"/>",
+  ])("rejects an answer that is nothing but a malformed reaction: %s", (message) => {
     expect(() => completedTelegramOutput({ finishReason: "stop", message }))
       .toThrowError(/AGENT_TELEGRAM_REACTION_DIRECTIVE_INVALID/u);
+  });
+
+  it("delivers the text and sets the reaction when the model wrote both", () => {
+    // 23.12.2026: such an answer was thrown away whole and the group got a failure notice instead.
+    expect(completedTelegramOutput({
+      finishReason: "stop",
+      message: "Напоминание поставила.\n\n<telegram-reaction>👌</telegram-reaction>",
+    })).toEqual({ kind: "message", message: "Напоминание поставила.", reaction: "👌", standalone: false });
+  });
+
+  it("delivers the text alone when the reaction beside it is malformed", () => {
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(completedTelegramOutput({
+      finishReason: "stop", message: "Готово\n<telegram-reaction>ок</telegram-reaction>",
+    })).toEqual({ kind: "message", message: "Готово", standalone: false });
+    expect(warned).toHaveBeenCalledWith(expect.stringContaining("AGENT_TELEGRAM_REACTION_IGNORED"));
+    warned.mockRestore();
+  });
+
+  it("delivers an answer that explains the reaction block", () => {
+    const message = "Реакцию я ставлю блоком `<telegram-reaction>`, его видит только код.";
+    expect(completedTelegramOutput({ finishReason: "stop", message })).toEqual({ kind: "message", message, standalone: false });
   });
 
   it.each([

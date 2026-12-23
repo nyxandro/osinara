@@ -43,6 +43,14 @@ export const MEMORY_SOFT_DELETE_PURGE_BATCH_SIZE = 200;
 export const TELEGRAM_API_REQUEST_TIMEOUT_MS = 15_000;
 // A chat action is presentation only, yet a voice note waits for one in flight before it is sent.
 export const TELEGRAM_CHAT_ACTION_TIMEOUT_MS = 3_000;
+// A reaction is one tiny call that holds its chat's queue: three quick attempts, some twenty seconds at worst.
+export const TELEGRAM_REACTION_ATTEMPT_TIMEOUT_MS = 5_000;
+export const TELEGRAM_REACTION_REPEAT_PAUSES_MS: readonly number[] = [1_000, 3_000];
+// A rate limit longer than this is not worth waiting out for an emoji.
+export const TELEGRAM_REACTION_MAX_PAUSE_MS = 5_000;
+// An open group's message whose connection broke goes once more after this pause: the breaks seen on
+// 24.11–23.12.2026 were momentary.
+export const TELEGRAM_OPEN_GROUP_REPEAT_PAUSE_MS = 2_000;
 // A private chat shows the answer as Telegram's draft while the model writes it. Telegram allows 20
 // draft and status calls in 5 s and 40 in 30 s per chat, and drops a draft after 30 s
 // (core.telegram.org/api/bots/ai, «Live response streaming»; api/config `message_typing_draft_ttl`).

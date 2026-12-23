@@ -3,6 +3,7 @@
  *
  * Constructs covered:
  * - Only a turn a person's Telegram message started gets the notice, with the failure's code.
+ * - An open group, where strangers read, never sees a failure: neither a notice nor a code (23.12.2026).
  * - No notice for lost access, nor in the owner's own private chat, where the owner's failure notice says it —
  *   except a failure that starts a new conversation, which that notice does not say (#615).
  * - The notice goes through the turn's final-delivery outbox and replies to the person's message.
@@ -30,8 +31,8 @@ function context(attributes: Record<string, unknown>) {
 }
 
 const MEMBER_IN_GROUP = {
-  osinaraTelegramUpdateId: "1001", role: "member", telegramChatId: "-100200", telegramChatType: "supergroup",
-  telegramReplyToMessageId: "55",
+  groupType: "family_private", osinaraTelegramUpdateId: "1001", role: "member", telegramChatId: "-100200",
+  telegramChatType: "supergroup", telegramReplyToMessageId: "55",
 };
 const channel = { state: { chatId: "-100200", chatType: "supergroup" }, telegram: { chatId: "-100200" } } as never;
 
@@ -68,6 +69,18 @@ describe("failed turn notice", () => {
     expect(delivery.deliver).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["an external group", { ...MEMBER_IN_GROUP, groupType: "external", role: "external" }, "AGENT_TURN_FAILED"],
+    ["an external group, to the owner", { ...MEMBER_IN_GROUP, groupType: "external", role: "owner" }, "AGENT_MODEL_FAILED"],
+    ["an external group whose conversation starts anew", { ...MEMBER_IN_GROUP, groupType: "external" }, "AGENT_COMPACTION_OUTPUT_TOO_LARGE"],
+    ["a group of an unknown kind", { ...MEMBER_IN_GROUP, groupType: undefined }, "AGENT_TURN_FAILED"],
+  ])("says nothing of a failure in %s", async (_case, attributes, code) => {
+    await noticeFailedTurn({ applicationSessionId: "app-1", channel, code, ctx: context(attributes) });
+
+    expect(delivery.deliver).not.toHaveBeenCalled();
+    expect(delivery.post).not.toHaveBeenCalled();
+  });
+
   it("tells the owner in their own private chat too when the failure starts a new conversation (#615)", async () => {
     const ownChat = { state: { chatId: "101", chatType: "private" }, telegram: { chatId: "101" } } as never;
     await noticeFailedTurn({
@@ -96,7 +109,7 @@ describe("failed turn notice", () => {
     expect(delivery.deliver.mock.calls[0]![0].answer.markdown).toContain("проверьте результат, прежде чем повторять");
   });
 
-  it("speaks to the owner in a group, where no owner notice reaches the others", async () => {
+  it("speaks to the owner in the family group, where no owner notice reaches the others", async () => {
     await noticeFailedTurn({ applicationSessionId: "app-1", channel, code: "AGENT_MODEL_FAILED", ctx: context({ ...MEMBER_IN_GROUP, role: "owner" }) });
 
     expect(delivery.deliver).toHaveBeenCalledTimes(1);
