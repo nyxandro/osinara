@@ -4,6 +4,8 @@
  * Exports:
  * - `ForeignLettersPlace`: one place, as the whole word (or run of words) that has to be looked at.
  * - `findForeignLetters`: the places of a text in order.
+ * - `isInsideRussianWord`: whether a place mixes writing systems within a word. That is nearly always a slip (a name with
+ *   a Russian ending, «Dockerом», looks the same), while a foreign word by itself may well be meant.
  *
  * Key constructs:
  * - Models of the Qwen family mix languages: a Chinese word or a Latin syllable turns up in the middle of a Russian
@@ -51,6 +53,10 @@ function placeKind(word: string): ForeignLettersPlace["kind"] | null {
   if (ABBREVIATION_WITH_ENDING.test(word)) return null;
   // An accented letter is compared by its base: «Карéн» holds a look-alike «e» and an accent.
   return DISTINCT_LATIN.test(word.normalize("NFD")) ? "mixed" : null;
+}
+
+export function isInsideRussianWord(place: ForeignLettersPlace): boolean {
+  return place.kind === "mixed" || CYRILLIC.test(place.fragment);
 }
 
 function technicalStart(line: string, index: number, word: string): number {

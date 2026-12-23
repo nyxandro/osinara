@@ -3,7 +3,7 @@
  *
  * Exports:
  * - `foreignLettersAnswerNotice`: about an answer that has not gone out yet; the runtime returns the answer to the
- *   model once with it (`checkTelegramAnswer`).
+ *   model with it (`checkTelegramAnswer`).
  * - `foreignLettersToolNotice`: about the input of a tool call that has run, added to its result.
  *
  * Key constructs:
@@ -11,6 +11,9 @@
  *   wording was measured on 2026-12-22 against real broken answers and invented meant ones: asked only for the places,
  *   the model lost meaning («памятьagent» became «память аг»); writing the whole answer again it repaired them, and
  *   naming what makes a word meant kept the quotations.
+ * - The model writes the whole answer again and may miss a slip or make a new one: on 2026-12-23 a corrected answer went
+ *   out with «не糊ню». So a corrected answer is looked at once more, only for letters inside a Russian word: a foreign
+ *   word by itself is what the model has just decided to keep. Stricter wording did not help on the stand.
  * - A slip in a file, a record or a letter outlives the turn and may reach people outside the chat, so every tool is
  *   checked by its input, without a list of tools to keep.
  * - A letter that has gone out is named apart: told only to fix what it wrote, the agent sent such a letter again in 3
@@ -19,7 +22,7 @@
  */
 import { markdownTextRanges, readMarkdownTree } from "../markdown-syntax.js";
 import { cutToCodeUnits, replaceUnpairedSurrogates } from "../unicode-text.js";
-import { findForeignLetters, type ForeignLettersPlace } from "./foreign-letters.js";
+import { findForeignLetters, isInsideRussianWord, type ForeignLettersPlace } from "./foreign-letters.js";
 
 const SHOWN_PLACES_LIMIT = 20;
 const SHOWN_FRAGMENT_CHARACTERS = 60;
@@ -50,13 +53,14 @@ function listed(places: readonly FoundPlace[]): string {
   return [...lines, ...(rest > 0 ? [`and ${rest} more like these.`] : [])].join("\n");
 }
 
-function logFound(places: readonly FoundPlace[], where: Readonly<Record<string, string>>): void {
+function logFound(places: readonly FoundPlace[], where: Readonly<Record<string, number | string>>): void {
   const foreign = places.filter(({ place }) => place.kind === "foreign").length;
   console.info(JSON.stringify({ code: "AGENT_FOREIGN_LETTERS_FOUND", foreign, mixed: places.length - foreign, ...where }));
 }
 
-export function foreignLettersAnswerNotice(text: string, turnId: string): string | undefined {
-  const found = findForeignLetters(text);
+export function foreignLettersAnswerNotice(text: string, turnId: string, timesReturned = 0): string | undefined {
+  const all = findForeignLetters(text);
+  const found = timesReturned === 0 ? all : all.filter(isInsideRussianWord);
   if (found.length === 0) return undefined;
   // Code, addresses and tags are not Russian text, and a change there would break them.
   const readable = markdownTextRanges(text, readMarkdownTree(text));
@@ -64,7 +68,7 @@ export function foreignLettersAnswerNotice(text: string, turnId: string): string
     .filter((place) => readable.some((range) => range.start <= place.start && place.end <= range.end))
     .map((place) => ({ place, text }));
   if (places.length === 0) return undefined;
-  logFound(places, { surface: "answer", turnId });
+  logFound(places, { surface: "answer", timesReturned, turnId });
   return [
     "Your answer has not gone out yet: letters of another writing system stand inside its Russian text.",
     listed(places),
