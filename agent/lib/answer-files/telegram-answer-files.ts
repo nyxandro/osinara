@@ -5,8 +5,8 @@
  * - `answerWorkspaceAuthorization`: workspace rights from the verified session, or null where the
  *   chat has no workspace at all.
  * - `checkTelegramAnswer`: the runtime's pre-delivery check of a final answer: its Telegram tags,
- *   its buttons, its files and, in a group, foreign letters in its Russian text, named together, since
- *   the answer goes back to the model only once.
+ *   its buttons, its files and, in a group, foreign letters in its Russian text, named together: a
+ *   corrected answer goes back once more only over foreign letters left inside a Russian word.
  * - `prepareTelegramAnswerFiles`: the answer laid out for delivery, files that cannot go logged.
  *
  * Key construct:
@@ -16,7 +16,7 @@
  *   and the answer, already written on the person's screen, would vanish and be written again.
  */
 import type { SessionAuth } from "../../runtime/context.js";
-import type { StepStartContext } from "../../runtime/agent-definition.js";
+import type { FinalAnswerContext } from "../../runtime/agent-definition.js";
 import { containsEmptyDeliveryMarker } from "../../runtime/turn/step-history.js";
 
 import { isAppError } from "../app-error.js";
@@ -42,12 +42,12 @@ export function answerWorkspaceAuthorization(session: { readonly auth: SessionAu
 
 const GROUP_CHAT_TYPES = new Set<unknown>(["group", "supergroup"]);
 
-function groupTextNotice(context: StepStartContext & { readonly text: string }): string | undefined {
+function groupTextNotice(context: FinalAnswerContext): string | undefined {
   if (!GROUP_CHAT_TYPES.has(context.session.auth.current?.attributes.telegramChatType)) return undefined;
   // A deliberate silence goes to nobody: written again without its line, it would become a message.
   if (containsEmptyDeliveryMarker(context.text)) return undefined;
   try {
-    return foreignLettersAnswerNotice(context.text, context.session.turn.id);
+    return foreignLettersAnswerNotice(context.text, context.session.turn.id, context.timesReturned);
   } catch (error) {
     // A finished answer is never lost over the look of its words.
     console.error(JSON.stringify({ code: "AGENT_TEXT_CHECK_FAILED", surface: "answer", turnId: context.session.turn.id, ...errorCauseFields(error) }));
@@ -55,10 +55,10 @@ function groupTextNotice(context: StepStartContext & { readonly text: string }):
   }
 }
 
-export async function checkTelegramAnswer(
-  context: StepStartContext & { readonly text: string },
-): Promise<string | undefined> {
+export async function checkTelegramAnswer(context: FinalAnswerContext): Promise<string | undefined> {
   if (isRestrictedChildTurn(context.session)) return undefined;
+  // What a correction left of its tags, buttons and files is shown to the person as it is.
+  if (context.timesReturned > 0) return context.channel.kind === "telegram" ? groupTextNotice(context) : undefined;
   // A private question's answer is one Rich Message too (#467): only its tags can be wrong, it has no files or buttons.
   if (context.channel.kind === "private-question") return telegramRichTagsNotice(context.text);
   if (context.channel.kind !== "telegram") return undefined;

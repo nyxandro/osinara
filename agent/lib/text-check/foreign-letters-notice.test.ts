@@ -4,6 +4,7 @@
  * Constructs covered:
  * - An answer to a group is checked where a person reads it, captions included: not in code, addresses, file paths or tags.
  * - An address the parser finds late, such as "сайт:www.example.com", does not hide the text around it.
+ * - An answer the model has corrected once is named only for letters left inside a Russian word.
  * - A tool call is checked in every text of its input at any depth, and names the place with its surroundings.
  * - Clean text gets no notice; a long list of places and a long place are cut, so a notice stays small in the history.
  * - Text copied from a page cannot close the block, and a call that failed is not spoken of as done.
@@ -25,8 +26,19 @@ describe("foreignLettersAnswerNotice", () => {
 
     expect(notice).toContain("1. [restaurанный] in «Есть уютный restaurанный дворик.»");
     expect(info.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
-      { code: "AGENT_FOREIGN_LETTERS_FOUND", foreign: 0, mixed: 1, surface: "answer", turnId: "turn-1" },
+      { code: "AGENT_FOREIGN_LETTERS_FOUND", foreign: 0, mixed: 1, surface: "answer", timesReturned: 0, turnId: "turn-1" },
     ]);
+  });
+
+  it("names in a corrected answer only what stands inside a Russian word", () => {
+    const text = "Он написал 糊弄, а я не糊ню и не заintroductory.";
+    expect(foreignLettersAnswerNotice(text, "turn-1")).toContain("[糊弄]");
+
+    const notice = foreignLettersAnswerNotice(text, "turn-1", 1);
+    expect(notice).toMatch(/1\. \[не糊ню\][\s\S]*2\. \[заintroductory\]/u);
+    expect(notice).not.toContain("[糊弄]");
+    expect(JSON.parse(String(info.mock.calls.at(-1)![0]))).toMatchObject({ foreign: 1, mixed: 1, timesReturned: 1 });
+    expect(foreignLettersAnswerNotice("Он написал 糊弄, то есть «дурить».", "turn-1", 1)).toBeUndefined();
   });
 
   it("checks a button's label but not code, addresses, file paths or attributes", () => {

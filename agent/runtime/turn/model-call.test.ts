@@ -284,7 +284,7 @@ describe("step model call", () => {
     expect(response.messages).toEqual([{ role: "assistant", content: [{ type: "text", text: "ответ" }] }]);
   });
 
-  it("returns a final answer the application refuses to the model once, with its own text and the notice", async () => {
+  it("returns a final answer the application refuses to the model, with its own text and the notice", async () => {
     const provider = model(
       async () => ({ stream: streamOf(textParts("Вот: ![](/workspace/personal/gone.jpg)")) }),
       async () => ({ stream: streamOf(textParts("Исправленный ответ")) }),
@@ -295,12 +295,51 @@ describe("step model call", () => {
     const response = await callStepModel(call(provider, { checkAnswer: async (text) => { checks.push(text); return await checkAnswer(text); } }), NO_WAIT);
 
     expect(response.text).toBe("Исправленный ответ");
-    expect(checks).toEqual(["Вот: ![](/workspace/personal/gone.jpg)"]);
+    expect(checks).toEqual(["Вот: ![](/workspace/personal/gone.jpg)", "Исправленный ответ"]);
     expect(provider.doStreamCalls[1]!.prompt.slice(-2)).toEqual([
       { role: "assistant", content: [{ type: "text", text: "Вот: ![](/workspace/personal/gone.jpg)" }] },
       { role: "user", content: [{ type: "text", text: "notice: gone.jpg is missing" }] },
     ]);
     expect(response.messages).toEqual([{ role: "assistant", content: [{ type: "text", text: "Исправленный ответ" }] }]);
+  });
+
+  it("checks the corrected answer too and sends it back with its own text while the application refuses it", async () => {
+    const provider = model(
+      async () => ({ stream: streamOf(textParts("не糊ню и 距离")) }),
+      async () => ({ stream: streamOf(textParts("не糊ню")) }),
+      async () => ({ stream: streamOf(textParts("не дурю")) }),
+    );
+    const seen: string[] = [];
+
+    const response = await callStepModel(call(provider, {
+      checkAnswer: async (text) => text.includes("糊") ? `notice: ${text}` : undefined,
+      onTextDelta: (text) => seen.push(text),
+    }), NO_WAIT);
+
+    expect(response.text).toBe("не дурю");
+    expect(seen).toEqual(["не糊ню и 距离", "", "не糊ню", "", "не дурю"]);
+    expect(provider.doStreamCalls).toHaveLength(3);
+    // The first refused text is left out: the model must not copy its slips again.
+    expect(provider.doStreamCalls[2]!.prompt).toEqual([
+      ...provider.doStreamCalls[0]!.prompt,
+      { role: "assistant", content: [{ type: "text", text: "не糊ню" }] },
+      { role: "user", content: [{ type: "text", text: "notice: не糊ню" }] },
+    ]);
+  });
+
+  it("keeps the corrected answer, not the first one, when its next correction fails", async () => {
+    const provider = model(
+      async () => ({ stream: streamOf(textParts("первый")) }),
+      async () => ({ stream: streamOf(textParts("второй")) }),
+      async () => ({ stream: streamOf(textParts("")) }),
+    );
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const response = await callStepModel(call(provider, { checkAnswer: async () => "notice" }), NO_WAIT);
+
+    expect(response.text).toBe("второй");
+    expect(logged.mock.calls.map(([line]) => String(line)).join("\n")).toContain("AGENT_ANSWER_CHECK_CORRECTION_FAILED");
+    logged.mockRestore();
   });
 
   it("keeps the refused answer when its correction fails", async () => {

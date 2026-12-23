@@ -125,10 +125,10 @@ async function releaseRunner(turnId: string) {
     }));
   });
 
-  it("sends a final answer back to the model once per turn, even when it calls tools in between", async () => {
+  it("sends a final answer back to the model at most twice per turn, tool calls in between included", async () => {
     const sessionId = await newTestSession();
     const echo = defineTool({ description: "echo", inputSchema: z.object({}), async execute() { return "ok"; } });
-    const checkFinalAnswer = vi.fn(async () => "download the picture first");
+    const checkFinalAnswer = vi.fn(async ({ timesReturned }: { readonly timesReturned: number }) => `returned ${timesReturned} times before`);
     const turn = await startMessageTurn(sessionId, "пришли картинку");
     const checks: Array<string | undefined> = [];
     let calls = 0;
@@ -137,15 +137,17 @@ async function releaseRunner(turnId: string) {
       agent: testAgent({ echo }, { checkFinalAnswer }),
       callModel: async (call) => {
         calls += 1;
-        checks.push(call.checkAnswer === undefined ? undefined : await call.checkAnswer("![](https://example.com/a.jpg)"));
-        return calls === 1 ? toolCalls([{ id: "call-1", input: {}, name: "echo" }]) : reply("Готово.");
+        checks.push(await call.checkAnswer!("![](https://example.com/a.jpg)"));
+        if (calls === 1) return toolCalls([{ id: "call-1", input: {}, name: "echo" }]);
+        checks.push(await call.checkAnswer!("![](https://example.com/a.jpg)"));
+        return reply("Готово.");
       },
       observer: recordingObserver().observer,
     }), turn.id, RUN);
 
-    // The second final answer is not checked again: what still cannot go is shown to the person.
-    expect(checks).toEqual(["download the picture first", undefined]);
-    expect(checkFinalAnswer).toHaveBeenCalledOnce();
+    // The third answer goes out as it is: the check is not even asked.
+    expect(checks).toEqual(["returned 0 times before", "returned 1 times before", undefined]);
+    expect(checkFinalAnswer).toHaveBeenCalledTimes(2);
   });
 
   it("goes on from the same step once the model is back, without running the earlier tools again", async () => {

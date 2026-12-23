@@ -5,6 +5,7 @@
  * - A delegated child answers its parent, and a turn of another channel answers no chat: their file
  *   paths are text, never checked or resolved.
  * - Foreign letters in Russian text send a group's answer back; in a private chat it goes out as it is.
+ * - A corrected answer goes back only over foreign letters left inside a Russian word.
  */
 import { describe, expect, it, vi } from "vitest";
 
@@ -23,7 +24,7 @@ describe("answer file check scope", () => {
   it("does not check the answer of a delegated child", async () => {
     const parent = { callId: "call-1", sessionId: "parent-session", turnId: "parent-turn" };
 
-    expect(await checkTelegramAnswer({ channel: { kind: "telegram" }, session: { ...session, parent } as never, text })).toBeUndefined();
+    expect(await checkTelegramAnswer({ channel: { kind: "telegram" }, session: { ...session, parent } as never, text, timesReturned: 0 })).toBeUndefined();
     expect(resolve).not.toHaveBeenCalled();
   });
 
@@ -32,6 +33,7 @@ describe("answer file check scope", () => {
       channel: { kind: "telegram" },
       session: session as never,
       text: "Созвон <tg-time at=\"2026-11-07T19:00\" format=\"wt\">суббота</tg-time>.",
+      timesReturned: 0,
     });
 
     expect(notice).toContain("some Telegram tags in it are wrong");
@@ -44,18 +46,20 @@ describe("answer file check scope", () => {
       channel: { kind: "telegram" },
       session: session as never,
       text: "Бот.\n\n<tg-button-row><tg-button type=\"url\" url=\"https://t.me/somebot?start=x\">🤖 Бот</tg-button></tg-button-row>",
+      timesReturned: 0,
     });
 
     expect(notice).toContain("Your answer was not delivered: its buttons cannot go out.");
     expect(notice).toContain("Telegram");
   });
 
-  it("names every problem of the answer at once: its one return to the model must fix them all", async () => {
+  it("names every problem of the answer at once: only its first return to the model names them all", async () => {
     const notice = await checkTelegramAnswer({
       channel: { kind: "telegram" },
       session: session as never,
       text: "Созвон <tg-time at=\"2026-11-07T19:00\" format=\"wt\">сб</tg-time>.\n\n" +
         "<tg-button-row><tg-button type=\"copy_text\" text=\"нигде\">📋 Код</tg-button></tg-button-row>",
+      timesReturned: 0,
     });
 
     expect(notice).toContain("Telegram tags");
@@ -68,9 +72,39 @@ describe("answer file check scope", () => {
       channel: { kind: "telegram" },
       session: { ...session, auth: { current: { attributes: { telegramChatType } } } } as never,
       text: "Есть уютный restaurанный дворик.",
+      timesReturned: 0,
     });
     if (checked) expect(notice).toContain("[restaurанный]");
     else expect(notice).toBeUndefined();
+  });
+
+  it.each([
+    ["foreign letters inside a Russian word", "supergroup", "да не糊ню я тебя", "[не糊ню]"],
+    ["Latin letters inside a Russian word", "group", "это заintroductory часть", "[заintroductory]"],
+    ["a foreign word by itself", "supergroup", "Спасибо по-китайски 谢谢, читается «сесе».", undefined],
+    ["a file that cannot go", "supergroup", text, undefined],
+    ["a private chat", "private", "да не糊ню я тебя", undefined],
+  ])("checks a corrected answer again: %s", async (_name, telegramChatType, corrected, expected) => {
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const notice = await checkTelegramAnswer({
+      channel: { kind: "telegram" },
+      session: { ...session, auth: { current: { attributes: { telegramChatType } } } } as never,
+      text: corrected,
+      timesReturned: 1,
+    });
+    if (expected === undefined) expect(notice).toBeUndefined();
+    else expect(notice).toContain(expected);
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it("does not return a private question's answer a second time", async () => {
+    const answer = {
+      channel: { kind: "private-question" },
+      session: { ...session, auth: { current: { attributes: { telegramChatType: "supergroup" } } } } as never,
+      text: "не糊ню <tg-time at=\"2026-11-07T19:00\" format=\"wt\">сб</tg-time>",
+    };
+    expect(await checkTelegramAnswer({ ...answer, timesReturned: 0 } as never)).toContain("Telegram tags");
+    expect(await checkTelegramAnswer({ ...answer, timesReturned: 1 } as never)).toBeUndefined();
   });
 
   it("leaves a deliberate silence in a group alone", async () => {
@@ -78,11 +112,12 @@ describe("answer file check scope", () => {
       channel: { kind: "telegram" },
       session: { ...session, auth: { current: { attributes: { telegramChatType: "supergroup" } } } } as never,
       text: "Ничего нового 所以 жду.\n<empty-delivery/>",
+      timesReturned: 0,
     })).toBeUndefined();
   });
 
   it("does not check the answer of a turn that answers no Telegram chat", async () => {
-    expect(await checkTelegramAnswer({ channel: { kind: "subagent" }, session: session as never, text })).toBeUndefined();
+    expect(await checkTelegramAnswer({ channel: { kind: "subagent" }, session: session as never, text, timesReturned: 0 })).toBeUndefined();
     expect(resolve).not.toHaveBeenCalled();
   });
 });
