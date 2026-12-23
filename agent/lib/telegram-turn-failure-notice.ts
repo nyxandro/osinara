@@ -7,14 +7,16 @@
  * Before this, a person whose turn failed — six of nine failures in thirty days were the model being out of
  * reach — got nothing, while the owner got a failure notice. The notice goes only for a turn a person's
  * Telegram message started: a scenario, a wake-up and a background task's event have their own ends, and a
- * turn closed for lost access must not speak. The owner's own private chat gets none either: the owner's
- * failure notice already says it there — except after a failure that ends the conversation, which that
- * notice does not say: the next message starts a new one (#615). It travels as the turn's final message,
- * through the outbox, so a replayed failure never sends it twice and a turn whose answer had started going
- * gets none.
+ * turn closed for lost access must not speak. An open group, where strangers read, hears nothing of a
+ * failure: the owner's private failure notice is all there is (the owner's decision, 23.12.2026). The owner's
+ * own private chat gets none either: the owner's failure notice already says it there — except after a failure
+ * that ends the conversation, which that notice does not say: the next message starts a new one (#615). It
+ * travels as the turn's final message, through the outbox, so a replayed failure never sends it twice and a
+ * turn whose answer had started going gets none.
  */
 import type { TelegramEventContext, TelegramTurnContext } from "../runtime/telegram/channel-types.js";
 
+import { isOpenGroupChat } from "./open-group.js";
 import { failureEndsConversation } from "./sessions/session-policy.js";
 import { deliverTelegramFinalOutput } from "./telegram-final-delivery.js";
 import { telegramFinalDeliveryRepository } from "./telegram-final-delivery-repository.js";
@@ -38,7 +40,8 @@ function noticeText(code: string, actedBeforeFailure: boolean): string {
   return `Не получилось ответить на это сообщение: сбой на моей стороне. ${next} Код: ${code}`;
 }
 
-function wanted(ctx: TelegramTurnContext, code: string): boolean {
+function wanted(ctx: TelegramTurnContext, telegramChatId: string, code: string): boolean {
+  if (isOpenGroupChat(ctx.session.auth, telegramChatId)) return false;
   const attributes = ctx.session.auth.current?.attributes;
   if (typeof attributes?.osinaraTelegramUpdateId !== "string" || code === ACCESS_REVOKED) return false;
   return failureEndsConversation(code) || !(attributes.role === "owner" && attributes.telegramChatType === "private");
@@ -50,7 +53,7 @@ export async function noticeFailedTurn(input: {
   readonly code: string;
   readonly ctx: TelegramTurnContext;
 }): Promise<void> {
-  if (!wanted(input.ctx, input.code)) return;
+  if (!wanted(input.ctx, input.channel.telegram.chatId, input.code)) return;
   try {
     // A turn whose own answer began going out (and failed on the way) gets no second message.
     if (await telegramFinalDeliveryRepository.hasDelivery(input.ctx.session.id, input.ctx.session.turn.id)) return;

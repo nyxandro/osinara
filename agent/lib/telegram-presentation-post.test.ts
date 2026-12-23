@@ -43,6 +43,15 @@ describe("presented chunk delivery", () => {
     logged.mockRestore();
   });
 
+  it("names a refused file without its code in an open group", async () => {
+    postRich.mockRejectedValueOnce(refusal).mockResolvedValueOnce({ chatType: "supergroup", messageId: "78" });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await postTelegramPresentationChunk({ format: "rich", media: [photo], openGroup: true, text }, channel);
+
+    expect(postRich.mock.calls[1]![0]).toBe("Рецепт\n\n⚠️ Не удалось приложить «обложка.jpg»: Telegram не принял файл\n\nШаги.");
+  });
+
   it("does not resend a message whose delivery is unknown", async () => {
     const lost = new AppError("AGENT_TELEGRAM_RICH_MESSAGE_DELIVERY_AMBIGUOUS", "lost");
     postRich.mockRejectedValueOnce(lost);

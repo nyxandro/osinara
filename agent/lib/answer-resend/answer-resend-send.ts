@@ -62,7 +62,7 @@ export function createAnswerResender(dependencies: ResenderDependencies) {
         applicationSessionId: sessionId,
         channel: dependencies.channelFor(plan),
         deliveryTurnId,
-        keepForResend: false,
+        onBrokenSend: "fail",
         plan,
         replyButtons,
       });

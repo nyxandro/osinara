@@ -15,6 +15,18 @@ import { previewAnswerText } from "./answer-draft-preview.js";
 
 describe("previewAnswerText", () => {
   it.each([
+    ["written whole", "Готово.\n\n<telegram-reaction>👌</telegram-reaction>"],
+    ["still being written", "Готово.\n\n<telegram-reaction>👌</telegr"],
+  ])("keeps the text on screen when a reaction after it is %s", (_case, text) => {
+    expect(previewAnswerText(text)).toBe("Готово.");
+  });
+
+  it("does not freeze on an answer that explains the reaction block", () => {
+    const text = "Реакцию я ставлю блоком `<telegram-reaction>`, его видит только код.";
+    expect(previewAnswerText(text)).toBe(text);
+  });
+
+  it.each([
     ["a reaction", "<telegram-reaction>❤️</telegram-reaction>"],
     ["the start of a reaction", "<telegr"],
     ["a silence", "<empty-delivery/>"],

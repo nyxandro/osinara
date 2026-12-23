@@ -2,8 +2,8 @@
  * Telegram delivery policy for completed model messages.
  *
  * Exports:
- * - `CompletedTelegramOutput`: final message (a reply or a standalone message), silent reaction,
- *   deliberate silence, or interim progress decision.
+ * - `CompletedTelegramOutput`: final message (a reply or a standalone message, possibly with a reaction
+ *   beside it), silent reaction, deliberate silence, or interim progress decision.
  * - `completedTelegramOutput`: validates model output before Telegram delivery.
  * - `telegramOutputWithoutMemoryDirective`: the same decision, taken on text the memory-usage
  *   line has already been removed from, plus what that line named.
@@ -11,7 +11,10 @@
  * The memory-usage line is transport syntax and the model writes it on every step that produces
  * text — the progress note before a tool call and the message carrying a reaction directive
  * included. It is removed here, ahead of the decision, so no branch can deliver it and so a
- * reaction is still recognized as the whole message it has to be.
+ * reaction written with nothing but that line is still recognized as the whole answer.
+ *
+ * The model is told to choose between a text and a reaction. When it writes both, both go: a finished
+ * answer is never thrown away over a service line beside it.
  *
  * Reply buttons are written in the text as Telegram's button markup. They leave a final answer as
  * its buttons, or as the reason they were refused, so the delivery can attach or report them; an
@@ -29,22 +32,24 @@ import {
 import { readReplyButtonMarkup, type ReplyButtonMarkupReading } from "./reply-buttons/reply-button-markup.js";
 import { stripTelegramAsideDirectives } from "./telegram-authored-split.js";
 import { readTelegramStandaloneDirective } from "./telegram-standalone-directive.js";
-import {
-  isTelegramMessageReactionEmoji,
-  type TelegramMessageReactionEmoji,
-} from "./telegram-message-reaction.js";
+import type { TelegramMessageReactionEmoji } from "./telegram-message-reaction.js";
+import { readTelegramReactionDirective, TELEGRAM_REACTION_TAG } from "./telegram-reaction-directive.js";
 
 const TOOL_CALLS_FINISH_REASON = "tool-calls";
-const TELEGRAM_REACTION_DIRECTIVE_PATTERN =
-  /^<telegram-reaction>(?<emoji>[^<]*)<\/telegram-reaction>$/u;
-const TELEGRAM_REACTION_DIRECTIVE_FRAGMENT = "telegram-reaction";
 
 /** Button markup found in the text: present only when the model wrote some. */
 export type CompletedReplyButtons = Pick<ReplyButtonMarkupReading, "error" | "rows">;
 
 export type CompletedTelegramOutput =
   | { emoji: TelegramMessageReactionEmoji; kind: "reaction" }
-  | { kind: "message"; message: string; replyButtons?: CompletedReplyButtons; standalone: boolean }
+  | {
+    kind: "message";
+    message: string;
+    /** Set on the person's message once the text is delivered. */
+    reaction?: TelegramMessageReactionEmoji;
+    replyButtons?: CompletedReplyButtons;
+    standalone: boolean;
+  }
   | { kind: "progress"; message: string; replyButtons?: CompletedReplyButtons }
   | { kind: "silence" };
 
@@ -76,7 +81,7 @@ export function completedTelegramOutput(data: {
     // Transport directives belong to the final answer; interim noise is dropped, never delivered.
     if (
       !progress ||
-      progress.includes(TELEGRAM_REACTION_DIRECTIVE_FRAGMENT) ||
+      progress.includes(TELEGRAM_REACTION_TAG) ||
       containsEmptyDeliveryMarker(progress)
     ) {
       return null;
@@ -84,26 +89,27 @@ export function completedTelegramOutput(data: {
     return { kind: "progress", message: progress, ...(replyButtons === undefined ? {} : { replyButtons }) };
   }
 
-  // The reply choice and the buttons are removed first, so a reaction is still recognized as the
-  // whole message.
-  const standaloneReading = readTelegramStandaloneDirective(message);
-  const { markdown: answer, replyButtons } = withoutReplyButtons(standaloneReading.markdown);
-  const standalone = standaloneReading.standalone;
-
-  // Reaction is a terminal transport directive and can never be mixed with user-visible text.
-  const reaction = TELEGRAM_REACTION_DIRECTIVE_PATTERN.exec(answer)?.groups?.emoji;
-  if (reaction !== undefined && isTelegramMessageReactionEmoji(reaction)) {
-    return { emoji: reaction, kind: "reaction" };
-  }
-  if (answer.includes(TELEGRAM_REACTION_DIRECTIVE_FRAGMENT)) {
+  // Each service line is removed in turn, so a reaction beside any of them is still the whole answer.
+  const { markdown: withButtons, standalone } = readTelegramStandaloneDirective(message);
+  const { markdown: withReaction, replyButtons } = withoutReplyButtons(withButtons);
+  const { emoji, found, markdown: answer } = readTelegramReactionDirective(withReaction);
+  // An answer made of transport directives alone has no visible content to deliver.
+  if (!stripTelegramAsideDirectives(answer)) {
+    if (emoji !== null) return { emoji, kind: "reaction" };
+    if (!found) return null;
     throw new AppError(
       "AGENT_TELEGRAM_REACTION_DIRECTIVE_INVALID",
       "Не удалось выбрать безопасную реакцию на сообщение",
     );
   }
-  // An answer made of transport directives alone has no visible content to deliver.
-  if (!stripTelegramAsideDirectives(answer)) return null;
-  return { kind: "message", message: answer, ...(replyButtons === undefined ? {} : { replyButtons }), standalone };
+  if (found && emoji === null) console.warn(JSON.stringify({ code: "AGENT_TELEGRAM_REACTION_IGNORED" }));
+  return {
+    kind: "message",
+    message: answer,
+    ...(emoji === null ? {} : { reaction: emoji }),
+    ...(replyButtons === undefined ? {} : { replyButtons }),
+    standalone,
+  };
 }
 
 export function telegramOutputWithoutMemoryDirective(data: {
