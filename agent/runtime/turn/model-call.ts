@@ -18,9 +18,10 @@
  *   call up to three attempts with exponential backoff. No side effect can repeat: tools run later.
  *   After them a patient turn waits for the model as in an outage; any other turn fails.
  * - An empty answer, or one whose output limit went on reasoning before any word, is reissued once
- *   with its notice appended to that request only. A call earns one reissue, whichever it was.
- * - A final answer the application's check refuses (`checkAnswer`) is that reissue too: the model
- *   gets its own answer and the notice, and may call tools before answering again.
+ *   with its notice appended to that request only. The answer to it is not checked by `checkAnswer`.
+ * - A final answer the application's check refuses (`checkAnswer`) goes back as well: the model
+ *   gets its own answer and the notice, and may call tools before answering again. The corrected
+ *   answer is checked as well; the check itself bounds how often an answer goes back.
  * On the Anthropic protocol every attempt carries prompt-cache breakpoints (`prompt-cache.ts`).
  *
  * The runtime owns both inactivity windows over the parts it reads, so the first window also covers
@@ -62,7 +63,8 @@ export interface StepModelCall {
   readonly abortSignal: AbortSignal;
   /**
    * The application's check of a final answer (a step without tool calls). A returned notice sends
-   * the answer back to the model once, with that notice; `undefined` accepts it.
+   * the answer back to the model with that notice, and what the model writes is checked again;
+   * `undefined` accepts it. The check must accept at some point: nothing else ends the corrections.
    */
   readonly checkAnswer?: (text: string) => Promise<string | undefined>;
   readonly inactivity: { readonly firstOutputMs: number; readonly gapMs: number };
@@ -227,28 +229,45 @@ function reissueNotice(error: unknown): string | undefined {
 }
 
 /**
- * A final answer the application refuses goes back to the model once, with its own text and the
- * notice. A failed correction keeps the refused answer: it is still an answer, and the application
- * shows the person what it could not deliver. A cancellation is never turned into an answer.
+ * A final answer the application refuses goes back to the model with its own text and the notice,
+ * until the check accepts one. Each time only the latest text goes back: the model must not copy a
+ * slip it has already corrected. A failed correction keeps the refused answer: it is still an
+ * answer, and the application shows the person what it could not deliver. A cancellation is never
+ * turned into an answer.
  */
-async function checkedAnswer(input: StepModelCall, response: StepModelResponse, timing: ModelCallTiming): Promise<StepModelResponse> {
-  if (input.checkAnswer === undefined || response.toolCalls.length > 0 || response.text.trim().length === 0) return response;
-  let notice: string | undefined;
+async function checkedAnswer(input: StepModelCall, answer: StepModelResponse, timing: ModelCallTiming): Promise<StepModelResponse> {
+  let response = answer;
+  for (;;) {
+    const notice = await answerNotice(input, response);
+    if (notice === undefined) return response;
+    showText(input, "", { reported: false });
+    const corrected = await correctedAnswer(input, response, notice, timing);
+    if (corrected === null) return response;
+    response = corrected;
+  }
+}
+
+async function answerNotice(input: StepModelCall, response: StepModelResponse): Promise<string | undefined> {
+  if (input.checkAnswer === undefined || response.toolCalls.length > 0 || response.text.trim().length === 0) return undefined;
   try {
-    notice = await input.checkAnswer(response.text);
+    return await input.checkAnswer(response.text);
   } catch (error) {
     // The model has answered; a failing check (its storage, say) must not read as a model outage.
     throw new AppError("AGENT_ANSWER_CHECK_FAILED", "Не удалось проверить файлы ответа. Попробуйте отправить запрос ещё раз", { cause: error });
   }
-  if (notice === undefined) return response;
-  showText(input, "", { reported: false });
+}
+
+/** What the model wrote in place of a refused answer, or `null` when it could not. */
+async function correctedAnswer(
+  input: StepModelCall, refused: StepModelResponse, notice: string, timing: ModelCallTiming,
+): Promise<StepModelResponse | null> {
   const patience = input.outagePatience;
   // The refused answer is ready: it does not lie for an hour because the model went away before correcting it.
   const correction: StepModelCall = { ...input, outagePatience: {
     ...patience, outlastsBrokenAnswers: false, until: (startedAt) => Math.min(patience.until(startedAt), startedAt + CORRECTION_WAIT_MS),
   } };
   try {
-    return await callWithRetries(correction, [{ role: "assistant", content: response.text }, { role: "user", content: notice }], timing);
+    return await callWithRetries(correction, [{ role: "assistant", content: refused.text }, { role: "user", content: notice }], timing);
   } catch (error) {
     if (error instanceof TurnCancelledError) throw error;
     console.error(JSON.stringify({
@@ -256,7 +275,7 @@ async function checkedAnswer(input: StepModelCall, response: StepModelResponse, 
       errorCode: error instanceof AppError ? error.code : null,
       errorName: error instanceof Error ? error.name : "UnknownError",
     }));
-    return response;
+    return null;
   }
 }
 
