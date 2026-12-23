@@ -28,7 +28,8 @@ export interface TelegramHandle {
   readonly conversationId: string | undefined;
   readonly messageThreadId: number | undefined;
 
-  request(method: string, body?: JsonObject): Promise<TelegramApiResponse>;
+  /** The transport sets no deadline of its own; `signal` ends a call that takes too long. */
+  request(method: string, body?: JsonObject, options?: { readonly signal?: AbortSignal }): Promise<TelegramApiResponse>;
   /** Same as `sendMessage`: text over the 4096-character cap goes out as several messages. */
   post(message: string | TelegramMessageBody): Promise<TelegramMessageResult>;
   sendMessage(message: string | TelegramMessageBody): Promise<TelegramMessageResult>;

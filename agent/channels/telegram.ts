@@ -14,6 +14,7 @@
  * - Completed ordinary/Rich Message or silent reaction delivery without speculative chat drafts.
  * - Interim progress notices delivered at most once per assistant step of an interactive turn.
  * - Scheduled final delivery bound to its owner-approved Telegram chat and forum topic.
+ * - An open group never hears of the bot's own failure: neither a notice nor a resend button.
  * - Verified group replies anchored to the triggering member message, unless the model marked the
  *   answer as a standalone message.
  * - Successfully delivered final group output persisted as one logical timeline entry.
@@ -32,7 +33,6 @@ import { deliverTelegramTurnAnswer, telegramAnswerPlan } from "../lib/telegram-a
 import { prepareTelegramTurn } from "../lib/telegram-turn-preparation.js";
 import { answerDrafts, startAnswerDraft } from "../lib/telegram-answer-draft/answer-draft-turns.js";
 import { reportUndeliveredReplyButtons, turnReplyButtons } from "../lib/reply-buttons/reply-button-delivery.js";
-import { REPLY_BUTTON_MESSAGE_ATTRIBUTE } from "../lib/reply-buttons/reply-button-contract.js";
 import { dismissReplyButtonsOnMessage } from "../lib/reply-buttons/reply-button-dismissal.js";
 import { handleReplyButtonPress } from "../lib/reply-buttons/reply-button-press.js";
 import { replyButtonsOnArrival } from "../lib/reply-buttons/reply-button-arrival.js";
@@ -57,8 +57,8 @@ import {
   scheduledTelegramTargetMatches,
 } from "../lib/agent-schedules/scheduled-telegram-target.js";
 import { recordTelegramFailure } from "../lib/operational-incidents/telegram-failure.js";
-import { AppError } from "../lib/app-error.js";
-import { setTelegramMessageReaction } from "../lib/telegram-message-reaction.js";
+import { isOpenGroupChat } from "../lib/open-group.js";
+import { setTelegramTurnReaction } from "../lib/telegram-turn-reaction.js";
 import {
   releaseMemoryTurnSources,
   releaseResumedMemoryTurnSources,
@@ -163,23 +163,8 @@ export const telegramTurnEvents: TelegramTurnEvents = {
     }
     const currentAttributes = ctx.session.auth.current?.attributes;
     const scheduledDelivery = scheduledDeliveryMetadata(ctx);
-    if (output.kind === "reaction" && isConversationWakeupTurn(ctx)) {
-      // A wake-up answers no message, so a reaction has nothing to attach to and is not sent.
-      logTelegramSilentTurn({ auth: ctx.session.auth.current, agentSessionId: ctx.session.id, agentTurnId: ctx.session.turn.id });
-      return;
-    }
     if (output.kind === "reaction") {
-      // A tapped reply button stands for a message Telegram never saw: the reaction goes to the
-      // message whose button was tapped.
-      const tappedUnder = currentAttributes?.[REPLY_BUTTON_MESSAGE_ATTRIBUTE];
-      const telegramMessageId = typeof tappedUnder === "string" ? tappedUnder : currentAttributes?.telegramMessageId;
-      if (isScheduledSession(ctx) || typeof telegramMessageId !== "string") {
-        throw new AppError(
-          "AGENT_TELEGRAM_REACTION_TARGET_MISSING",
-          "Не удалось определить сообщение для реакции. Отправьте обращение ещё раз",
-        );
-      }
-      await setTelegramMessageReaction(channel.telegram, telegramMessageId, output.emoji);
+      await setTelegramTurnReaction({ besideText: false, channel, ctx, emoji: output.emoji });
       return;
     }
     const message = output.message;
@@ -222,12 +207,17 @@ export const telegramTurnEvents: TelegramTurnEvents = {
       found: output.replyButtons,
       telegramChatId: channel.telegram.chatId,
     });
-    await deliverTelegramTurnAnswer({
+    const outcome = await deliverTelegramTurnAnswer({
       channel,
+      openGroup: isOpenGroupChat(ctx.session.auth, channel.telegram.chatId),
       plan,
       registerRoutes: async (messageIds) => await registerTelegramDeliveredMessageRoutes(channel, ctx, messageIds),
       replyButtons,
     });
+    // The text matters more, so it goes first; the reaction can no longer fail the turn.
+    if (output.reaction !== undefined && outcome.status === "delivered") {
+      await setTelegramTurnReaction({ besideText: true, channel, ctx, emoji: output.reaction });
+    }
   },
   async "turn.failed"(data, channel, ctx) {
     // Before the failure notice, so no draft lands after it.

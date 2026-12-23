@@ -321,7 +321,7 @@ export function createTelegramMessageHandler(repositories: TelegramMessageReposi
     if (group) {
       const policyNotice = await repositories.profilePolicies.claimPendingGroupNotice(group.groupId);
       if (policyNotice) {
-        await ctx.telegram.sendMessage(`AGENT_PROFILE_PROJECTION_POLICY_NOTICE: ${policyNotice.text}`);
+        await ctx.telegram.sendMessage(policyNotice.text);
         await repositories.profilePolicies.markGroupNoticePresented({
           deliveryToken: policyNotice.deliveryToken,
           noticeRef: policyNotice.noticeRef,

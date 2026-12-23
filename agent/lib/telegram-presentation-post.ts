@@ -22,7 +22,10 @@ import {
 } from "./telegram-rich-messages.js";
 
 export async function postTelegramPresentationChunk(
-  chunk: Pick<TelegramFinalPresentationChunk, "format" | "text"> & { readonly media?: readonly TelegramRichMediaUpload[] },
+  chunk: Pick<TelegramFinalPresentationChunk, "format" | "text"> & {
+    readonly media?: readonly TelegramRichMediaUpload[];
+    readonly openGroup?: true;
+  },
   channel: TelegramEventContext,
   replyParameters?: TelegramReplyParameters,
 ): Promise<SentTelegramMessage> {
@@ -37,9 +40,10 @@ export async function postTelegramPresentationChunk(
   } catch (error) {
     if (media.length === 0 || !isTelegramRichMessageRefusal(error)) throw error;
     // Refused for good means not delivered: the same words go once more, each file replaced by a
-    // line saying it could not go. A failure whose outcome is unknown is never resent.
+    // line saying it could not go. A failure whose outcome is unknown is not resent here: whether to
+    // risk a double is decided by the chat (`telegram-answer-delivery.ts`).
     console.error(JSON.stringify({ code: "AGENT_ANSWER_FILES_REFUSED", files: media.length }));
-    const sent = await postTelegramRichMessageChunk(withRefusedFiles(chunk.text, media), channel.telegram, channel.state, replyParameters, []);
+    const sent = await postTelegramRichMessageChunk(withRefusedFiles(chunk.text, media, chunk.openGroup), channel.telegram, channel.state, replyParameters, []);
     return { ...sent, refusedFiles: media };
   }
 }

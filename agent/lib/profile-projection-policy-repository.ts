@@ -4,6 +4,11 @@
  * Exports:
  * - `ExternalProfileProjectionPolicy`: opaque owner-facing policy status.
  * - `profileProjectionPolicyRepository`: replay-safe policy and durable notice-delivery lifecycle.
+ *
+ * Key construct:
+ * - A group is told only what its owner changed. The state every new group starts in, switched off, is
+ *   the database's own first version of the policy: it takes nothing from anyone, and an open group has no
+ *   use for a service message about it.
  */
 import type { PoolClient } from "pg";
 
@@ -12,6 +17,9 @@ import { database } from "./database.js";
 import type { MemoryAuthorization } from "./memory-context.js";
 import { PROFILE_PROJECTION_NOTICE_LEASE_MILLISECONDS } from "./memory-config.js";
 import { memoryOperationHash } from "./memory-record.js";
+
+// The database gives every external group this version, switched off, when the group is registered.
+const INITIAL_POLICY_VERSION = 1;
 
 export interface ExternalProfileProjectionPolicy {
   enabled: boolean;
@@ -109,11 +117,11 @@ export const profileProjectionPolicyRepository = {
              delivery_started_at = now(), delivery_error_code = NULL
          WHERE notice.id = (
            SELECT pending.id FROM external_profile_projection_notices AS pending
-           WHERE pending.group_id = $1 AND pending.delivery_status = 'pending'
+           WHERE pending.group_id = $1 AND pending.delivery_status = 'pending' AND pending.policy_version > $2
            ORDER BY pending.policy_version LIMIT 1 FOR UPDATE SKIP LOCKED
          )
          RETURNING notice.delivery_token::text, notice.notice_ref, notice.notice_text`,
-        [groupId],
+        [groupId, INITIAL_POLICY_VERSION],
       );
       await client.query("COMMIT");
       const row = result.rows[0];
@@ -200,13 +208,13 @@ export const profileProjectionPolicyRepository = {
         policy_version: number;
       }>(
         `SELECT policy.group_id, policy.enabled, policy.policy_version, conversation.label,
-                coalesce(notice.delivery_status = 'presented', false) AS notice_presented
+                (policy.policy_version = $3 OR coalesce(notice.delivery_status = 'presented', false)) AS notice_presented
          FROM external_profile_projection_policies AS policy
          JOIN application_conversations AS conversation ON conversation.telegram_group_id = policy.group_id
          LEFT JOIN external_profile_projection_notices AS notice
            ON notice.group_id = policy.group_id AND notice.policy_version = policy.policy_version
          WHERE policy.family_id = $1 AND policy.group_ref = $2 FOR UPDATE OF policy`,
-        [auth.familyId, input.groupRef],
+        [auth.familyId, input.groupRef, INITIAL_POLICY_VERSION],
       );
       const policy = selected.rows[0];
       if (!policy) {

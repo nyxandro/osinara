@@ -138,7 +138,7 @@ export async function prepareReminderFiles(job: ClaimedReminder, markdown: strin
       errorCode: isAppError(error) ? error.code : null,
       reminderId: job.id,
     }));
-    return unreadAnswerFiles(markdown);
+    return unreadAnswerFiles(markdown, job.scope === "group");
   }
   if (prepared.problems.length > 0) {
     // Checked when the reminder was written; the person now sees a line in place of each.

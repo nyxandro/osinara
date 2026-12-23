@@ -283,6 +283,21 @@ describe("mode block resolution", () => {
     expect(markdown).toContain("# Current mode: private chat");
   });
 
+  it("ends the turn in silence when the mode of a group is unknown: strangers may read it", async () => {
+    const resolve = createModeBlockResolver({
+      loadGuest: vi.fn().mockResolvedValue(null), loadCapabilities: vi.fn(), loadReactionPolicy: reactionPolicy,
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const markdown = await resolve(context({
+      current: { attributes: { groupType: "external", telegramChatId: "-1009", telegramChatType: "supergroup" }, authenticator: "telegram", principalId: "telegram:303", principalType: "user" },
+      initiator: null,
+    }));
+    logged.mockRestore();
+
+    expect(markdown).toContain("<empty-delivery/>");
+    expect(markdown).not.toContain("AGENT_");
+  });
+
   it("returns an explicit fail-closed block instead of throwing on invalid auth", async () => {
     const resolve = createModeBlockResolver({
       loadGuest: vi.fn().mockResolvedValue(null),

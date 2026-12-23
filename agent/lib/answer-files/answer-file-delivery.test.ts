@@ -156,6 +156,22 @@ describe("an answer with files", () => {
     ].join("\n\n"));
   });
 
+  it("names no error code in an open group, where strangers read, and keeps it for the log", async () => {
+    const prepared = await prepareAnswerFiles({
+      auth: () => ({ familyId: "family-1", groupId: "group-9", groupType: "external", role: "external", telegramChatType: "supergroup", userId: null }),
+      markdown: "Вот файл:\n\n![](/workspace/group/gone.jpg)\n\n![](/workspace/group/ok.pdf)",
+      resolver: resolverOf({ "gone.jpg": "not_found", "ok.pdf": file("ok.pdf", "document") }),
+      turnId: "turn-1",
+    });
+
+    const chunks = presentTelegramAnswer(prepared, { replyButtons: false });
+    expect(chunks[0]!.text).toContain("⚠️ Не удалось приложить «gone.jpg»: файл не найден\n");
+    expect(chunks[0]!.text).not.toContain("AGENT_");
+    // Telegram may still refuse the file that went: the chunk says that its reason goes without a code too.
+    expect(chunks[0]!.openGroup).toBe(true);
+    expect(prepared.problems).toEqual([{ code: "AGENT_ANSWER_FILE_NOT_FOUND", path: "/workspace/group/gone.jpg" }]);
+  });
+
   it("says why on every place when the answer cannot be a rich message", async () => {
     const wide = `${Array.from({ length: 21 }, (_, index) => `к${index}`).join(" | ")}\n${Array(21).fill("---").join(" | ")}`;
     const { chunks } = await present(`${wide}\n\n![](/workspace/personal/a.pdf)`, { "a.pdf": file("a.pdf", "document") });

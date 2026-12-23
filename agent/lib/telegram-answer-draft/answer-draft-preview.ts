@@ -10,8 +10,8 @@
  *   reply choice, the memory line and the split into messages are read by the same functions, and
  *   the text by the same filter (`formatTelegramRichMessages`), so no link opens in it that would
  *   not open in the answer.
- * - What only the backend reads never shows, even half-written: a reaction or a silence shows
- *   nothing, the buttons and an unfinished tag, link, file or line at the end are cut until written.
+ * - What only the backend reads never shows, even half-written: a silence shows nothing, a reaction, the
+ *   buttons and an unfinished tag, link, file or line at the end are cut until written.
  * - A draft cannot carry a new file, so a file shows as a line with its caption.
  * - Reasoning is cut too, finished or not. The current hub sends it apart from the text (checked on
  *   04.11.2026), but in July 2026 a model wrote it into the text and the stream showed it.
@@ -21,10 +21,14 @@ import { posix } from "node:path";
 import { EMPTY_DELIVERY_MARKER } from "../../runtime/turn/step-history.js";
 import { readMemoryUsageDirective } from "../memory-usage-directive.js";
 import { splitTelegramAuthoredParts } from "../telegram-authored-split.js";
+import { readTelegramReactionDirective, TELEGRAM_REACTION_TAG } from "../telegram-reaction-directive.js";
 import { formatTelegramRichMessages } from "../telegram-rich-markdown.js";
 import { readTelegramStandaloneDirective, TELEGRAM_STANDALONE_DIRECTIVE } from "../telegram-standalone-directive.js";
 
-const REACTION_TAG = "<telegram-reaction";
+const REACTION_TAG = `<${TELEGRAM_REACTION_TAG}`;
+// A reaction block still being written: its opening tag, the emoji and the start of the closing one. A
+// longer text after the tag is an answer that explains the block.
+const OPEN_REACTION_PATTERN = new RegExp(`${REACTION_TAG}(?:[^<>]*|[^<>]*>[^<\\n]{0,16}(?:</?[^<>]*)?)$`, "u");
 const REASONING_BLOCK_PATTERN = /<think>[\s\S]*?<\/think>/giu;
 const OPEN_REASONING_PATTERN = /<think>[\s\S]*$/iu;
 const STRAY_REASONING_CLOSE_PATTERN = /<\/think>/giu;
@@ -61,12 +65,13 @@ function visibleText(textSoFar: string): string | null {
     .replace(STRAY_REASONING_CLOSE_PATTERN, "")
     .trimStart();
   if (text.length === 0) return null;
-  // A reaction and a silence are the whole answer; until the first characters settle it, wait.
+  // A reaction or a silence may be the whole answer; until the first characters settle it, wait.
   for (const directive of [REACTION_TAG, EMPTY_DELIVERY_MARKER, TELEGRAM_STANDALONE_DIRECTIVE]) {
     if (directive.startsWith(text)) return null;
   }
-  if (text.includes(REACTION_TAG) || text.includes(EMPTY_DELIVERY_MARKER)) return null;
-  const answer = readMemoryUsageDirective(readTelegramStandaloneDirective(text).markdown).answer;
+  if (text.includes(EMPTY_DELIVERY_MARKER)) return null;
+  const written = readTelegramReactionDirective(text.replace(OPEN_REACTION_PATTERN, "")).markdown;
+  const answer = readMemoryUsageDirective(readTelegramStandaloneDirective(written).markdown).answer;
   const parts = splitTelegramAuthoredParts(answer);
   let shown = (parts.asides.at(-1) ?? parts.main).replace(SPLIT_DIRECTIVE_PATTERN, "");
   const buttons = BUTTONS_START_PATTERN.exec(shown);

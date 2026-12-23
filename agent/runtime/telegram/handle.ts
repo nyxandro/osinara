@@ -93,8 +93,13 @@ export function buildTelegramHandle(input: {
       });
     },
     post,
-    request(method, body) {
-      return callTelegramApi({ apiBaseUrl: api?.apiBaseUrl, body, botToken: credentials?.botToken, fetch: api?.fetch, method });
+    request(method, body, options) {
+      const signal = options?.signal;
+      const send = api?.fetch ?? fetch;
+      return callTelegramApi({
+        apiBaseUrl: api?.apiBaseUrl, body, botToken: credentials?.botToken, method,
+        fetch: signal === undefined ? api?.fetch : (url, init) => send(url, { ...init, signal }),
+      });
     },
     sendMessage: post,
     async startTyping(action = "typing") {

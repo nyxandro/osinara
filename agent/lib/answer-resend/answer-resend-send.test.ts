@@ -80,7 +80,7 @@ describe("answer resend", () => {
     expect(await resend(plan, "turn_1/resend/7001")).toEqual({ status: "resent" });
 
     expect(dependencies.send).toHaveBeenCalledWith(expect.objectContaining({
-      applicationSessionId: "app-1", channel, deliveryTurnId: "turn_1/resend/7001", keepForResend: false, plan,
+      applicationSessionId: "app-1", channel, deliveryTurnId: "turn_1/resend/7001", onBrokenSend: "fail", plan,
     }));
     const recorded = dependencies.recordDelivered.mock.calls[0]![0];
     expect(recorded).toMatchObject({ applicationSessionId: "app-1", plan, sent: [{ messageId: "905" }] });
