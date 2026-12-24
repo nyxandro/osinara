@@ -16,11 +16,15 @@ import { GOOGLE_PROVIDER_REQUEST_TIMEOUT_MILLISECONDS } from "./google-workspace
 const GMAIL_MESSAGES_API = "https://gmail.googleapis.com/gmail/v1/users/me/messages";
 const PAGE_SIZE = 500;
 const QUOTA_REASONS = new Set(["quotaExceeded", "rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded"]);
+const NO_MAILBOX_REASON = "failedPrecondition";
 // The project's own setup, not the person's account: reconnecting would change nothing.
 const PROJECT_REASONS = new Set(["accessNotConfigured", "SERVICE_DISABLED"]);
 
-/** `auth`: this account no longer lets its mail be read; `rejected`: the request itself is refused. */
-export type GmailCallErrorKind = "auth" | "not_found" | "rejected" | "transient";
+/**
+ * `auth`: this account no longer lets its mail be read; `no_mailbox`: it is a Google account without Gmail; `rejected`: the
+ * request itself is refused.
+ */
+export type GmailCallErrorKind = "auth" | "no_mailbox" | "not_found" | "rejected" | "transient";
 
 export class GmailCallError extends Error {
   readonly kind: GmailCallErrorKind;
@@ -69,13 +73,15 @@ function sortRefusal(status: number, reason: string | null): GmailCallErrorKind 
   if (status === 429 || status >= 500) return "transient";
   if (status === 401) return "auth";
   if (status === 404) return "not_found";
-  if (status === 403) return reason !== null && (QUOTA_REASONS.has(reason) || PROJECT_REASONS.has(reason)) ? "transient" : "auth";
+  // A refusal that names no reason is an error page on the way, not Google's word about the account.
+  if (status === 403) return reason === null || QUOTA_REASONS.has(reason) || PROJECT_REASONS.has(reason) ? "transient" : "auth";
+  if (status === 400 && reason === NO_MAILBOX_REASON) return "no_mailbox";
   return "rejected";
 }
 
-/** A header may be folded over lines, and these go into a list of one line per letter. */
+/** A header may be folded over lines or hold control characters; these go into a list of one line per letter, and into the database. */
 function oneLine(value: string): string {
-  return value.replace(/\s+/gu, " ").trim();
+  return value.replace(/[\s\p{Cc}]+/gu, " ").trim();
 }
 
 export function createGmailClient(accessToken: string, signal: AbortSignal, fetchImplementation: typeof fetch = fetch) {

@@ -79,7 +79,7 @@ const NOON = new Date(`${new Date(Date.now() + 2 * DAY).toISOString().slice(0, 1
     };
   }
   const silence = async (id: string) => (await database().query(
-    "SELECT silent_runs, silent_since IS NOT NULL AS counting, idle_reviews, idle_review_runs, idle_notice_due FROM agent_schedules WHERE id = $1", [id],
+    "SELECT silent_runs, silent_since IS NOT NULL AS counting, idle_reviews, idle_review_runs, idle_notice FROM agent_schedules WHERE id = $1", [id],
   )).rows[0];
   async function notices(now = NOON) {
     const sent: Array<{ chatId: string; text: string }> = [];
@@ -119,7 +119,7 @@ const NOON = new Date(`${new Date(Date.now() + 2 * DAY).toISOString().slice(0, 1
     expect(asked.job.idleReview).toMatchObject({ mustTellPerson: false, silentRuns: 8 * 24 });
     await asked.silent();
 
-    expect(await silence(schedule.id)).toMatchObject({ idle_notice_due: false, idle_review_runs: 8 * 24 + 1, idle_reviews: 1 });
+    expect(await silence(schedule.id)).toMatchObject({ idle_notice: null, idle_review_runs: 8 * 24 + 1, idle_reviews: 1 });
     await expect(notices()).resolves.toEqual([]);
   });
 
@@ -129,9 +129,11 @@ const NOON = new Date(`${new Date(Date.now() + 2 * DAY).toISOString().slice(0, 1
     const asked = await run();
     expect(asked.job.idleReview).toMatchObject({ mustTellPerson: true });
     await asked.silent();
+    // A scenario that runs often comes again before the question is sent, and must not take it back.
+    await (await run(new Date(NOON.getTime() + 60 * 60_000))).silent();
 
     await expect(notices(new Date(`${NOON.toISOString().slice(0, 10)}T19:00:00Z`))).resolves.toEqual([]);
-    await expect(notices()).resolves.toEqual([{ chatId: "101", text: expect.stringMatching(/^Сценарий «Письма магазина» с \d+ [а-я]+.* запускался 961 раз и ни разу ничего не прислал\. Он ещё нужен\?$/u) }]);
+    await expect(notices()).resolves.toEqual([{ chatId: "101", text: expect.stringMatching(/^Сценарий «Письма магазина» с \d+ [а-я]+.* запускался 962 раза, и прислать было нечего\. Он ещё нужен\?$/u) }]);
     await expect(notices()).resolves.toEqual([]);
   });
 
@@ -140,7 +142,28 @@ const NOON = new Date(`${new Date(Date.now() + 2 * DAY).toISOString().slice(0, 1
     await silentFor(schedule.id, 40, 1);
     await (await run()).tells();
 
-    expect(await silence(schedule.id)).toMatchObject({ idle_notice_due: false, idle_reviews: 2, silent_runs: 40 * 24 + 1 });
+    expect(await silence(schedule.id)).toMatchObject({ idle_notice: null, idle_reviews: 2, silent_runs: 40 * 24 + 1 });
+  });
+
+  it("tells the person that the asked run turned the schedule off in silence, even when it was free to decide", async () => {
+    const schedule = await create();
+    await silentFor(schedule.id, 8);
+    const asked = await run();
+    expect(asked.job.idleReview).toMatchObject({ mustTellPerson: false });
+    await schedules.update({ ...auth, scheduledRun: { runId: asked.job.runId, scheduleId: schedule.id } }, schedule.id, { enabled: false, operationKey: "off" });
+    await asked.silent();
+
+    await expect(notices()).resolves.toEqual([{ chatId: "101", text: expect.stringMatching(/^Выключила «Письма магазина»: .* Включить снова\?$/u) }]);
+  });
+
+  it("does not tell a person of a schedule they turned off themselves", async () => {
+    const schedule = await create();
+    await silentFor(schedule.id, 40, 1);
+    const asked = await run();
+    await schedules.update(auth, schedule.id, { enabled: false, operationKey: "person" });
+    await asked.silent();
+
+    await expect(notices()).resolves.toEqual([]);
   });
 
   it("asks an external group's owner in private and never the group", async () => {
@@ -158,7 +181,7 @@ const NOON = new Date(`${new Date(Date.now() + 2 * DAY).toISOString().slice(0, 1
     expect(quiet.job.idleReview).toBeNull();
     await quiet.silent();
 
-    expect(await silence(schedule.id)).toMatchObject({ idle_notice_due: true, idle_reviews: 1 });
+    expect(await silence(schedule.id)).toMatchObject({ idle_notice: "ask", idle_reviews: 1 });
     await expect(notices()).resolves.toEqual([{ chatId: "101", text: expect.stringContaining("в группе «Соседи»") }]);
   });
 
@@ -189,8 +212,28 @@ const NOON = new Date(`${new Date(Date.now() + 2 * DAY).toISOString().slice(0, 1
     await expect(schedules.findById(auth, schedule.id)).resolves.toMatchObject({
       check: { mail: "from:shop.example" }, nextRunAt: rarer.nextRunAt.toISOString(), recurrence: rarer.recurrence, status: "active",
     });
-    // The question's own answer is no result of the scenario.
-    expect(await silence(schedule.id)).toMatchObject({ idle_reviews: 1 });
+    // The question's own answer is no result of the scenario. It was free to decide in silence, and handing the mail to the
+    // server does not turn that into a debt.
+    expect(await silence(schedule.id)).toMatchObject({ idle_notice: null, idle_reviews: 1 });
+  });
+
+  it("lets the asked run of a monthly watch correct its search and keeps its day", async () => {
+    const check = (condition: string) => ({ firstLook: { at: NOON, position: { seen: [] } }, spec: { condition, everyMinutes: 5, kind: "mail" as const } });
+    const schedule = await create();
+    await schedules.update(auth, schedule.id, { check: check("from:shop.example"), nextRunAt: NOON, operationKey: "watch", recurrence: { interval: 1, kind: "monthly" } });
+    await silentFor(schedule.id, 40);
+    await database().query("UPDATE agent_schedule_checks SET looked_at = $2 WHERE schedule_id = $1", [schedule.id, NOON]);
+    const asked = await run();
+    expect(asked.job.idleReview).not.toBeNull();
+    const inRun = { ...auth, scheduledRun: { runId: asked.job.runId, scheduleId: schedule.id } };
+    await expect(schedules.update(inRun, schedule.id, { check: check("from:shop.example"), nextRunAt: new Date(NOON.getTime() + DAY), operationKey: "often", recurrence: { interval: 1, kind: "daily" } }))
+      .rejects.toThrow("AGENT_SCHEDULE_IDLE_REVIEW_NOT_RARER");
+    await schedules.update(inRun, schedule.id, { check: check("subject:возврат"), operationKey: "search" });
+    await asked.silent();
+
+    const after = await schedules.findById(auth, schedule.id);
+    expect(after).toMatchObject({ check: { mail: "subject:возврат" }, recurrence: { interval: 1, kind: "monthly" }, status: "active" });
+    expect(Date.parse(after!.nextRunAt!)).toBeGreaterThan(NOON.getTime() + 27 * DAY);
   });
 
   it("starts the count anew when a person sees to the schedule", async () => {

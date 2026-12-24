@@ -5,7 +5,8 @@
  * - A quiet look is saved and starts nothing; a find starts a separate scenario in a session of its own, while a wake-up is
  *   queued by the repository.
  * - A look that threw is "nobody looked", never "nothing new", and one failed check leaves the others alone.
- * - A mail check looks into its author's or the family's mailbox; a script waits while its chat has no live conversation.
+ * - A mail check looks into its author's or the family's mailbox; a script waits while its chat has no live
+ *   conversation, and does not run where Bash is turned off.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -18,7 +19,7 @@ const NOW = new Date("2026-12-24T12:00:00Z");
 const check = (scheduleId: string, overrides: Partial<DueScheduleCheck> = {}): DueScheduleCheck => ({
   authorUserId: "author", condition: "from:shop.example", conversationSessionId: null, executionContext: "isolated", familyId: "family", forumTopicId: null,
   groupId: null, kind: "mail", messageThreadId: null, revision: 1, role: "owner", scheduleId, scope: "personal",
-  state: { everyMinutes: 5, position: { seen: 1 }, quietChecks: 0, trouble: null }, telegramChatId: "101", telegramChatType: "private", ...overrides,
+  state: { everyMinutes: 5, position: { seen: 1 }, quietChecks: 0, trouble: null }, takenAt: NOW, telegramChatId: "101", telegramChatType: "private", ...overrides,
 });
 const FOUND: ScheduleCheckResult = { kind: "found", output: "new letters: 1", position: { seen: 2 } };
 
@@ -87,7 +88,7 @@ describe("schedule check cycle", () => {
 });
 
 describe("one look", () => {
-  const dependencies = () => ({ chatSandbox: vi.fn(), mail: vi.fn(async () => FOUND), script: vi.fn(async () => FOUND) });
+  const dependencies = () => ({ chatSandbox: vi.fn(), mail: vi.fn(async () => FOUND), mayUse: vi.fn(async () => true), script: vi.fn(async () => FOUND) });
 
   it("looks into the mailbox the schedule belongs to", async () => {
     const parts = dependencies();
@@ -101,6 +102,10 @@ describe("one look", () => {
     const look = createScheduleLook(parts as never);
     parts.chatSandbox.mockResolvedValueOnce(null);
     await expect(look(check("a", { condition: "true", kind: "script" }))).resolves.toEqual({ errorCode: "AGENT_SCHEDULE_CHECK_CHAT_UNAVAILABLE", kind: "unavailable" });
+    expect(parts.script).not.toHaveBeenCalled();
+    parts.mayUse.mockResolvedValueOnce(false);
+    await expect(look(check("a", { condition: "true", kind: "script" }))).resolves.toEqual({ errorCode: "AGENT_SCHEDULE_CHECK_SCRIPT_TOOL_OFF", kind: "access_lost" });
+    expect(parts.mayUse).toHaveBeenLastCalledWith("family", "bash");
     expect(parts.script).not.toHaveBeenCalled();
     const sandbox = { agentSessionId: "ses", applicationSessionId: "app", sandboxSessionId: "box" };
     parts.chatSandbox.mockResolvedValueOnce(sandbox);

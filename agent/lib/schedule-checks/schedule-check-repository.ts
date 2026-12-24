@@ -8,8 +8,11 @@
  * Key constructs:
  * - Taking a check moves its next time and holds nothing: a quiet look creates no run and never leases the schedule, so the
  *   person may change it meanwhile. A crash costs one look, never an event: the position has not moved.
- * - A find becomes a run only while the schedule is free, its own day has not come this very minute and, for a wake-up, its
- *   chat is quiet; otherwise the same find is met again a minute later.
+ * - A find becomes a run only while the schedule is free and, for a wake-up, its chat is quiet; otherwise the same find is
+ *   met again a minute later.
+ * - The schedule's own day waits for a look begun no earlier than that day (`agent-schedule-dispatch-repository.ts`): what
+ *   happened in its last minutes would otherwise be lost for a one-time watch and told twice for the others. What that look
+ *   finds goes to the own day's run itself.
  * - The position a find brings waits on the run and moves to the check when the run has ended (`schedule-check-store.ts`).
  */
 import type { PoolClient } from "pg";
@@ -49,6 +52,8 @@ export interface DueScheduleCheck {
   readonly scheduleId: string;
   readonly scope: "family" | "personal";
   readonly state: ScheduleCheckState;
+  /** When this look was begun: it says nothing about what came later. */
+  readonly takenAt: Date;
   readonly telegramChatId: string;
   readonly telegramChatType: "group" | "private" | "supergroup";
 }
@@ -57,7 +62,7 @@ interface DueRow {
   author_user_id: string; condition: string; conversation_session_id: string | null; execution_context: "conversation" | "isolated";
   family_id: string; forum_topic_id: string | null; group_id: string | null; interval_minutes: number; kind: ScheduleCheckKind;
   last_error_code: string | null; message_thread_id: string | null; position: JsonObject | null; quiet_checks: number; revision: number;
-  role: DueScheduleCheck["role"]; schedule_id: string; scope: "family" | "personal"; telegram_chat_id: string;
+  role: DueScheduleCheck["role"]; schedule_id: string; scope: "family" | "personal"; taken_at: Date; telegram_chat_id: string;
   telegram_chat_type: DueScheduleCheck["telegramChatType"]; trouble: ScheduleCheckTrouble["kind"] | null; trouble_count: number;
   trouble_since: Date | null; trouble_told: boolean;
 }
@@ -94,6 +99,7 @@ function dueCheck(row: DueRow): DueScheduleCheck {
         count: row.trouble_count, errorCode: row.last_error_code!, kind: row.trouble, since: row.trouble_since!, told: row.trouble_told,
       },
     },
+    takenAt: row.taken_at,
     telegramChatId: row.telegram_chat_id,
     telegramChatType: row.telegram_chat_type,
   };
@@ -101,7 +107,7 @@ function dueCheck(row: DueRow): DueScheduleCheck {
 
 async function lookAgainSoon(client: PoolClient, check: Pick<DueScheduleCheck, "revision" | "scheduleId">, now: Date): Promise<void> {
   await client.query(
-    "UPDATE agent_schedule_checks SET next_check_at = $3, updated_at = $4 WHERE schedule_id = $1 AND revision = $2",
+    "UPDATE agent_schedule_checks SET next_check_at = $3, taken_at = NULL, updated_at = $4 WHERE schedule_id = $1 AND revision = $2",
     [check.scheduleId, check.revision, new Date(now.getTime() + BUSY_RETRY_MINUTES * MINUTE), now],
   );
 }
@@ -125,19 +131,23 @@ export const scheduleCheckRepository = {
              JOIN agent_schedules AS schedule ON schedule.id = watched.schedule_id
              JOIN family_memberships AS membership
                ON membership.family_id = schedule.family_id AND membership.user_id = schedule.author_user_id
-            WHERE watched.next_check_at <= $1 AND ${WATCHED_SCHEDULE}
+            WHERE (watched.next_check_at <= $1 OR (
+                    -- The own day has come: it waits for a look of its own, unless one is under way.
+                    schedule.next_run_at <= $1 AND (watched.looked_at IS NULL OR watched.looked_at < schedule.next_run_at)
+                    AND (watched.taken_at IS NULL OR watched.taken_at < schedule.next_run_at)
+                  )) AND ${WATCHED_SCHEDULE}
             ORDER BY watched.next_check_at, watched.schedule_id
             LIMIT $2
             FOR UPDATE OF watched SKIP LOCKED
          )
          UPDATE agent_schedule_checks AS watched
             -- Until the look is over: a crash leaves the next one to its usual time.
-            SET next_check_at = $1::timestamptz + make_interval(mins => watched.interval_minutes)
+            SET next_check_at = $1::timestamptz + make_interval(mins => watched.interval_minutes), taken_at = $1
            FROM due
           WHERE watched.schedule_id = due.schedule_id
           RETURNING watched.schedule_id::text, watched.kind, watched.condition, watched.interval_minutes, watched.revision,
                     watched.position, watched.quiet_checks, watched.trouble, watched.trouble_since, watched.trouble_count,
-                    watched.trouble_told, watched.last_error_code, due.author_user_id::text, due.conversation_session_id::text,
+                    watched.trouble_told, watched.last_error_code, watched.taken_at, due.author_user_id::text, due.conversation_session_id::text,
                     due.execution_context, due.family_id::text, due.forum_topic_id::text, due.group_id::text,
                     due.message_thread_id::text, due.role, due.scope, due.telegram_chat_id, due.telegram_chat_type`,
         [options.now, options.limit],
@@ -179,37 +189,39 @@ export const scheduleCheckRepository = {
            JOIN users ON users.id = schedule.author_user_id
            JOIN agent_schedule_checks AS watched ON watched.schedule_id = schedule.id AND watched.revision = $3
           WHERE schedule.id = $2 AND ${WATCHED_SCHEDULE}
-            -- The own day comes this very minute: its run goes first, and the find waits for the next look.
-            AND schedule.next_run_at > $1
           FOR UPDATE OF schedule, watched`,
         [now, check.scheduleId, check.revision],
       )).rows[0];
-      const busy = row === undefined ||
-        (row.execution_context === "conversation" && row.ingress_queue_id !== null && await chatHasUpdates(client, row.ingress_queue_id));
+      const ownDay = row !== undefined && row.next_run_at.getTime() <= now.getTime();
+      // On its own day a wake-up queues behind the chat's messages, as it does without a find.
+      const busy = row === undefined || (!ownDay && row.execution_context === "conversation" && row.ingress_queue_id !== null &&
+        await chatHasUpdates(client, row.ingress_queue_id));
       const leaseToken = busy ? null : await leaseSchedule(client, check.scheduleId, {
-        countsAttempt: false, milliseconds: AGENT_SCHEDULE_DISPATCH_LEASE_MILLISECONDS, now,
+        countsAttempt: ownDay, milliseconds: AGENT_SCHEDULE_DISPATCH_LEASE_MILLISECONDS, now,
       });
       if (row === undefined || leaseToken === null) {
         await lookAgainSoon(client, check, now);
         return { kind: "busy" };
       }
       await saveScheduleCheckLook(client, check, decision, now);
-      const idleReview = idleReviewDue(silenceOf(row), { foundByCheck: true, hasCheck: true, timezone: row.timezone }, now);
+      const idleReview = idleReviewDue(silenceOf(row), { foundByCheck: !ownDay, hasCheck: true, timezone: row.timezone }, now);
       const run = await client.query<{ id: string; scheduled_for: Date }>(
         `INSERT INTO agent_schedule_runs
            (schedule_id, family_id, scheduled_for, status, lease_token, check_trigger, check_output, check_position, check_revision,
-            idle_review, updated_at)
-         VALUES ($1, $2, date_trunc('milliseconds', $3::timestamptz), 'claimed', $4, $5, $6, $7::jsonb, $8, $9, $3)
+            idle_review, person_must_hear, updated_at)
+         VALUES ($1, $2, date_trunc('milliseconds', $10::timestamptz), 'claimed', $4, $5, $6, $7::jsonb, $8, $9, $11, $3)
          RETURNING id::text, scheduled_for`,
         [
           check.scheduleId, check.familyId, now, leaseToken, wake.trigger, wake.output,
           wake.position === null ? null : JSON.stringify(wake.position), check.revision, idleReview !== null,
+          // The time of the own day marks its run (`claimed-agent-schedule.ts`).
+          ownDay ? row.next_run_at : now, idleReview?.mustTellPerson ?? false,
         ],
       );
       const { id: runId, scheduled_for: scheduledFor } = run.rows[0]!;
       const job = claimedAgentSchedule(row, {
         found: { kind: check.kind, output: wake.output, trigger: wake.trigger },
-        idleReview, leaseToken, runId, scheduledFor, watch: scheduleWatch(row.watch),
+        idleReview, leaseToken, ownDay, runId, scheduledFor, watch: scheduleWatch(row.watch),
       });
       if (row.execution_context === "isolated") return { job, kind: "isolated" };
       return { kind: await enqueueConversationWakeup(client, job) };

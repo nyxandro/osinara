@@ -3,7 +3,8 @@
  *
  * Constructs covered:
  * - Ordinary searches pass, with brackets, exclusions and operators' names inside quoted text.
- * - What would make the watch silent is refused and named: time bounds, read state, own letters, an open quote or bracket.
+ * - What would make the watch silent is refused and named: time bounds, read state, own letters, spam, an open quote or
+ *   bracket.
  * - Property: a search that passes stays one expression once the server adds its own time bound to it.
  */
 import fc from "fast-check";
@@ -25,6 +26,12 @@ describe("gmailCheckQueryRefusal", () => {
     "смотри before",
     "label:работа in:inbox",
     "is:important",
+    "label:read-later from:shop.example",
+    "label:unread-clients",
+    "from:me-shop.example",
+    "from:me to:me subject:счёт",
+    "from:shop.example -in:spam",
+    "label:spam-reports",
   ])("lets %s through", (query) => {
     expect(gmailCheckQueryRefusal(query)).toBeNull();
   });
@@ -37,6 +44,8 @@ describe("gmailCheckQueryRefusal", () => {
     ["is:unread from:shop.example", "Уберите is:unread"],
     ["in:sent subject:договор", "Уберите in:sent"],
     ["from:me subject:договор", "Уберите from:me"],
+    ["in:spam from:bank.example", "Уберите in:spam"],
+    ["from:bank.example in:anywhere", "Уберите in:anywhere"],
     ["from:a.example OR (subject:счёт", "Закройте скобки"],
     ["from:a.example) OR (subject:счёт", "Закройте скобки"],
     ["{from:a.example (from:b.example}", "Закройте скобки"],

@@ -14,7 +14,7 @@
 import { database } from "../database.js";
 import { localScheduledTime } from "../scheduling/local-time.js";
 import { requireUpdateId } from "../telegram-ingress-contract.js";
-import { describeScheduleWatch, SCHEDULE_CHECK_JSON, scheduleWatch, type ScheduleWatch, type StoredScheduleCheck } from "../schedule-checks/schedule-watch.js";
+import { describeWatchProgress, SCHEDULE_CHECK_JSON, scheduleWatch, type ScheduleWatch, type StoredScheduleCheck } from "../schedule-checks/schedule-watch.js";
 import { escapeUntrustedContextJson } from "../untrusted-context-json.js";
 import {
   CONVERSATION_CHANGED_CODE,
@@ -103,7 +103,7 @@ export function formatPlannedWakeupsContext(wakeups: readonly PlannedConversatio
     scheduleId: wakeup.scheduleId,
     state: state(wakeup),
     title: wakeup.title,
-    ...(wakeup.watch === null ? {} : { watch: describeScheduleWatch(wakeup.watch, wakeup.timezone) }),
+    ...(wakeup.watch === null ? {} : { watch: describeWatchProgress(wakeup.watch, wakeup.timezone) }),
   }));
   return [
     "<planned_wakeups>",

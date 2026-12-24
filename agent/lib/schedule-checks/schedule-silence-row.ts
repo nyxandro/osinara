@@ -4,7 +4,7 @@
  * Exports:
  * - `SILENCE_COLUMNS`, `SilenceRow`: the columns, with the name a statement gives `agent_schedules`.
  * - `silenceOf`: the row as the idle review reads it.
- * - `saveSilence`: writes it back.
+ * - `IdleNoticeChange`, `saveSilence`: writes it back, with what the server has to say itself.
  * - `forgetSilence`: a person changed, resumed or started the schedule, so the count begins anew.
  */
 import type { PoolClient } from "pg";
@@ -32,17 +32,24 @@ export function silenceOf(row: SilenceRow): ScheduleSilence {
   };
 }
 
+/**
+ * What the server is to write to the person itself: ask whether the schedule is needed, say that the agent turned it off, or
+ * nothing. `keep` leaves what is waiting to be sent.
+ */
+export type IdleNoticeChange = "ask" | "keep" | "paused" | null;
+
 export async function saveSilence(
-  client: Pick<PoolClient, "query">, scheduleId: string, silence: ScheduleSilence, options: { readonly noticeDue: boolean },
+  client: Pick<PoolClient, "query">, scheduleId: string, silence: ScheduleSilence, notice: IdleNoticeChange,
 ): Promise<void> {
   await client.query(
     `UPDATE agent_schedules
-        SET silent_runs = $2, silent_since = $3, idle_reviews = $4, idle_review_at = $5, idle_review_runs = $6, idle_notice_due = $7
+        SET silent_runs = $2, silent_since = $3, idle_reviews = $4, idle_review_at = $5, idle_review_runs = $6,
+            idle_notice = CASE WHEN $7 = 'keep' THEN idle_notice ELSE $7 END
       WHERE id = $1`,
-    [scheduleId, silence.silentRuns, silence.silentSince, silence.reviews, silence.lastReviewAt, silence.runsAtLastReview, options.noticeDue],
+    [scheduleId, silence.silentRuns, silence.silentSince, silence.reviews, silence.lastReviewAt, silence.runsAtLastReview, notice],
   );
 }
 
 export async function forgetSilence(client: Pick<PoolClient, "query">, scheduleId: string): Promise<void> {
-  await saveSilence(client, scheduleId, NO_SILENCE, { noticeDue: false });
+  await saveSilence(client, scheduleId, NO_SILENCE, null);
 }

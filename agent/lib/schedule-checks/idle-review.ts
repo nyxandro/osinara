@@ -3,7 +3,7 @@
  *
  * Exports:
  * - `ScheduleSilence`: the runs in a row after which the person got nothing, and the questions asked about them.
- * - `IdleReview`, `idleReviewDue`: the question a run carries, or null; `idleReviewMustTell`: whether the person must hear.
+ * - `IdleReview`, `idleReviewDue`: the question a run carries, or null, and whether the person must hear.
  * - `silenceAfterRun`: the count after a run that ended.
  * - `REVIEW_HOURS`: when a question about a schedule may reach the person, by its own clock.
  *
@@ -50,11 +50,6 @@ export interface IdleReview {
   readonly since: Date;
 }
 
-/** Whether this question may no longer be decided in silence. */
-export function idleReviewMustTell(silence: Pick<ScheduleSilence, "reviews">, hasCheck: boolean): boolean {
-  return hasCheck || silence.reviews > 0;
-}
-
 export const NO_SILENCE: ScheduleSilence = { lastReviewAt: null, reviews: 0, runsAtLastReview: 0, silentRuns: 0, silentSince: null };
 
 function isDaytime(now: Date, timezone: string): boolean {
@@ -77,9 +72,11 @@ export function idleReviewDue(
     (!schedule.foundByCheck && runs >= limits.runs && quietDays >= Math.min(limits.days * factor, DAYS_MAX) + waited.days) ||
     runs >= limits.burst * factor * waited.bursts;
   if (!due({ bursts: 1, days: 0 })) return null;
-  // At night the question waits: a day longer, or as many runs again, which only a schedule of nights ever reaches.
-  if (!isDaytime(now, schedule.timezone) && !due({ bursts: 2, days: 1 })) return null;
-  return { mustTellPerson: idleReviewMustTell(silence, schedule.hasCheck), silentRuns: silence.silentRuns, since: silence.silentSince };
+  // At night the question waits: a day longer, or as many runs again, which only a schedule of nights ever reaches. Finds may
+  // pile up in one evening, and their question waits for the next find by day or for the own day.
+  if (!isDaytime(now, schedule.timezone) && (schedule.foundByCheck || !due({ bursts: 2, days: 1 }))) return null;
+  // What the run is told is kept with it: a check set during the run changes what the next question asks, not this one.
+  return { mustTellPerson: schedule.hasCheck || silence.reviews > 0, silentRuns: silence.silentRuns, since: silence.silentSince };
 }
 
 export function silenceAfterRun(

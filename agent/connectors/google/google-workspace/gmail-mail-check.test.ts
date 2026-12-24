@@ -87,6 +87,14 @@ describe("gmail mail check", () => {
     await expect(box.start()).resolves.toMatchObject({ latest: [expect.stringContaining("id ancient")], matchesLastWeek: 0 });
   });
 
+  it("does not call a search wrong when only the person's own letter matches yet", async () => {
+    const box = mailbox();
+    box.arrive("sent", { labels: ["SENT"], receivedAt: START - MINUTE });
+    await expect(box.start()).resolves.toMatchObject({ latest: [], matchesLastWeek: 0, onlyOwnLetters: true });
+    box.arrive("answer long ago", { receivedAt: START - 90 * 24 * 60 * MINUTE });
+    await expect(box.start()).resolves.toMatchObject({ latest: [expect.stringContaining("id answer long ago")], onlyOwnLetters: false });
+  });
+
   it("refuses a search that half the mailbox matches", async () => {
     const box = mailbox();
     for (let index = 0; index <= 300; index += 1) box.arrive(`l${index}`, { receivedAt: START - index });
@@ -143,6 +151,8 @@ describe("gmail mail check", () => {
     ["a withdrawn grant", async () => { throw new AppError("AGENT_GOOGLE_AUTH_EXPIRED", "истёк"); }, null, { code: "AGENT_GOOGLE_AUTH_EXPIRED", kind: "access_lost" }],
     ["an error page of the token service", async () => { throw new AppError("AGENT_GOOGLE_OAUTH_RESPONSE_INVALID", "непонятно"); }, null, { code: "AGENT_GOOGLE_OAUTH_RESPONSE_INVALID", kind: "unavailable" }],
     ["a mailbox closed to the token", undefined, new GmailCallError("auth", 401, "authError"), { code: "AGENT_GMAIL_ACCESS_LOST", kind: "access_lost" }],
+    ["an account without a mailbox", undefined, new GmailCallError("no_mailbox", 400, "failedPrecondition"),
+      { code: "AGENT_GMAIL_NO_MAILBOX", detail: "У подключённого аккаунта Google нет почтового ящика Gmail", kind: "access_lost" }],
     ["a mail service that does not answer", undefined, new GmailCallError("transient", 503, null), { code: "AGENT_GMAIL_UNAVAILABLE", kind: "unavailable" }],
   ])("tells %s from an empty mailbox", async (_name, account, error, expected) => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);

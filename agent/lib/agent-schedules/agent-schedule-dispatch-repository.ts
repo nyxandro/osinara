@@ -16,10 +16,11 @@ import {
   AGENT_SCHEDULE_DISPATCH_MAX_SAFE_ATTEMPTS,
 } from "./agent-schedule-config.js";
 import {
-  CLAIMABLE_SCHEDULE_COLUMNS, type ClaimableScheduleRow, claimedAgentSchedule, type ClaimedAgentSchedule, leaseSchedule,
+  CLAIMABLE_SCHEDULE_COLUMNS, type ClaimableScheduleRow, claimedAgentSchedule, type ClaimedAgentSchedule, leaseSchedule, RUN_OF_OWN_DAY,
 } from "./claimed-agent-schedule.js";
 import { idleReviewDue } from "../schedule-checks/idle-review.js";
-import { discardStrandedCheckRuns } from "../schedule-checks/schedule-check-store.js";
+import { SCHEDULE_CHECK_OWN_DAY_WAIT_MINUTES } from "../schedule-checks/schedule-check-contract.js";
+import { discardStrandedCheckRuns, settleScheduleCheckRun } from "../schedule-checks/schedule-check-store.js";
 import { SILENCE_COLUMNS, type SilenceRow, silenceOf } from "../schedule-checks/schedule-silence-row.js";
 import { SCHEDULE_CHECK_JSON, scheduleWatch, type StoredScheduleCheck } from "../schedule-checks/schedule-watch.js";
 import { passDisconnectedGroupSchedules } from "./agent-schedule-disconnected-group.js";
@@ -83,6 +84,41 @@ async function recordFailures(
       [row.family_id, row.id, errorCode],
     );
   }
+}
+
+/**
+ * A separate scenario whose check found something and whose start then failed goes on: the find is met again later, as for a
+ * wake-up. A run of the own day ends as any other. Returns false when this claim is not such a run.
+ */
+async function releaseCheckRunClaim(
+  client: PoolClient, job: Pick<ClaimedAgentSchedule, "id" | "leaseToken" | "runId">, errorCode: string,
+): Promise<boolean> {
+  const failed = (await client.query<{ check_revision: number | null }>(
+    `UPDATE agent_schedule_runs AS run
+        SET status = 'failed', error_code = $4, completed_at = now(), updated_at = now(), check_position = NULL
+       FROM agent_schedules AS schedule
+      WHERE run.id = $1 AND schedule.id = $2 AND run.schedule_id = schedule.id AND run.lease_token = $3
+        AND schedule.status = 'leased' AND schedule.lease_token = $3 AND run.check_trigger IS NOT NULL AND NOT (${RUN_OF_OWN_DAY})
+      RETURNING run.check_revision`,
+    [job.runId, job.id, job.leaseToken, errorCode],
+  )).rows[0];
+  if (failed === undefined) return false;
+  await client.query(
+    `UPDATE agent_schedules
+        SET status = CASE WHEN pause_requested THEN 'paused'::agent_schedule_status ELSE 'active'::agent_schedule_status END,
+            pause_requested = false, lease_token = NULL, lease_expires_at = NULL, dispatch_started_at = NULL,
+            last_error_code = $2, updated_at = now()
+      WHERE id = $1`,
+    [job.id, errorCode],
+  );
+  await settleScheduleCheckRun(client, { now: new Date(), position: null, revision: failed.check_revision, scheduleId: job.id, succeeded: false });
+  // One incident a day for a start that fails the same way at every find.
+  await recordOperationalIncident({
+    key: `schedule-skip:${job.id}:${errorCode}:${new Date().toISOString().slice(0, 10)}`, code: "AGENT_SCHEDULE_EXECUTION_FAILED",
+    summary: "Не удалось запустить сценарий по найденному событию. Сервер повторит попытку сам.",
+    context: { causeCode: errorCode, runId: job.runId, scheduleId: job.id },
+  }, client);
+  return true;
 }
 
 /** Recovers expired claims, then leases the schedules whose own day came. */
@@ -248,7 +284,12 @@ async function claimDueSchedules(options: ClaimOptions): Promise<ClaimedAgentSch
          JOIN family_memberships AS membership
            ON membership.family_id = schedule.family_id AND membership.user_id = schedule.author_user_id
          JOIN users ON users.id = schedule.author_user_id
+         LEFT JOIN agent_schedule_checks AS watched ON watched.schedule_id = schedule.id
          WHERE schedule.status = 'active' AND schedule.next_run_at <= $1
+           -- The server looks once more before the own day of a schedule it checks for (#638); a check that cannot finish
+           -- holds that day only for some minutes.
+           AND (watched.schedule_id IS NULL OR watched.looked_at >= schedule.next_run_at
+             OR schedule.next_run_at <= $1::timestamptz - make_interval(mins => $4))
            AND NOT schedule.pause_requested
            -- A skip that landed after the pass above, or a lease that expired back to active, still holds (#480).
            AND (schedule.skipped_until IS NULL OR schedule.next_run_at >= schedule.skipped_until)
@@ -257,7 +298,7 @@ async function claimDueSchedules(options: ClaimOptions): Promise<ClaimedAgentSch
         ORDER BY schedule.next_run_at, schedule.id
         FOR UPDATE OF schedule SKIP LOCKED
         LIMIT $2`,
-      [options.now, options.limit, AGENT_SCHEDULE_DISPATCH_MAX_SAFE_ATTEMPTS],
+      [options.now, options.limit, AGENT_SCHEDULE_DISPATCH_MAX_SAFE_ATTEMPTS, SCHEDULE_CHECK_OWN_DAY_WAIT_MINUTES],
     );
 
     const claimed: ClaimedAgentSchedule[] = [];
@@ -270,16 +311,16 @@ async function claimDueSchedules(options: ClaimOptions): Promise<ClaimedAgentSch
       // The same scheduled occurrence may be reclaimed only before the hand-off starts.
       const run = await client.query<{ id: string }>(
         `INSERT INTO agent_schedule_runs
-           (schedule_id, family_id, scheduled_for, status, lease_token, updated_at, idle_review)
-         VALUES ($1, $2, $3, 'claimed', $4, $5, $6)
+           (schedule_id, family_id, scheduled_for, status, lease_token, updated_at, idle_review, person_must_hear)
+         VALUES ($1, $2, $3, 'claimed', $4, $5, $6, $7)
          ON CONFLICT (schedule_id, scheduled_for) DO UPDATE
            SET status = 'claimed', lease_token = EXCLUDED.lease_token,
                dispatch_started_at = NULL, completed_at = NULL, error_code = NULL,
-               updated_at = EXCLUDED.updated_at, idle_review = EXCLUDED.idle_review
+               updated_at = EXCLUDED.updated_at, idle_review = EXCLUDED.idle_review, person_must_hear = EXCLUDED.person_must_hear
          WHERE agent_schedule_runs.status = 'claimed'
            AND agent_schedule_runs.dispatch_started_at IS NULL
          RETURNING id`,
-        [candidate.id, candidate.family_id, candidate.next_run_at, leaseToken, options.now, idleReview !== null],
+        [candidate.id, candidate.family_id, candidate.next_run_at, leaseToken, options.now, idleReview !== null, idleReview?.mustTellPerson ?? false],
       );
       const runId = run.rows[0]?.id;
       if (!runId) {
@@ -301,7 +342,7 @@ async function claimDueSchedules(options: ClaimOptions): Promise<ClaimedAgentSch
         continue;
       }
       claimed.push(claimedAgentSchedule(candidate, {
-        found: null, idleReview, leaseToken, runId, scheduledFor: candidate.next_run_at, watch: scheduleWatch(candidate.watch),
+        found: null, idleReview, leaseToken, ownDay: true, runId, scheduledFor: candidate.next_run_at, watch: scheduleWatch(candidate.watch),
       }));
     }
 
@@ -351,7 +392,7 @@ export const agentScheduleDispatchRepository = {
     const client = await database().connect();
     try {
       await client.query("BEGIN");
-      if (await pauseFormerAuthorClaim(client, job)) {
+      if (await pauseFormerAuthorClaim(client, job) || await releaseCheckRunClaim(client, job, errorCode)) {
         await client.query("COMMIT");
         return;
       }
@@ -366,12 +407,17 @@ export const agentScheduleDispatchRepository = {
       if (!failed.rows[0]) {
         throw new AppError("AGENT_SCHEDULE_LEASE_STALE", "Ошибка запуска уже неактуальна");
       }
-      await client.query(
+      const run = (await client.query<{ check_revision: number | null; check_trigger: string | null }>(
         `UPDATE agent_schedule_runs
-            SET status = 'failed', error_code = $4, completed_at = now(), updated_at = now()
-          WHERE id = $1 AND schedule_id = $2 AND lease_token = $3`,
+            SET status = 'failed', error_code = $4, completed_at = now(), updated_at = now(), check_position = NULL
+          WHERE id = $1 AND schedule_id = $2 AND lease_token = $3
+          RETURNING check_trigger, check_revision`,
         [job.runId, job.id, job.leaseToken, errorCode],
-      );
+      )).rows[0];
+      // What the last look found on the own day waits for the schedule to be started again.
+      if (run !== undefined && run.check_trigger !== null) {
+        await settleScheduleCheckRun(client, { now: new Date(), position: null, revision: run.check_revision, scheduleId: job.id, succeeded: false });
+      }
       // A terminal run cannot call the run-bound reader, so discard its transient history copy.
       await client.query("DELETE FROM agent_schedule_history_snapshots WHERE run_id = $1", [job.runId]);
       await recordFailures(client, [{ family_id: failed.rows[0].family_id, id: job.id }], errorCode);

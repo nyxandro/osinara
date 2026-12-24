@@ -6,7 +6,7 @@
  * - `StoredScheduleCheck`, `SCHEDULE_CHECK_JSON`: the check as a schedule's projection carries it — a JSON value next to
  *   the schedule's own columns, or null without a check.
  * - `scheduleWatch`: that value as a watch.
- * - `describeScheduleWatch`: the watch in the schedule's own clock, for the model.
+ * - `describeScheduleWatch`: the watch in the schedule's own clock, for the model; `describeWatchProgress`: without its text.
  */
 import { localScheduledTime } from "../scheduling/local-time.js";
 import type { ScheduleCheckKind } from "./schedule-check-contract.js";
@@ -71,6 +71,12 @@ export interface DescribedScheduleWatch {
   readonly notLookingSince?: { readonly errorCode: string; readonly reason: ScheduleCheckTrouble["kind"]; readonly sinceLocal: string };
   readonly script?: string;
   readonly sinceLocal: string;
+}
+
+/** How the check goes, without its text: for a block that stays in the history with every message. */
+export function describeWatchProgress(watch: ScheduleWatch, timezone: string): Omit<DescribedScheduleWatch, "mail" | "script"> & { readonly looksFor: ScheduleCheckKind } {
+  const { mail: _mail, script: _script, ...progress } = describeScheduleWatch(watch, timezone);
+  return { ...progress, looksFor: watch.kind };
 }
 
 export function describeScheduleWatch(watch: ScheduleWatch, timezone: string): DescribedScheduleWatch {

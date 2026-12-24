@@ -7,18 +7,24 @@
 -- position — что уже показано агенту: у скрипта отпечаток последнего вывода, у почты виденные письма. Её содержимое знает
 -- только сама проверка. Новая отметка сначала лежит в запуске и переходит сюда, когда запуск закончился.
 -- set_at — с какого времени следим по этому условию: всё, что подходило раньше, агент уже видел.
--- revision растёт при смене условия: проверка или запуск, начатые по старому условию, не портят отметку нового.
+-- revision новый у каждого условия и никогда не повторяется, даже если проверку сняли и поставили снова: взгляд или
+-- запуск, начатые по старому условию, не портят отметку нового.
+-- taken_at — когда взгляд начали, looked_at — начало последнего доведённого до конца. Собственный день расписания ждёт
+-- взгляда, начатого не раньше него: событие последних минут иначе пропало бы, а у однократного — навсегда.
 -- trouble — почему проверка сейчас не смотрит: broken — ошибка в скрипте, access_lost — нет доступа к почте,
 -- unavailable — песочница или сервис не отвечают. trouble_told — агенту об этом уже сказано; снимает только успех.
 -- retries — сорванные подряд запуски по находке: следующая попытка откладывается всё дальше.
+CREATE SEQUENCE agent_schedule_check_revisions AS integer;
 CREATE TABLE agent_schedule_checks (
   schedule_id uuid PRIMARY KEY REFERENCES agent_schedules(id) ON DELETE CASCADE,
   kind text NOT NULL CHECK (kind IN ('mail', 'script')),
   condition text NOT NULL CHECK (char_length(condition) BETWEEN 1 AND 4000),
   interval_minutes integer NOT NULL CHECK (interval_minutes BETWEEN 5 AND 1440),
-  revision integer NOT NULL DEFAULT 1 CHECK (revision > 0),
+  revision integer NOT NULL DEFAULT nextval('agent_schedule_check_revisions'),
   set_at timestamptz NOT NULL,
   next_check_at timestamptz NOT NULL,
+  taken_at timestamptz,
+  looked_at timestamptz,
   position jsonb,
   quiet_checks integer NOT NULL DEFAULT 0 CHECK (quiet_checks >= 0),
   last_checked_at timestamptz,
@@ -67,25 +73,29 @@ ALTER TABLE agent_schedules
 -- Долгое молчание (#638). silent_runs — запуски подряд, после которых человек ничего не получил; silent_since — время
 -- первого из них. idle_reviews — сколько раз за эту тишину агента уже спросили, нужен ли сценарий; idle_review_at и
 -- idle_review_runs — когда и на каком счёте спросили в последний раз. Порог следующего вопроса растёт с каждым.
--- idle_notice_due — агент промолчал и там, где обязан был написать человеку: напишет сам сервер.
+-- idle_notice — о чём человеку напишет сам сервер: ask — агент промолчал там, где обязан был спросить; paused — агент
+-- выключил молчащее расписание и не сказал об этом.
 ALTER TABLE agent_schedules
   ADD COLUMN silent_runs integer NOT NULL DEFAULT 0 CHECK (silent_runs >= 0),
   ADD COLUMN silent_since timestamptz,
   ADD COLUMN idle_reviews integer NOT NULL DEFAULT 0 CHECK (idle_reviews >= 0),
   ADD COLUMN idle_review_at timestamptz,
   ADD COLUMN idle_review_runs integer NOT NULL DEFAULT 0 CHECK (idle_review_runs >= 0),
-  ADD COLUMN idle_notice_due boolean NOT NULL DEFAULT false,
+  ADD COLUMN idle_notice text CHECK (idle_notice IN ('ask', 'paused')),
   ADD CONSTRAINT agent_schedule_silence_shape CHECK ((silent_runs = 0) = (silent_since IS NULL));
 
 -- outcome — чем кончился запуск для человека; пусто у запусков до этого выпуска, у сбоя и у идущего.
 -- reached_person — запуск уже отправил что-то инструментом: тогда ход без текста не считается молчанием.
--- idle_review — в этом запуске агента спрашивали, нужен ли сценарий.
+-- idle_review — в этом запуске агента спрашивали, нужен ли сценарий; person_must_hear — и велели написать человеку.
+-- paused_itself — запуск сам поставил своё расписание на паузу; паузу человека по одному расписанию от неё не отличить.
 ALTER TABLE agent_schedule_runs
   ADD COLUMN check_position jsonb,
   ADD COLUMN check_revision integer,
   ADD COLUMN outcome text CHECK (outcome IN ('delivered', 'offered', 'silent', 'withdrawn')),
   ADD COLUMN reached_person boolean NOT NULL DEFAULT false,
   ADD COLUMN idle_review boolean NOT NULL DEFAULT false,
+  ADD COLUMN person_must_hear boolean NOT NULL DEFAULT false,
+  ADD COLUMN paused_itself boolean NOT NULL DEFAULT false,
   DROP CONSTRAINT agent_schedule_runs_check_trigger_check,
   ADD CONSTRAINT agent_schedule_runs_check_trigger_check
     CHECK (check_trigger IN ('fired', 'failed', 'expired', 'access_lost', 'unavailable'));

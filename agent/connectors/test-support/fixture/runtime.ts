@@ -68,7 +68,7 @@ export function load(): ConnectorRuntime {
     mailCheck: {
       look: async () => fixtureMailLook,
       refusal: () => null,
-      start: async () => ({ kind: "ready", latest: ["id 1, from fixture"], matchesLastWeek: 1, position: { fixture: 1 } }),
+      start: async () => ({ kind: "ready", latest: ["id 1, from fixture"], matchesLastWeek: 1, onlyOwnLetters: false, position: { fixture: 1 } }),
     },
     async reminderCopy() {
       if (reminderCopy instanceof Error) throw reminderCopy;

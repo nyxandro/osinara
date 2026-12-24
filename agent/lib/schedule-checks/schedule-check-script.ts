@@ -2,6 +2,7 @@
  * A schedule's check as a Bash script in the sandbox of its chat (#638).
  *
  * Exports:
+ * - `SCRIPT_TOOL_OFF_CODE`: a script where Bash is turned off.
  * - `ScriptCheckTarget`: whose script it is and the chat's sandbox it runs in.
  * - `runCheckScript`: runs a script in a given sandbox and says what it means against what was already reported.
  * - `createScriptCheckRunner`: the same for a target, in its chat's sandbox.
@@ -28,6 +29,8 @@ import { cutToCodeUnits, replaceUnpairedSurrogates } from "../unicode-text.js";
 import { SCHEDULE_CHECK_OUTPUT_MAX_LENGTH, SCHEDULE_CHECK_SCRIPT_TIMEOUT_SECONDS, type ScheduleCheckResult } from "./schedule-check-contract.js";
 
 export const SCRIPT_CHECK_DETAIL_MAX_LENGTH = 1_500;
+/** The owner turned Bash off for this guest: a script is no way round it. */
+export const SCRIPT_TOOL_OFF_CODE = "AGENT_SCHEDULE_CHECK_SCRIPT_TOOL_OFF";
 const SCRIPT_VARIABLE = "OSINARA_CHECK_COMMAND";
 // Far above what the model is shown, far below the runner's limit.
 const STREAM_MAX_BYTES = 65_536;

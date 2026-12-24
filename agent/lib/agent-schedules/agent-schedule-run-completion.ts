@@ -10,8 +10,9 @@
  * Key constructs:
  * - A deliberately silent run advances `completed_runs` like a delivered one: `max_runs` limits
  *   executions, and a limited scenario that keeps finding nothing to report must still end.
- * - A run its check started leaves the schedule's own day where it was: a letter that came early must not cancel the day
- *   the agent set to look itself (#638). What the check found counts as seen here, in the same commit.
+ * - A run its check started before the own day leaves that day where it was: a letter that came early must not cancel the
+ *   day the agent set to look itself (#638). What the check found counts as seen here, in the same commit.
+ * - A run that only said the server cannot look spends none of `max_runs`: the watch it promised goes on.
  * - The runs after which the person got nothing are counted here, and a question left without an answer is noted for the
  *   server's own message (`schedule-checks/idle-review.ts`).
  * - The time a wake-up's own run set for its next check (#618) replaces the rhythm's, whatever the run's outcome;
@@ -21,15 +22,16 @@ import type { PoolClient } from "pg";
 
 import { AppError } from "../app-error.js";
 import { recordOperationalIncident } from "../operational-incidents/owner-alerts.js";
+import { RUN_OF_OWN_DAY } from "./claimed-agent-schedule.js";
 import { SCHEDULE_RUN_WITHDRAWN_CODE } from "./agent-schedule-former-author.js";
 import { scheduleFailureSummary } from "./agent-schedule-failure-summary.js";
 import { nextAgentScheduleOccurrence } from "./agent-schedule-next-occurrence.js";
 import { recordProactiveDelivery } from "../proactive-deliveries/proactive-delivery-repository.js";
 import type { AgentScheduleExecutionContext, AgentScheduleRecurrenceKind, AgentScheduleScope } from "./agent-schedule-record.js";
 import type { JsonObject } from "../../runtime/json.js";
-import { idleReviewDue, idleReviewMustTell, silenceAfterRun } from "../schedule-checks/idle-review.js";
+import { idleReviewDue, silenceAfterRun } from "../schedule-checks/idle-review.js";
 import { settleScheduleCheckRun } from "../schedule-checks/schedule-check-store.js";
-import { saveSilence, SILENCE_COLUMNS, type SilenceRow, silenceOf } from "../schedule-checks/schedule-silence-row.js";
+import { type IdleNoticeChange, saveSilence, SILENCE_COLUMNS, type SilenceRow, silenceOf } from "../schedule-checks/schedule-silence-row.js";
 
 interface ActiveRunRow extends SilenceRow {
   chat_disconnected: boolean;
@@ -37,9 +39,11 @@ interface ActiveRunRow extends SilenceRow {
   check_revision: number | null;
   check_trigger: string | null;
   delivery_may_have_happened: boolean;
-  has_check: boolean;
   idle_review: boolean;
   next_run_at: Date;
+  own_day: boolean;
+  paused_itself: boolean;
+  person_must_hear: boolean;
   reached_by_tool: boolean;
   scheduled_for: Date;
   scope: AgentScheduleScope;
@@ -93,8 +97,9 @@ export interface CompleteDeliveredAgentScheduleRunInput {
 }
 
 /**
- * Counts a run after which the person got nothing, and closes the question it carried. An external group is never asked:
- * its owner hears from the server. Neither is a person who was to hear about it now and did not: the server writes.
+ * Counts a run after which the person got nothing, and closes the question it carried. The server writes itself where the
+ * agent did not: to a person who was to hear now, to one whose schedule the asked run turned off in silence, and to the owner
+ * of an external group, which is never asked. A later silent run leaves that word standing until it is sent.
  */
 async function countSilence(client: PoolClient, row: ActiveRunRow, reachedPerson: boolean, completedAt: Date): Promise<void> {
   const before = silenceOf(row);
@@ -102,11 +107,14 @@ async function countSilence(client: PoolClient, row: ActiveRunRow, reachedPerson
   const reviewed = row.idle_review ||
     (ofGroup && !reachedPerson && idleReviewDue(before, { foundByCheck: false, hasCheck: false, timezone: row.timezone }, completedAt) !== null);
   const silence = silenceAfterRun(before, { completedAt, reachedPerson, reviewed, scheduledFor: row.scheduled_for });
-  const noticeDue = reviewed && !reachedPerson && (ofGroup || idleReviewMustTell(before, row.has_check));
-  await saveSilence(client, row.schedule_id, silence, { noticeDue });
+  const notice: IdleNoticeChange = reachedPerson
+    ? null
+    : reviewed && row.paused_itself ? "paused"
+    : reviewed && (ofGroup || row.person_must_hear) ? "ask" : "keep";
+  await saveSilence(client, row.schedule_id, silence, notice);
   if (reviewed) {
     console.info(JSON.stringify({
-      code: "AGENT_SCHEDULE_IDLE_REVIEW", noticeDue, reachedPerson, reviews: silence.reviews, scheduleId: row.schedule_id,
+      code: "AGENT_SCHEDULE_IDLE_REVIEW", notice, reachedPerson, reviews: silence.reviews, scheduleId: row.schedule_id,
       silentRuns: silence.silentRuns,
     }));
   }
@@ -129,7 +137,7 @@ export async function finishActiveAgentScheduleRun(
             schedule.occurrence_index, schedule.requested_next_run_at,
             schedule.next_run_at, schedule.scope, ${SILENCE_COLUMNS("schedule")},
             run.scheduled_for, run.check_trigger, run.check_position, run.check_revision, run.idle_review,
-            EXISTS (SELECT 1 FROM agent_schedule_checks watched WHERE watched.schedule_id = schedule.id) AS has_check,
+            run.person_must_hear, run.paused_itself, ${RUN_OF_OWN_DAY} AS own_day,
             -- A voice message, a card or a poll sent by a tool reached the person though the run wrote nothing.
             (run.reached_person OR EXISTS (
               SELECT 1 FROM proactive_deliveries sent WHERE sent.source_kind = 'agent_schedule' AND sent.source_id = run.id
@@ -184,7 +192,7 @@ export async function finishActiveAgentScheduleRun(
   // The run row is terminal before the schedule is re-opened, avoiding overlap windows.
   await client.query(
     `UPDATE agent_schedule_runs
-        SET status = $2, completed_at = $3, error_code = $4, outcome = $5, updated_at = $3
+        SET status = $2, completed_at = $3, error_code = $4, outcome = $5, check_position = NULL, updated_at = $3
       WHERE id = $1`,
     [
       row.run_id, errorCode === null ? "completed" : "failed", input.completedAt, errorCode,
@@ -202,16 +210,18 @@ export async function finishActiveAgentScheduleRun(
   // History chunks exist only to serve the active model run and must not become retained copies.
   await client.query("DELETE FROM agent_schedule_history_snapshots WHERE run_id = $1", [row.run_id]);
 
-  const completedRuns = row.completed_runs + (errorCode === null ? 1 : 0);
+  const cannotLookOnly = row.check_trigger !== null && row.check_trigger !== "fired" && !row.own_day;
+  const completedRuns = row.completed_runs + (errorCode === null && !cannotLookOnly ? 1 : 0);
   const limitReached = row.max_runs !== null && completedRuns >= row.max_runs;
   // An unconfirmed run is never repeated — the run row above is terminal and the next occurrence is a new
   // one — but it no longer stops a recurring scenario for good (owner's decision 18.11.2026): a Telegram
   // 5xx or a lost connection once a month would otherwise leave an hourly scenario off until re-enabled.
-  const requested = row.requested_next_run_at === null
+  // A time equal to this run's own would only name it again.
+  const requested = row.requested_next_run_at === null || row.requested_next_run_at.getTime() === row.scheduled_for.getTime()
     ? null : { next_index: row.occurrence_index, next_run_at: row.requested_next_run_at };
   const next = limitReached
     ? null
-    : requested ?? (row.check_trigger !== null
+    : requested ?? (row.check_trigger !== null && !row.own_day
       ? { next_index: row.occurrence_index, next_run_at: row.next_run_at }
       : await nextAgentScheduleOccurrence(client, row.schedule_id, row.recurrence_kind, input.completedAt));
   if (!next) {

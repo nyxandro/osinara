@@ -79,6 +79,10 @@ describe("the question about a silent schedule", () => {
     );
     expect(useless(9)).toBeNull();
     expect(useless(10)).toMatchObject({ silentRuns: 10 });
+    // However many come in one evening, their question waits for the day.
+    expect(idleReviewDue(
+      { ...NO_SILENCE, silentRuns: 60, silentSince: START }, { foundByCheck: true, hasCheck: true, timezone: "UTC" }, new Date("2026-11-20T23:30:00Z"),
+    )).toBeNull();
   });
 
   it("asks a scenario that is silent by design only a few times a year, whatever its rhythm", () => {

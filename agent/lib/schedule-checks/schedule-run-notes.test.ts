@@ -16,7 +16,7 @@ const WATCH = {
   condition: "from:shop.example", everyMinutes: 5, kind: "mail" as const, lastCheckedAt: new Date("2026-12-24T08:55:00Z"), lastFoundAt: null, quietChecks: 288, since: new Date("2026-12-01T06:00:00Z"), trouble: null,
 };
 const input = (overrides: Partial<ScheduleRunNotesInput> = {}): ScheduleRunNotesInput =>
-  ({ executionContext: "isolated", found: null, idleReview: null, timezone: "Europe/Moscow", watch: null, ...overrides });
+  ({ executionContext: "isolated", found: null, idleReview: null, ownDay: false, recurrenceKind: "monthly", timezone: "Europe/Moscow", watch: null, ...overrides });
 const text = (overrides: Partial<ScheduleRunNotesInput>) => scheduleRunNotes(input(overrides)).join("\n");
 
 describe("scheduleRunNotes", () => {
@@ -41,13 +41,28 @@ describe("scheduleRunNotes", () => {
     if (trigger === "fired") expect(text({ executionContext: "conversation", found, watch: WATCH })).toContain("update `check`");
   });
 
-  it("tells a run on the own day how the watch has gone", () => {
-    const own = text({ watch: { ...WATCH, trouble: { errorCode: "AGENT_GMAIL_UNAVAILABLE", kind: "unavailable", since: new Date("2026-12-24T08:00:00Z") } } });
+  it("tells a run on the own day how the watch has gone, and never calls a blind server a quiet one", () => {
+    const own = text({ ownDay: true, watch: WATCH });
     expect(own).toContain("\"checksWithoutFindInRow\":288");
-    expect(own).toContain("\"sinceLocal\":\"2026-12-24 11:00:00 Europe/Moscow\"");
+    expect(own).toContain("nothing new");
+    const blind = text({ ownDay: true, watch: { ...WATCH, trouble: { errorCode: "AGENT_MAIL_UNAVAILABLE", kind: "unavailable", since: new Date("2026-12-24T08:00:00Z") } } });
+    expect(blind).toContain("\"sinceLocal\":\"2026-12-24 11:00:00 Europe/Moscow\"");
+    expect(blind).toContain("proves nothing");
+    expect(blind).not.toContain("nothing new");
     expect(own).toContain("\"sinceLocal\":\"2026-12-01 09:00:00 Europe/Moscow\"");
     expect(own).toContain("in:spam");
     expect(own).not.toContain("trigger");
+  });
+
+  it("says that a one-time day ends the watch, with a find or without, and how to go on", () => {
+    const last = { ownDay: true, recurrenceKind: "once" as const, watch: WATCH };
+    expect(text(last)).toContain("last day of the watch");
+    expect(text(last)).toContain("«Следить ещё»");
+    expect(text({ ...last, executionContext: "conversation" })).toContain("update `nextRunAt`");
+    expect(text({ ...last, found: { kind: "mail", output: "new letters: 1", trigger: "fired" } })).toContain("last day of the watch");
+    // A letter that came before that day ends nothing.
+    expect(text({ ...last, found: { kind: "mail", output: "new letters: 1", trigger: "fired" }, ownDay: false })).not.toContain("last day");
+    expect(text({ ownDay: true, watch: WATCH })).not.toContain("last day");
   });
 
   it("asks about a silence within what the run may change, and says when the person must hear", () => {
@@ -56,6 +71,9 @@ describe("scheduleRunNotes", () => {
     expect(quietly).toContain("\"runsInRowWithoutAnythingForThePerson\":170");
     expect(quietly).toContain("personMustHear is false");
     expect(quietly).toContain("`check` with `mail`");
+    // A watch over the mail may have the wrong search, and a separate run may correct that alone.
+    expect(text({ idleReview, watch: WATCH })).toContain("update with `check` alone");
+    expect(text({ idleReview, watch: { ...WATCH, kind: "script" } })).toContain("it changes only in the chat");
     const aloud = text({ executionContext: "conversation", idleReview: { ...idleReview, mustTellPerson: true } });
     expect(aloud).toContain("personMustHear is true");
     expect(aloud).toContain("change the condition");

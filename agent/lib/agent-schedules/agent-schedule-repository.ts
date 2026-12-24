@@ -341,10 +341,10 @@ export const agentScheduleRepository = {
       if (fromIdleReview) {
         await requireIdleReviewUpdate(client, {
           changedFields: changedScheduleFields(input), check: input.check === null ? null : input.check?.spec,
-          current: rowToRecurrence(schedule), nextRunAt, recurrence, run: auth.scheduledRun!, scheduleId: id,
+          current: rowToRecurrence(schedule), looksIntoMail: schedule.watch?.kind === "mail", nextRunAt, recurrence, run: auth.scheduledRun!, scheduleId: id,
         });
       }
-      const deferNextRun = fromWakeup?.deferNextRun === true || (fromIdleReview && schedule.status === "leased");
+      const deferNextRun = fromWakeup?.deferNextRun === true || (fromIdleReview && nextRunAt !== undefined && schedule.status === "leased");
       // The wake-up turn of this very schedule may still fix its check, note, next check and limit while it runs.
       const ownRun = fromIdleReview || (auth.wakeupScheduleId === id && isWakeupContentUpdate(input));
       if (schedule.status === "leased" && !pauseOnly && !ownRun) {
@@ -431,7 +431,13 @@ export const agentScheduleRepository = {
       if (input.check === null) await removeScheduleCheck(client, id);
       else if (input.check !== undefined) await replaceScheduleCheck(client, id, input.check.spec, input.check.firstLook);
       // The person has just seen to the schedule: its silence so far says nothing about what they want now.
-      if (auth.wakeupScheduleId === undefined && auth.scheduledRun === undefined && !pauseOnly) await forgetSilence(client, id);
+      const fromPerson = auth.wakeupScheduleId === undefined && auth.scheduledRun === undefined;
+      if (fromPerson && !pauseOnly) await forgetSilence(client, id);
+      // Who turned it off decides whether the person has to be told (`schedule-idle-notices.ts`).
+      if (fromPerson && pauseOnly) await client.query("UPDATE agent_schedules SET idle_notice = NULL WHERE id = $1", [id]);
+      if (!fromPerson && pauseOnly) {
+        await client.query("UPDATE agent_schedule_runs SET paused_itself = true WHERE schedule_id = $1 AND status = 'running'", [id]);
+      }
       updated.rows[0] = (await selectAgentSchedule(client, auth.familyId, id))!;
       await client.query(
         `INSERT INTO agent_schedule_operations
@@ -552,7 +558,9 @@ export const agentScheduleRepository = {
             SET status = 'active', next_run_at = now(), attempts = 0,
                 -- The day already set still comes: the run now is one more, not that one moved. A plain one-time schedule
                 -- has nothing after its run.
-                requested_next_run_at = CASE WHEN next_run_at > now() AND (recurrence_kind <> 'once' OR $2) THEN next_run_at END,
+                requested_next_run_at = CASE WHEN next_run_at > now() AND (recurrence_kind <> 'once' OR $2) THEN next_run_at
+                                             -- Asked for twice before the first run began, or after its start failed.
+                                             WHEN requested_next_run_at > now() THEN requested_next_run_at END,
                 -- "Run it now" outranks a "read" press (#480): the skip would swallow the run.
                 skipped_until = NULL, skipped_at = NULL,
                 pause_requested = false, last_error_code = NULL, updated_at = now()

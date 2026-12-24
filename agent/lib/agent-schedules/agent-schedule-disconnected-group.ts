@@ -2,8 +2,8 @@
  * Occurrences of a disconnected group's schedules pass without running (#465).
  *
  * Export:
- * - `passDisconnectedGroupSchedules`: closes every due occurrence of a disconnected group's schedule
- *   or monitor, before anything is claimed.
+ * - `passDisconnectedGroupSchedules`: closes every due occurrence of a disconnected group's schedule,
+ *   before anything is claimed.
  *
  * The owner's rule: while the group is disconnected its processes do not run, and nothing of them comes
  * later. A one-off schedule ends; a repeating one moves to its next time after now through the same
@@ -13,7 +13,7 @@
 import type { PoolClient } from "pg";
 
 import type { AgentScheduleRecurrenceKind } from "./agent-schedule-record.js";
-import { nextAgentScheduleOccurrence } from "./agent-schedule-next-occurrence.js";
+import { passAgentScheduleOccurrence } from "./agent-schedule-next-occurrence.js";
 
 export async function passDisconnectedGroupSchedules(client: PoolClient, now: Date): Promise<number> {
   const due = await client.query<{
@@ -29,21 +29,7 @@ export async function passDisconnectedGroupSchedules(client: PoolClient, now: Da
     [now],
   );
   for (const schedule of due.rows) {
-    const next = await nextAgentScheduleOccurrence(client, schedule.id, schedule.recurrence_kind, now);
-    // A monitor's watch never runs past its end: a next tick after it means the watch is over.
-    if (next === null) {
-      await client.query(
-        "UPDATE agent_schedules SET status = 'completed', attempts = 0, last_error_code = NULL, updated_at = $2 WHERE id = $1",
-        [schedule.id, now],
-      );
-    } else {
-      await client.query(
-        `UPDATE agent_schedules
-            SET next_run_at = $2, occurrence_index = $3, attempts = 0, last_error_code = NULL, updated_at = $4
-          WHERE id = $1`,
-        [schedule.id, next.next_run_at, next.next_index, now],
-      );
-    }
+    await passAgentScheduleOccurrence(client, schedule, now, now);
     await client.query(
       `INSERT INTO audit_events (family_id, event_type, subject_id, metadata)
        VALUES ($1, 'agent_schedule.skipped_group_disconnected', $2, '{}'::jsonb)`,

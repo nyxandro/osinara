@@ -40,6 +40,8 @@ const wakeup: PreparedConversationWakeup = {
   idleReview: null,
   maxRuns: 6,
   messageThreadId: null,
+  ownDay: true,
+  recurrenceKind: "daily",
   role: "owner",
   runId: "00000000-0000-4000-8000-0000000000r1",
   sandboxSessionId: "00000000-0000-4000-8000-0000000000t1",
@@ -146,6 +148,13 @@ describe("conversationWakeupMessage", () => {
 
     expect(message.indexOf("<event_check>")).toBeGreaterThan(message.indexOf("</conversation_wakeup>"));
     expect(message).toContain("Запись открыта");
+    expect(message).toContain("this is the last run");
+  });
+
+  it("does not call a run the last one when it only says the server cannot look", () => {
+    const { message } = conversationWakeupMessage({ ...wakeup, completedRuns: 5, found: { kind: "mail", output: null, trigger: "access_lost" }, ownDay: false }, NOW);
+
+    expect(message).not.toContain("this is the last run");
   });
 });
 
@@ -187,7 +196,7 @@ describe("formatPlannedWakeupsContext", () => {
       everyMinutes: 5,
       lastCheckedLocal: "2026-09-25 12:50:00 Europe/Moscow",
       lastFoundLocal: null,
-      mail: "from:clinic.example",
+      looksFor: "mail",
       sinceLocal: "2026-09-20 09:00:00 Europe/Moscow",
       notLookingSince: { errorCode: "AGENT_MAIL_ACCESS_LOST", reason: "access_lost", sinceLocal: "2026-09-25 12:55:00 Europe/Moscow" },
     });

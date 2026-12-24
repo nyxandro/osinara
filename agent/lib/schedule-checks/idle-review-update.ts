@@ -6,8 +6,8 @@
  * - `requireIdleReviewUpdate`: refuses a change that is not one of the choices of the question.
  *
  * Such a run reads letters and pages somebody else wrote, so outside the question it may only pause itself (#637). The
- * question is about the schedule's own usefulness, and its choices cannot be turned to harm: run more rarely, or let the
- * server look into the mail. The task, a script and other schedules still change only in a turn with a person.
+ * question is about the schedule's own usefulness, and its choices cannot be turned to harm: run more rarely, let the server
+ * look into the mail, or look for something else there. The task, a script and other schedules still change only in a turn with a person.
  */
 import type { PoolClient } from "pg";
 
@@ -23,7 +23,7 @@ function needsPerson(): AppError {
   return new AppError(
     "AGENT_SCHEDULE_CHANGE_NEEDS_PERSON",
     "Запуск без человека меняет своё расписание, только когда его спросили о долгом молчании (idle_review), и только так: реже запускаться " +
-      "(recurrence вместе с nextRunAt) или поручить серверу проверку почты (check с mail). Остальное человек просит в чате: сообщите в итоге, что нужно поменять",
+      "(recurrence вместе с nextRunAt), поручить серверу проверку почты или поправить её поиск (check с mail). Остальное человек просит в чате: сообщите в итоге, что нужно поменять",
     { isExpectedRefusal: true },
   );
 }
@@ -47,6 +47,8 @@ export async function requireIdleReviewUpdate(
     readonly changedFields: readonly string[];
     readonly check: ScheduleCheckSpec | null | undefined;
     readonly current: AgentScheduleRecurrence;
+    /** The server looks into the mail for it already: the search may change alone. */
+    readonly looksIntoMail: boolean;
     readonly nextRunAt: Date | undefined;
     readonly recurrence: AgentScheduleRecurrence | undefined;
     readonly run: { readonly runId: string; readonly scheduleId: string };
@@ -60,6 +62,9 @@ export async function requireIdleReviewUpdate(
     [input.run.runId, input.scheduleId],
   );
   if (asked.rowCount !== 1) throw needsPerson();
+  const rhythmStays = input.recurrence === undefined && input.nextRunAt === undefined;
+  if (input.looksIntoMail && input.check !== undefined && (rhythmStays ||
+    (input.recurrence !== undefined && input.nextRunAt !== undefined && periodMinutes(input.recurrence) >= periodMinutes(input.current)))) return;
   if (input.recurrence === undefined || input.nextRunAt === undefined || periodMinutes(input.recurrence) <= periodMinutes(input.current)) {
     throw new AppError(
       "AGENT_SCHEDULE_IDLE_REVIEW_NOT_RARER",

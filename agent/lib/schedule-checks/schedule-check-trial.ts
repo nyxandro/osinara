@@ -28,7 +28,8 @@ import { escapeUntrustedContextJson } from "../untrusted-context-json.js";
 import { type FirstLookedCheck, LETTERS_BY_SENDERS, type ScheduleCheckSpec } from "./schedule-check-contract.js";
 import { requireOwnDay } from "./schedule-check-input.js";
 import { startMailCheck } from "./schedule-check-mail.js";
-import { runCheckScript } from "./schedule-check-script.js";
+import { checkMayUse, SCRIPT_CHECK_TOOL } from "./schedule-check-rights.js";
+import { runCheckScript, SCRIPT_TOOL_OFF_CODE } from "./schedule-check-script.js";
 
 export type ScheduleCheckChange = { readonly check: ScheduleCheckSpec } & (
   | { readonly action: "create"; readonly firstRunAt: Date; readonly recurrence: AgentScheduleRecurrence; readonly scope: "family" | "personal" }
@@ -41,6 +42,8 @@ interface Trial {
 }
 
 interface CheckOwner {
+  /** Only the pace changes: the check goes on from its last look (`schedule-check-store.ts`). */
+  readonly repaced: boolean;
   readonly scope: "family" | "personal";
   readonly userId: string;
 }
@@ -59,7 +62,7 @@ async function requireCheckAllowed(auth: AgentScheduleAuthorization, change: Sch
     requireNoScheduleCreatedFromWakeup(auth.wakeupScheduleId);
     requireAgentScheduleDestination(auth, change.scope);
     requireOwnDay(change.recurrence, change.firstRunAt, now);
-    return { scope: change.scope, userId: auth.userId };
+    return { repaced: false, scope: change.scope, userId: auth.userId };
   }
   const client = await database().connect();
   try {
@@ -73,7 +76,8 @@ async function requireCheckAllowed(auth: AgentScheduleAuthorization, change: Sch
       throw new AppError("AGENT_SCHEDULE_RUN_IN_PROGRESS", "Запланированный сценарий сейчас выполняется. Повторите изменение после завершения");
     }
     requireOwnDay(change.recurrence ?? rowToRecurrence(schedule), change.nextRunAt ?? schedule.next_run_at, now);
-    return { scope: schedule.scope, userId: schedule.author_user_id };
+    const repaced = schedule.watch !== null && schedule.watch.kind === change.check.kind && schedule.watch.condition === change.check.condition;
+    return { repaced, scope: schedule.scope, userId: schedule.author_user_id };
   } finally {
     client.release();
   }
@@ -87,13 +91,23 @@ export interface TriedScheduleCheck {
 
 const ALREADY_SEEN = "This is there now and is saved as seen: only something new starts a run.";
 
-async function tryScript(spec: ScheduleCheckSpec, at: Date, trial: Trial): Promise<TriedScheduleCheck> {
+const PACE_ONLY = "Only the pace changed: the server goes on from its last look, and whatever came since then still starts a run. Do not report it now.";
+
+async function tryScript(auth: AgentScheduleAuthorization, spec: ScheduleCheckSpec, owner: CheckOwner, at: Date, trial: Trial): Promise<TriedScheduleCheck> {
+  if (!await checkMayUse(auth.familyId, SCRIPT_CHECK_TOOL)) {
+    throw new AppError(SCRIPT_TOOL_OFF_CODE, "Владелец выключил здесь Bash, поэтому следить скриптом нельзя. Скажите об этом человеку", { isExpectedRefusal: true });
+  }
   const look = await runCheckScript(await trial.getSandbox(), spec.condition, null);
   switch (look.kind) {
     case "quiet": return { check: { firstLook: { at, position: null }, spec }, report: { firstLook: { printed: null } } };
     case "found": return {
       check: { firstLook: { at, position: look.position }, spec },
-      report: { firstLook: { note: `${ALREADY_SEEN} If it is the awaited event itself, tell the person now and delete this schedule.`, printed: look.output } },
+      report: {
+        firstLook: {
+          note: owner.repaced ? PACE_ONLY : `${ALREADY_SEEN} If it is the awaited event itself, tell the person now and pause this schedule.`,
+          printed: look.output,
+        },
+      },
     };
     case "broken": throw new AppError(
       look.errorCode,
@@ -104,24 +118,27 @@ async function tryScript(spec: ScheduleCheckSpec, at: Date, trial: Trial): Promi
 }
 
 async function tryMail(auth: AgentScheduleAuthorization, spec: ScheduleCheckSpec, owner: CheckOwner, at: Date): Promise<TriedScheduleCheck> {
-  const started = await startMailCheck({ familyId: auth.familyId, ...owner }, spec.condition);
+  const started = await startMailCheck({ familyId: auth.familyId, scope: owner.scope, userId: owner.userId }, spec.condition);
   return {
     check: { firstLook: { at, position: started.position }, spec },
     report: {
       firstLook: withForeignTextNote(LETTERS_BY_SENDERS, {
         latestLetters: started.latest,
         matchesLastWeek: started.matchesLastWeek,
-        note: started.latest.length === 0
-          ? "This search has never matched a letter. That is right for a sender who has not written yet; otherwise find such a letter with the mail tool and correct the search now, for a wrong one stays silent forever."
-          : ALREADY_SEEN,
+        note: owner.repaced ? PACE_ONLY : started.latest.length > 0 ? ALREADY_SEEN : started.onlyOwnLetters ? ONLY_OWN_LETTERS : NEVER_MATCHED,
       }),
     },
   };
 }
 
+const NEVER_MATCHED =
+  "This search has never matched a letter. That is right for a sender who has not written yet; otherwise find such a letter with the mail tool and correct the search now, for a wrong one stays silent forever.";
+const ONLY_OWN_LETTERS =
+  "So far this search matches only letters the person sent themselves; a letter that comes will be reported. That is right while the first answer is awaited.";
+
 export async function tryScheduleCheck(auth: AgentScheduleAuthorization, change: ScheduleCheckChange, trial: Trial): Promise<TriedScheduleCheck> {
   const at = new Date();
   if (await isApplied(auth, trial.operationKey)) return { check: { firstLook: { at, position: null }, spec: change.check }, report: {} };
   const owner = await requireCheckAllowed(auth, change, at);
-  return change.check.kind === "script" ? await tryScript(change.check, at, trial) : await tryMail(auth, change.check, owner, at);
+  return change.check.kind === "script" ? await tryScript(auth, change.check, owner, at, trial) : await tryMail(auth, change.check, owner, at);
 }

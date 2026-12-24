@@ -4,6 +4,7 @@
  * Exports:
  * - `ClaimedAgentSchedule`: the leased schedule, its author and the run it is leased for.
  * - `ScheduleRunCheck`: what the schedule's check found, on a run a check started.
+ * - `RUN_OF_OWN_DAY`: whether a run is the one of its schedule's own day, by the time it is for.
  * - `CLAIMABLE_SCHEDULE_COLUMNS`, `ClaimableScheduleRow`: the projection both claims read — a schedule whose own day
  *   came and one whose check found something. It needs `schedule`, `membership` and `users`.
  * - `claimedAgentSchedule`: a row with its lease and run.
@@ -40,6 +41,8 @@ export interface ClaimedAgentSchedule {
   leaseToken: string;
   messageThreadId: string | null;
   nextRunAt: string;
+  /** The schedule's own day came, whether or not its check found something at that moment. */
+  ownDay: boolean;
   recurrenceKind: AgentScheduleRecurrenceKind;
   role: "member" | "owner" | "recovery_owner";
   runId: string;
@@ -80,6 +83,12 @@ export interface ClaimableScheduleRow {
   user_request: string;
 }
 
+/**
+ * A run its check started before the own day is for the moment of the find; one of the own day, for that day. Needs `run` and
+ * `schedule`. The schedule keeps microseconds, and a run's time passed through a JavaScript date.
+ */
+export const RUN_OF_OWN_DAY = "run.scheduled_for = date_trunc('milliseconds', schedule.next_run_at)";
+
 export const CLAIMABLE_SCHEDULE_COLUMNS = `schedule.id::text, schedule.family_id::text, schedule.author_user_id::text,
   schedule.group_id::text, schedule.scope, schedule.title, schedule.user_request, schedule.scenario_prompt,
   schedule.timezone, schedule.recurrence_kind, schedule.next_run_at, schedule.telegram_chat_id,
@@ -89,7 +98,7 @@ export const CLAIMABLE_SCHEDULE_COLUMNS = `schedule.id::text, schedule.family_id
 
 export function claimedAgentSchedule(
   row: ClaimableScheduleRow,
-  run: Pick<ClaimedAgentSchedule, "found" | "idleReview" | "leaseToken" | "runId" | "watch"> & { readonly scheduledFor: Date },
+  run: Pick<ClaimedAgentSchedule, "found" | "idleReview" | "leaseToken" | "ownDay" | "runId" | "watch"> & { readonly scheduledFor: Date },
 ): ClaimedAgentSchedule {
   return {
     authorUserId: row.author_user_id,
@@ -107,6 +116,7 @@ export function claimedAgentSchedule(
     maxRuns: row.max_runs,
     messageThreadId: row.message_thread_id,
     nextRunAt: run.scheduledFor.toISOString(),
+    ownDay: run.ownDay,
     recurrenceKind: row.recurrence_kind,
     role: row.role,
     runId: run.runId,

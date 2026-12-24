@@ -20,6 +20,7 @@ const job: ClaimedAgentSchedule = {
   maxRuns: null,
   found: null,
   idleReview: null,
+  ownDay: true,
   watch: null,
   authorUserId: "user-1",
   capabilityAllowlist: [],

@@ -8,16 +8,15 @@
  * Key constructs:
  * - The mailbox follows from the schedule: a personal one looks into its author's, one of the family's group into the
  *   family's. The model never names it.
- * - A check looks only where the mail tool of that chat may: the owner may have turned it off for a guest, and a check that
- *   went on reading would be wider than what the agent itself can read.
+ * - A check looks only where the mail tool of that chat may (`schedule-check-rights.ts`).
  * - The core knows a connector only by its slot; one that failed to load leaves its checks waiting, their position kept.
  */
 import { FAILED_CONNECTORS, LOADED_CONNECTORS } from "../../connectors/loaded-connectors.js";
 import type { ConnectorDeclaration, MailCheck, MailCheckProfile } from "../../connectors/host/contract.js";
 import type { JsonObject } from "../../runtime/json.js";
-import { loadGuestAccessPolicy } from "../guests/guest-repository.js";
 import { ModelFacingError } from "../model-facing-error.js";
 import { cutToCodeUnits } from "../unicode-text.js";
+import { type CheckRight, checkMayUse } from "./schedule-check-rights.js";
 import { SCHEDULE_CHECK_MAIL_TIMEOUT_MILLISECONDS, SCHEDULE_CHECK_OUTPUT_MAX_LENGTH, type ScheduleCheckResult } from "./schedule-check-contract.js";
 
 /** `check` is null while the connector is down. */
@@ -28,17 +27,12 @@ export interface MailCheckProvider {
 }
 
 interface Dependencies {
-  readonly guestPolicy: (familyId: string) => Promise<{ readonly active: boolean; readonly disabledTools: ReadonlySet<string> } | null>;
+  readonly mayUse: CheckRight;
   readonly provider: MailCheckProvider | null;
 }
 
 const NO_PROVIDER = "AGENT_SCHEDULE_CHECK_MAIL_UNAVAILABLE";
 const TOOL_OFF = "AGENT_SCHEDULE_CHECK_MAIL_TOOL_OFF";
-
-async function toolAllowed(dependencies: Dependencies, provider: MailCheckProvider, familyId: string): Promise<boolean> {
-  const guest = await dependencies.guestPolicy(familyId);
-  return guest === null || (guest.active && !guest.disabledTools.has(provider.tool));
-}
 
 /** The letters as the run reads them; a pile is cut to what the database holds, and its size is still said. */
 function described(letters: readonly string[], total: number): string {
@@ -59,7 +53,7 @@ export function createMailCheckRunner(dependencies: Dependencies): MailCheckRunn
   return async (profile, query, position) => {
     const { provider } = dependencies;
     if (provider === null || provider.check === null) return { errorCode: NO_PROVIDER, kind: "unavailable" };
-    if (!await toolAllowed(dependencies, provider, profile.familyId)) return { errorCode: TOOL_OFF, kind: "access_lost" };
+    if (!await dependencies.mayUse(profile.familyId, provider.tool)) return { errorCode: TOOL_OFF, kind: "access_lost" };
     const signal = AbortSignal.timeout(SCHEDULE_CHECK_MAIL_TIMEOUT_MILLISECONDS);
     if (position === null) {
       const started = await provider.check.start(profile, query, signal);
@@ -81,6 +75,7 @@ function refused(code: string, reason: string, correction: string, category: "au
 export interface StartedMailCheck {
   readonly latest: readonly string[];
   readonly matchesLastWeek: number;
+  readonly onlyOwnLetters: boolean;
   readonly position: JsonObject;
 }
 
@@ -93,7 +88,7 @@ export function createMailCheckStart(dependencies: Dependencies) {
     if (provider.check === null) {
       throw refused(NO_PROVIDER, `${provider.title} сейчас не работает, проверка почты не поставлена`, "Скажите об этом человеку и предложите поставить её позже.", "dependency");
     }
-    if (!await toolAllowed(dependencies, provider, profile.familyId)) {
+    if (!await dependencies.mayUse(profile.familyId, provider.tool)) {
       throw refused(TOOL_OFF, "Владелец выключил здесь инструмент почты, поэтому следить за письмами нельзя", "Скажите об этом человеку.", "authorization");
     }
     const refusal = provider.check.refusal(query);
@@ -101,7 +96,7 @@ export function createMailCheckStart(dependencies: Dependencies) {
     const started = await provider.check.start(profile, query, AbortSignal.timeout(SCHEDULE_CHECK_MAIL_TIMEOUT_MILLISECONDS));
     if (started.kind === "ready") return started;
     throw started.kind === "access_lost"
-      ? refused(started.code, `К почте нет доступа: аккаунт ${provider.title} не подключён или доступ истёк`, "Предложите человеку подключить аккаунт, потом поставьте проверку заново.", "authorization")
+      ? refused(started.code, started.detail ?? `К почте нет доступа: аккаунт ${provider.title} не подключён или доступ истёк`, "Предложите человеку подключить аккаунт с почтой, потом поставьте проверку заново.", "authorization")
       : refused(started.code, `${provider.title} сейчас не отвечает, проверка почты не поставлена`, "Повторите вызов один раз; если снова не вышло, скажите человеку и предложите поставить её позже.", "dependency");
   };
 }
@@ -114,7 +109,7 @@ function installedProvider(): MailCheckProvider | null {
   return down === undefined ? null : of(down.declaration, null);
 }
 
-const PRODUCTION: Dependencies = { guestPolicy: (familyId) => loadGuestAccessPolicy(familyId), provider: installedProvider() };
+const PRODUCTION: Dependencies = { mayUse: checkMayUse, provider: installedProvider() };
 
 export const runMailCheck = createMailCheckRunner(PRODUCTION);
 export const startMailCheck = createMailCheckStart(PRODUCTION);

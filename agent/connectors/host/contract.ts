@@ -185,11 +185,11 @@ export interface MailCheckProfile {
  */
 export interface MailCheck {
   /**
-   * The first look: what matches already is not news. `latest` is one line per letter, newest first; without a match in the
-   * last week, of older ones.
+   * The first look: what matches already is not news. `latest` is one line per letter that came, newest first; without one in
+   * the last week, of older ones. `onlyOwnLetters`: the search matched, but only letters the person sent or drafted.
    */
   start(profile: MailCheckProfile, query: string, signal: AbortSignal): Promise<
-    | { readonly kind: "ready"; readonly latest: readonly string[]; readonly matchesLastWeek: number; readonly position: JsonObject }
+    | { readonly kind: "ready"; readonly latest: readonly string[]; readonly matchesLastWeek: number; readonly onlyOwnLetters: boolean; readonly position: JsonObject }
     | MailCheckFailure
   >;
   look(profile: MailCheckProfile, query: string, position: JsonObject, signal: AbortSignal): Promise<
@@ -202,8 +202,11 @@ export interface MailCheck {
 }
 
 export type MailCheckFailure =
-  /** Only the person can bring it back: no account, a withdrawn grant, a missing permission. */
-  | { readonly code: string; readonly kind: "access_lost" }
+  /**
+   * Only the person can bring it back: no account, a withdrawn grant, an account without mail. `detail` says it to the model
+   * in Russian when "not connected or expired" would be wrong.
+   */
+  | { readonly code: string; readonly detail?: string; readonly kind: "access_lost" }
   /** Nobody looked; never the same as "nothing new". */
   | { readonly code: string; readonly kind: "unavailable" };
 

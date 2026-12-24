@@ -6,11 +6,13 @@
  * - A find starts one run that carries it; it counts as seen when the run has ended with a result, and the own day — a
  *   daily, weekly or monthly one — stays where the agent set it.
  * - A run that failed, was never started or was cut by a crash leaves the find to be met again, later each time.
- * - A find waits a minute while the own day is due or the chat has a message to answer.
+ * - The own day comes after a look begun no earlier, and what that look finds is that day's own run; a check that cannot
+ *   finish holds the day only for some minutes. A find before that day waits a minute while the chat has a message to answer.
+ * - Saying that the server cannot look spends no run of the limit; a start that failed leaves the schedule going.
  * - A look or a run begun under a former condition does not write into the new one; the same condition at another pace goes
  *   on from where it was.
  * - Nothing is looked after for a paused schedule, one out of runs, a former member or a disconnected group.
- * - "Run it now" is one more run: the day already set still comes.
+ * - "Run it now" is one more run, asked for once or twice: the day already set still comes, also when that run does not.
  */
 import { randomUUID } from "node:crypto";
 
@@ -202,12 +204,85 @@ const FOUND: ScheduleCheckResult = { kind: "found", output: "new letters: 1\nid 
     expect((await look(FOUND, inMinutes(30))).start).toBe("isolated");
   });
 
-  it("lets the own day that has come go first", async () => {
-    const schedule = await create();
-    await database().query("UPDATE agent_schedules SET next_run_at = date_trunc('milliseconds', now()) WHERE id = $1", [schedule.id]);
+  /** The own day has come a moment ago. */
+  async function ownDayComes(id: string): Promise<Date> {
+    return (await database().query<{ next_run_at: Date }>(
+      "UPDATE agent_schedules SET next_run_at = date_trunc('milliseconds', now()) WHERE id = $1 RETURNING next_run_at", [id],
+    )).rows[0]!.next_run_at;
+  }
+  const ownDayRuns = async (now = new Date()) => await dispatch.claimDue({ leaseMilliseconds: LEASE, limit: 10, now });
+  async function start(job: Awaited<ReturnType<typeof ownDayRuns>>[number]): Promise<void> {
+    if (executionContext === "isolated") await startClaimedAgentSchedule(async () => ({ sessionId: `scenario-${job.runId}` }), job, new Date());
+    else await conversationWakeupRepository.enqueue(job);
+  }
 
-    expect((await look(FOUND, inMinutes(1))).start).toBe("busy");
-    expect(await state(schedule.id)).toMatchObject({ next_check_minutes: 2, position: { seen: [] }, runs: 0, status: "active" });
+  it("lets the own day come only after a look of its own, and does not wait for a check that cannot finish", async () => {
+    const schedule = await create();
+    await look({ kind: "quiet", position: { seen: [] } });
+    await ownDayComes(schedule.id);
+    await expect(ownDayRuns()).resolves.toEqual([]);
+
+    // Not due by its own pace, yet looked at once more.
+    expect((await look({ kind: "quiet", position: { seen: ["own"] } })).start).toBe("none");
+    await expect(ownDayRuns()).resolves.toMatchObject([{ found: null, id: schedule.id, ownDay: true }]);
+
+    await database().query("UPDATE agent_schedules SET status = 'active', lease_token = NULL, lease_expires_at = NULL");
+    await database().query("DELETE FROM agent_schedule_runs");
+    await ownDayComes(schedule.id);
+    await due();
+    await expect(ownDayRuns(inMinutes(5))).resolves.toEqual([]);
+    await expect(ownDayRuns(inMinutes(11))).resolves.toHaveLength(1);
+  });
+
+  it.each([[{ kind: "once" }, "completed"], [{ interval: 1, kind: "monthly" }, "active"]] as [AgentScheduleRecurrence, string][])(
+    "gives what the last look before the own day found to that day's own run: %o", async (recurrence, status) => {
+      const schedule = await create({ recurrence });
+      const ownDay = await ownDayComes(schedule.id);
+      expect((await look(FOUND)).start).toBe(executionContext === "isolated" ? "isolated" : "queued");
+      expect((await database().query("SELECT scheduled_for, check_output FROM agent_schedule_runs")).rows).toEqual([{ check_output: "new letters: 1\nid reply", scheduled_for: ownDay }]);
+      await finish("silent");
+
+      const after = await state(schedule.id);
+      expect(after).toMatchObject({ completed_runs: 1, position: { seen: ["reply"] }, status });
+      if (status === "active") expect(after.next_run_at.getTime()).toBeGreaterThan(Date.now() + 15 * DAY);
+      await expect(ownDayRuns(inMinutes(12))).resolves.toEqual([]);
+    },
+  );
+
+  it("spends no run of the limit on saying that it cannot look", async () => {
+    const schedule = await create({ maxRuns: 1 });
+    await look({ errorCode: "AGENT_MAIL_ACCESS_LOST", kind: "access_lost" });
+    await finish("silent");
+    expect(await state(schedule.id)).toMatchObject({ completed_runs: 0, status: "active" });
+
+    await look(FOUND, inMinutes(61));
+    await finish("silent");
+    expect(await state(schedule.id)).toMatchObject({ completed_runs: 1, position: { seen: ["reply"] }, status: "completed" });
+  });
+
+  it("writes nothing of a removed check into the one set in its place", async () => {
+    const schedule = await create();
+    await look(FOUND);
+    const wakeup = { ...auth, wakeupScheduleId: schedule.id };
+    await schedules.update(wakeup, schedule.id, { check: null, operationKey: "off" });
+    await schedules.update(wakeup, schedule.id, {
+      check: { firstLook: { at: new Date(), position: { digest: "new" } }, spec: { condition: "echo", everyMinutes: 5, kind: "script" } }, operationKey: "anew",
+    });
+    await finish("silent");
+    expect(await state(schedule.id)).toMatchObject({ position: { digest: "new" }, status: "active" });
+  });
+
+  it("goes on after a start that failed", async () => {
+    if (executionContext === "conversation") return;
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const schedule = await create();
+    const [check] = await due();
+    const started = await checks.startRun(check!, decideScheduleCheck(check!.state, FOUND, new Date()), new Date());
+    if (started.kind !== "isolated") throw new Error("a separate run was expected");
+    await startClaimedAgentSchedule(async () => { throw new Error("deadlock detected"); }, started.job, new Date());
+
+    expect(await state(schedule.id)).toMatchObject({ completed_runs: 0, position: { seen: [] }, retries: 1, status: "active" });
+    expect((await look(FOUND, inMinutes(30))).start).toBe("isolated");
   });
 
   it("waits for a chat with an unanswered message only when it would run in it", async () => {
@@ -257,15 +332,29 @@ const FOUND: ScheduleCheckResult = { kind: "found", output: "new letters: 1\nid 
     expect(await due(inMinutes(60))).toEqual([]);
   });
 
-  it.each([true, false])("keeps the day already set when it is run now (check: %s)", async (hasCheck) => {
+  it.each([[true, 1], [false, 1], [true, 2], [false, 2]])("keeps the day already set when it is run now (check: %s, asked %i times)", async (hasCheck, times) => {
     const firstRunAt = new Date(Date.now() + 6 * 60 * 60_000);
-    const schedule = await create({ firstRunAt, recurrence: { interval: 1, kind: "daily" }, ...(hasCheck ? {} : { check: undefined }) });
-    await schedules.runNow(auth, schedule.id, "now");
-    const [job] = await dispatch.claimDue({ leaseMilliseconds: LEASE, limit: 10, now: inMinutes(1) });
-    if (executionContext === "isolated") await startClaimedAgentSchedule(async () => ({ sessionId: "scenario" }), job!, new Date());
-    else await conversationWakeupRepository.enqueue(job!);
+    const schedule = await create({ firstRunAt, recurrence: hasCheck ? { kind: "once" } : { interval: 1, kind: "daily" }, ...(hasCheck ? {} : { check: undefined }) });
+    for (let n = 0; n < times; n += 1) await schedules.runNow(auth, schedule.id, `now-${n}`);
+    if (hasCheck) await look({ kind: "quiet", position: { seen: [] } }, inMinutes(1));
+    const [job] = await ownDayRuns(inMinutes(1));
+    await start(job!);
     await finish("silent");
 
     expect(await schedules.findById(auth, schedule.id)).toMatchObject({ completedRuns: 1, nextRunAt: firstRunAt.toISOString(), status: "active" });
+  });
+
+  it("brings the day back when the run asked for now did not take place", async () => {
+    const firstRunAt = new Date(Date.now() + 6 * 60 * 60_000);
+    const schedule = await create({ check: undefined, firstRunAt, recurrence: { interval: 1, kind: "daily" } });
+    await schedules.runNow(auth, schedule.id, "now");
+    await schedules.update(auth, schedule.id, { enabled: false, operationKey: "off" });
+    await expect(schedules.update(auth, schedule.id, { enabled: true, operationKey: "on" })).resolves.toMatchObject({ nextRunAt: firstRunAt.toISOString() });
+
+    // Read for the day before the minute cycle came: that run passes, and the day after the skip stands.
+    await schedules.runNow(auth, schedule.id, "again");
+    await database().query("UPDATE agent_schedules SET skipped_until = now() + interval '1 hour', skipped_at = now()");
+    await expect(ownDayRuns(inMinutes(1))).resolves.toEqual([]);
+    expect((await database().query("SELECT next_run_at, requested_next_run_at FROM agent_schedules")).rows).toEqual([{ next_run_at: firstRunAt, requested_next_run_at: null }]);
   });
 });

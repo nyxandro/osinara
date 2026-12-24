@@ -35,6 +35,8 @@ export const SCHEDULE_CHECK_MAX_INTERVAL_MINUTES = 1_440;
 /** The database holds no more; a longer report belongs in a file the check writes. */
 export const SCHEDULE_CHECK_OUTPUT_MAX_LENGTH = 4_000;
 export const SCHEDULE_CHECK_OWN_DAY_MAX_DAYS = 31;
+/** The schedule's own day waits this long for the look that goes before it, then comes without one. */
+export const SCHEDULE_CHECK_OWN_DAY_WAIT_MINUTES = 10;
 
 /** A check as it is saved: a first look has shown that it works, and what is there already is not news. */
 export interface FirstLookedCheck {

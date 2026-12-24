@@ -9,6 +9,7 @@
  *   make it silent is refused before the watch is set: dates, brackets that swallow the server's own time bound, and
  *   letters the check never reports.
  * - Time belongs to the server. `newer_than:1d` loses the letters of a two-day outage, `before:` ends the watch for good.
+ * - The check never looks into spam and trash: the agent looks there itself on the schedule's own day.
  * - `is:unread` loses a letter the person opened on the phone between two looks.
  * - Quoted text is never read as an operator.
  */
@@ -17,9 +18,13 @@ import { ModelFacingError } from "../../host/tools.js";
 const QUOTED = /"[^"]*"/gu;
 const OPERATOR = (names: string) => new RegExp(`(?<![\\p{L}\\p{N}_])-?(?:${names})`, "giu");
 const TIME = OPERATOR("(?:after|before|newer|older|newer_than|older_than):\\s*[^\\s(){}]*");
-const READ_STATE = OPERATOR("(?:is|label):(?:unread|read)(?![\\p{L}\\p{N}_])");
-/** Only where it asks for these letters: `-from:me` is a sensible search. */
-const OWN_LETTERS = /(?<![\p{L}\p{N}_-])(?:in:(?:sent|drafts?)|is:(?:sent|draft)|from:me)(?![\p{L}\p{N}_@.])/giu;
+// A label of several words is written with hyphens: `label:read-later` is not the read state.
+const READ_STATE = OPERATOR("(?:is|label):(?:unread|read)(?![\\p{L}\\p{N}_-])");
+/** These two only where the search asks for such letters: `-from:me` and `-in:spam` are sensible. */
+const OWN_LETTERS = /(?<![\p{L}\p{N}_-])(?:in:(?:sent|drafts?)|is:(?:sent|draft)|from:me)(?![\p{L}\p{N}_@.-])/giu;
+const NEVER_LOOKED = /(?<![\p{L}\p{N}_-])(?:(?:in|label):(?:spam|trash)|in:anywhere)(?![\p{L}\p{N}_-])/giu;
+/** A letter to oneself is received as well as sent, and the check does report it. */
+const TO_ONESELF = /(?<![\p{L}\p{N}_-])to:me(?![\p{L}\p{N}_@.-])/iu;
 
 const CLOSING = new Map([["(", ")"], ["{", "}"]]);
 
@@ -46,7 +51,9 @@ export function gmailCheckQueryRefusal(query: string): ModelFacingError | null {
   if (time !== "") problems.push(`Уберите ${time}: сервер сам смотрит только новые письма, срок в запросе заставит его что-то пропустить.`);
   const readState = found(text, READ_STATE);
   if (readState !== "") problems.push(`Уберите ${readState}: письмо, которое человек успел открыть на телефоне, иначе не найдётся.`);
-  const own = found(text, OWN_LETTERS);
+  const nowhere = found(text, NEVER_LOOKED);
+  if (nowhere !== "") problems.push(`Уберите ${nowhere}: в спам и корзину сервер не смотрит, туда вы заглядываете сами в собственный день расписания.`);
+  const own = TO_ONESELF.test(text) ? "" : found(text, OWN_LETTERS);
   if (own !== "") problems.push(`Уберите ${own}: проверка сообщает о пришедших письмах, а не об отправленных и черновиках.`);
   if (problems.length === 0) return null;
   return new ModelFacingError({

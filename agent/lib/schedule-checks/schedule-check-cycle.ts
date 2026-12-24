@@ -23,7 +23,8 @@ import type { ScheduleCheckResult } from "./schedule-check-contract.js";
 import { decideScheduleCheck } from "./schedule-check-decision.js";
 import { type MailCheckRunner, runMailCheck } from "./schedule-check-mail.js";
 import { type DueScheduleCheck, scheduleCheckRepository } from "./schedule-check-repository.js";
-import type { ScriptCheckRunner } from "./schedule-check-script.js";
+import { type CheckRight, checkMayUse, SCRIPT_CHECK_TOOL } from "./schedule-check-rights.js";
+import { SCRIPT_TOOL_OFF_CODE, type ScriptCheckRunner } from "./schedule-check-script.js";
 
 /** Bounds the sandboxes kept busy and the calls to the mail service. */
 const PARALLEL_LOOKS = 3;
@@ -35,6 +36,7 @@ export type ScheduleLook = (check: DueScheduleCheck) => Promise<ScheduleCheckRes
 export function createScheduleLook(dependencies: {
   readonly chatSandbox: typeof scheduleCheckRepository.chatSandbox;
   readonly mail: MailCheckRunner;
+  readonly mayUse: CheckRight;
   readonly script: ScriptCheckRunner;
 }): ScheduleLook {
   return async (check) => {
@@ -43,6 +45,7 @@ export function createScheduleLook(dependencies: {
         { familyId: check.familyId, scope: check.scope, userId: check.authorUserId }, check.condition, check.state.position,
       );
     }
+    if (!await dependencies.mayUse(check.familyId, SCRIPT_CHECK_TOOL)) return { errorCode: SCRIPT_TOOL_OFF_CODE, kind: "access_lost" };
     const sandbox = await dependencies.chatSandbox(check);
     // A script runs in the folders of its chat, and those are found through its conversation.
     if (sandbox === null) return { errorCode: NO_CHAT_CODE, kind: "unavailable" };
@@ -115,7 +118,7 @@ export function dispatchDueScheduleChecks(
   dependencies: { readonly runScript: ScriptCheckRunner; readonly startInChat: ScheduledChatStart },
 ): Promise<number> {
   return createScheduleCheckCycle({
-    look: createScheduleLook({ chatSandbox: (check) => scheduleCheckRepository.chatSandbox(check), mail: runMailCheck, script: dependencies.runScript }),
+    look: createScheduleLook({ chatSandbox: (check) => scheduleCheckRepository.chatSandbox(check), mail: runMailCheck, mayUse: checkMayUse, script: dependencies.runScript }),
     now: () => new Date(),
     repository: scheduleCheckRepository,
     startIsolated: (job, now) => startClaimedAgentSchedule(dependencies.startInChat, job, now),

@@ -10,11 +10,12 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { query, release, selectAgentSchedule, startMailCheck } = vi.hoisted(() => ({
-  query: vi.fn(), release: vi.fn(), selectAgentSchedule: vi.fn(), startMailCheck: vi.fn(),
+const { checkMayUse, query, release, selectAgentSchedule, startMailCheck } = vi.hoisted(() => ({
+  checkMayUse: vi.fn(), query: vi.fn(), release: vi.fn(), selectAgentSchedule: vi.fn(), startMailCheck: vi.fn(),
 }));
 vi.mock("../database.js", () => ({ database: () => ({ connect: async () => ({ query, release }), query }) }));
 vi.mock("./schedule-check-mail.js", () => ({ startMailCheck }));
+vi.mock("./schedule-check-rights.js", async (original) => ({ ...await original<object>(), checkMayUse }));
 vi.mock("../agent-schedules/agent-schedule-repository-helpers.js", async (original) => ({
   ...await original<object>(), requireAgentScheduleMutationAccess: async () => undefined, selectAgentSchedule,
 }));
@@ -34,7 +35,7 @@ const create = (check: typeof MAIL | typeof SCRIPT) => ({
 });
 const row = {
   author_user_id: "author", message_thread_id: null, next_run_at: new Date(Date.now() + 10 * DAY), recurrence_days_of_week: null, recurrence_interval: 1,
-  recurrence_kind: "monthly", scope: "personal", status: "active", telegram_chat_id: "101",
+  recurrence_kind: "monthly", scope: "personal", status: "active", telegram_chat_id: "101", watch: null,
 };
 
 function trial(result = { exitCode: 0, stderr: "", stdout: "" }) {
@@ -45,8 +46,9 @@ function trial(result = { exitCode: 0, stderr: "", stdout: "" }) {
 beforeEach(() => {
   vi.resetAllMocks();
   query.mockResolvedValue({ rowCount: 0, rows: [] });
+  checkMayUse.mockResolvedValue(true);
   selectAgentSchedule.mockResolvedValue(row);
-  startMailCheck.mockResolvedValue({ latest: ["id 1"], matchesLastWeek: 1, position: { at: 1 } });
+  startMailCheck.mockResolvedValue({ latest: ["id 1"], matchesLastWeek: 1, onlyOwnLetters: false, position: { at: 1 } });
 });
 
 describe("tryScheduleCheck", () => {
@@ -63,9 +65,27 @@ describe("tryScheduleCheck", () => {
   });
 
   it("says that a search has never matched", async () => {
-    startMailCheck.mockResolvedValue({ latest: [], matchesLastWeek: 0, position: { at: 1 } });
+    startMailCheck.mockResolvedValue({ latest: [], matchesLastWeek: 0, onlyOwnLetters: false, position: { at: 1 } });
     const { report } = await tryScheduleCheck(auth, create(MAIL), trial());
     expect(report.firstLook!.note).toContain("never matched");
+    // The letter just sent matches by its subject: the search is right, and the answer is still to come.
+    startMailCheck.mockResolvedValue({ latest: [], matchesLastWeek: 0, onlyOwnLetters: true, position: { at: 1 } });
+    expect((await tryScheduleCheck(auth, create(MAIL), trial())).report.firstLook!.note).toContain("only letters the person sent");
+  });
+
+  it("does not call seen what a change of the pace alone leaves to be found", async () => {
+    selectAgentSchedule.mockResolvedValue({ ...row, watch: { condition: MAIL.condition, kind: "mail" } });
+    const repaced = await tryScheduleCheck(auth, { action: "update", check: { ...MAIL, everyMinutes: 60 }, id: "s1" }, trial());
+    expect(repaced.report.firstLook!.note).toContain("Only the pace changed");
+    const narrowed = await tryScheduleCheck(auth, { action: "update", check: { ...MAIL, condition: "subject:возврат" }, id: "s1" }, trial());
+    expect(narrowed.report.firstLook!.note).toContain("saved as seen");
+  });
+
+  it("runs no script where the owner turned Bash off", async () => {
+    checkMayUse.mockResolvedValue(false);
+    const parts = trial();
+    await expect(tryScheduleCheck(auth, create(SCRIPT), parts)).rejects.toMatchObject({ code: "AGENT_SCHEDULE_CHECK_SCRIPT_TOOL_OFF" });
+    expect(parts.run).not.toHaveBeenCalled();
   });
 
   it("refuses a script that breaks, its error kept from passing for the application's words", async () => {

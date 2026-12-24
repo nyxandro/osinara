@@ -38,6 +38,8 @@ const WEEK_MATCHES_MAX = 300;
 const LOOK_MATCHES_MAX = 1_500;
 const LETTERS_NAMED_MAX = 20;
 const LATEST_LETTERS = 5;
+/** Older matches to look through for a letter that came, past the ones the person sent. */
+const OLDER_MATCHES = 25;
 /** Letters asked about at once, and in one look: each costs a request, and a pile is told by its size. */
 const PARALLEL_LETTERS = 5;
 const LETTERS_READ_MAX = 60;
@@ -50,6 +52,7 @@ const UNAVAILABLE_CODES = new Set([
 ]);
 const NOT_CONNECTED_CODE = "AGENT_GOOGLE_WORKSPACE_NOT_CONNECTED";
 const MAIL_CLOSED_CODE = "AGENT_GMAIL_ACCESS_LOST";
+const NO_MAILBOX_CODE = "AGENT_GMAIL_NO_MAILBOX";
 const MAIL_SILENT_CODE = "AGENT_GMAIL_UNAVAILABLE";
 
 const log = connectorLog(GOOGLE_CONNECTOR_NAME);
@@ -110,7 +113,11 @@ function seenAfter(previous: Position | null, listed: readonly string[], now: nu
 function failureOf(error: unknown): MailCheckFailure | null {
   if (error instanceof GmailCallError) {
     log.warn("AGENT_GMAIL_CHECK_NOT_LOOKED", { reason: error.message });
-    return error.kind === "auth" ? { code: MAIL_CLOSED_CODE, kind: "access_lost" } : { code: MAIL_SILENT_CODE, kind: "unavailable" };
+    switch (error.kind) {
+      case "auth": return { code: MAIL_CLOSED_CODE, kind: "access_lost" };
+      case "no_mailbox": return { code: NO_MAILBOX_CODE, detail: "У подключённого аккаунта Google нет почтового ящика Gmail", kind: "access_lost" };
+      default: return { code: MAIL_SILENT_CODE, kind: "unavailable" };
+    }
   }
   if (!isAppError(error)) return null;
   if (ACCESS_LOST_CODES.has(error.code)) return { code: error.code, kind: "access_lost" };
@@ -153,11 +160,13 @@ export function createGmailMailCheck(dependencies: Dependencies): MailCheck {
       const now = seconds();
       const week = await client.search(bounded(query, now - OVERLAP_SECONDS), WEEK_MATCHES_MAX);
       if (week.more) throw tooBroad();
+      const recent = await incoming(client, week.ids, LATEST_LETTERS);
       // Nothing in a week may mean a rare letter or a wrong search: an older match tells one from the other.
-      const examples = week.ids.length > 0 ? week.ids : (await client.search(query, LATEST_LETTERS)).ids;
-      const { letters } = await incoming(client, examples, LATEST_LETTERS);
+      const older = recent.letters.length > 0 ? null : (await client.search(query, OLDER_MATCHES)).ids;
+      const letters = older === null ? recent.letters : (await incoming(client, older, LATEST_LETTERS)).letters;
       return {
-        kind: "ready", latest: letters.slice(0, LATEST_LETTERS).map(named), matchesLastWeek: week.ids.length,
+        kind: "ready", latest: letters.slice(0, LATEST_LETTERS).map(named), matchesLastWeek: recent.letters.length + recent.unread,
+        onlyOwnLetters: letters.length === 0 && (older?.length ?? 0) > 0,
         position: { account, lookedAt: now, seen: seenAfter(null, week.ids, now) },
       };
     }),

@@ -13,6 +13,7 @@ import type { MailCheck } from "../../connectors/host/contract.js";
 import { hasUnpairedSurrogate } from "../unicode-text.js";
 import { SCHEDULE_CHECK_OUTPUT_MAX_LENGTH } from "./schedule-check-contract.js";
 import { createMailCheckRunner, createMailCheckStart, type MailCheckProvider } from "./schedule-check-mail.js";
+import { createCheckRight } from "./schedule-check-rights.js";
 
 const PROFILE = { familyId: "family", scope: "personal", userId: "user" } as const;
 
@@ -20,14 +21,16 @@ function parts(overrides: { check?: Partial<MailCheck> | null; guest?: { active:
   const check: MailCheck = {
     look: vi.fn(async () => ({ kind: "quiet" as const, position: { at: 2 } })),
     refusal: () => null,
-    start: vi.fn(async () => ({ kind: "ready" as const, latest: ["id 1"], matchesLastWeek: 1, position: { at: 1 } })),
+    start: vi.fn(async () => ({ kind: "ready" as const, latest: ["id 1"], matchesLastWeek: 1, onlyOwnLetters: false, position: { at: 1 } })),
     ...overrides.check,
   };
   const provider: MailCheckProvider | null = overrides.provider === null ? null : { check: overrides.check === null ? null : check, title: "Почта", tool: "read_mail" };
   const guest = overrides.guest ?? null;
   return {
     check,
-    dependencies: { guestPolicy: async () => guest === null ? null : { active: guest.active, disabledTools: new Set(guest.disabledTools) }, provider },
+    dependencies: {
+      mayUse: createCheckRight(async () => guest === null ? null : { active: guest.active, disabledTools: new Set(guest.disabledTools) }), provider,
+    },
   };
 }
 
@@ -90,5 +93,10 @@ describe("the first look into the mail", () => {
   ])("refuses %# with what to do", async (overrides, code, category) => {
     await expect(createMailCheckStart(parts(overrides).dependencies)(PROFILE, "from:a"))
       .rejects.toMatchObject({ contract: { category, code, sideEffectStatus: "not_started" } });
+  });
+
+  it("says in the connector's own words why the mail cannot be read, when it has them", async () => {
+    const { dependencies } = parts({ check: { start: async () => ({ code: "NO_MAILBOX", detail: "У аккаунта нет почты", kind: "access_lost" }) } });
+    await expect(createMailCheckStart(dependencies)(PROFILE, "from:a")).rejects.toMatchObject({ contract: { reason: "У аккаунта нет почты" } });
   });
 });

@@ -10,6 +10,8 @@
  *   group, where the question does not belong. A person learns of a schedule that runs for nothing whatever the model does.
  * - A personal schedule is asked about in its author's private chat, a family one in its own chat, an external group's in the
  *   owner's private chat. The answer, a pressed button included, comes to the agent as that person's message.
+ * - An asked run that turned its schedule off and told nobody is told of here: the person goes on relying on it otherwise.
+ * - The words say only what is known: a server that cannot look has not found "nothing", and useless finds are finds.
  * - The mark is taken off before the send: Telegram may have delivered a message whose answer was lost, and a question asked
  *   twice is worse than one that comes with the next review.
  */
@@ -19,12 +21,16 @@ import { REVIEW_HOURS } from "./idle-review.js";
 
 const NOTICES_PER_CYCLE = 10;
 /** Looking more rarely saves nothing where the server looks by itself. */
-const BUTTONS = { runs: ["Оставить", "Проверять реже", "Выключить"], serverLooks: ["Следить дальше", "Выключить"] } as const;
+const BUTTONS = {
+  paused: ["Включить снова", "Не нужно"], runs: ["Оставить", "Проверять реже", "Выключить"], serverLooks: ["Следить дальше", "Выключить"],
+} as const;
 
 export interface IdleNotice {
   readonly familyId: string;
   /** The external group the scenario writes to; null for a schedule of the person's own chat. */
   readonly groupTitle: string | null;
+  /** `paused`: the agent turned the schedule off itself. */
+  readonly kind: "ask" | "paused";
   readonly messageThreadId: string | null;
   readonly recipient: NoticeRecipient;
   readonly scheduleId: string;
@@ -32,8 +38,8 @@ export interface IdleNotice {
   readonly silentSince: Date;
   readonly timezone: string;
   readonly title: string;
-  /** The server looks by itself (`schedule-check-contract.ts`). */
-  readonly serverLooks: boolean;
+  /** Set where the server looks by itself (`schedule-check-contract.ts`). */
+  readonly watch: { readonly blindSince: Date | null; readonly foundUseless: boolean } | null;
 }
 
 function times(count: number): string {
@@ -41,24 +47,33 @@ function times(count: number): string {
   return `${count} ${units >= 2 && units <= 4 && (tens < 12 || tens > 14) ? "раза" : "раз"}`;
 }
 
-function since(notice: Pick<IdleNotice, "silentSince" | "timezone">, now: Date): string {
-  const date = (options: Intl.DateTimeFormatOptions, at: Date) => new Intl.DateTimeFormat("ru-RU", { ...options, timeZone: notice.timezone }).format(at);
-  const thisYear = date({ year: "numeric" }, notice.silentSince) === date({ year: "numeric" }, now);
-  return date({ day: "numeric", month: "long", ...(thisYear ? {} : { year: "numeric" }) }, notice.silentSince);
+function dayOf(at: Date, timezone: string, now: Date): string {
+  const date = (options: Intl.DateTimeFormatOptions, moment: Date) => new Intl.DateTimeFormat("ru-RU", { ...options, timeZone: timezone }).format(moment);
+  const thisYear = date({ year: "numeric" }, at) === date({ year: "numeric" }, now);
+  return date({ day: "numeric", month: "long", ...(thisYear ? {} : { year: "numeric" }) }, at);
 }
 
-export function idleNoticeText(notice: Pick<IdleNotice, "groupTitle" | "silentRuns" | "silentSince" | "serverLooks" | "timezone" | "title">, now: Date): string {
-  const from = since(notice, now);
-  if (notice.serverLooks) return `«${notice.title}»: слежу с ${from}, и пока ничего нового не было. Следить дальше?`;
+export function idleNoticeText(notice: Pick<IdleNotice, "groupTitle" | "kind" | "silentRuns" | "silentSince" | "timezone" | "title" | "watch">, now: Date): string {
+  const from = dayOf(notice.silentSince, notice.timezone, now);
+  if (notice.kind === "paused") return `Выключила «${notice.title}»: с ${from} ничего полезного не было. Включить снова?`;
+  if (notice.watch !== null) {
+    if (notice.watch.blindSince !== null) {
+      return `«${notice.title}»: с ${dayOf(notice.watch.blindSince, notice.timezone, now)} я не вижу, за чем слежу, и могу что-то пропустить. Следить дальше?`;
+    }
+    return notice.watch.foundUseless
+      ? `«${notice.title}»: с ${from} находки были, но не по делу. Следить дальше?`
+      : `«${notice.title}»: с ${from} ничего нового не было. Следить дальше?`;
+  }
   const where = notice.groupTitle === null ? "" : ` в группе «${notice.groupTitle}»`;
-  return `Сценарий «${notice.title}»${where} с ${from} запускался ${times(notice.silentRuns)} и ни разу ничего не прислал. Он ещё нужен?`;
+  return `Сценарий «${notice.title}»${where} с ${from} запускался ${times(notice.silentRuns)}, и прислать было нечего. Он ещё нужен?`;
 }
 
 interface DueRow {
   author_telegram_user_id: string; author_user_id: string; family_id: string; group_id: string | null; group_title: string | null;
-  id: string; message_thread_id: string | null; owner_telegram_user_id: string | null; owner_user_id: string | null;
+  id: string; idle_notice: "ask" | "paused"; message_thread_id: string | null; owner_telegram_user_id: string | null; owner_user_id: string | null;
   scope: "family" | "group" | "personal"; silent_runs: number; silent_since: Date; telegram_chat_id: string;
-  telegram_chat_type: "group" | "private" | "supergroup"; timezone: string; title: string; server_looks: boolean;
+  telegram_chat_type: "group" | "private" | "supergroup"; timezone: string; title: string;
+  watch: { found: boolean; trouble_since: string | null } | null;
 }
 
 function recipientOf(row: DueRow): NoticeRecipient | null {
@@ -76,7 +91,7 @@ function recipientOf(row: DueRow): NoticeRecipient | null {
 export async function claimIdleNotices(now: Date): Promise<IdleNotice[]> {
   const due = await database().query<DueRow>(
     `WITH due AS (
-       SELECT schedule.id, author.telegram_user_id AS author_telegram_user_id, chat.title AS group_title,
+       SELECT schedule.id, schedule.idle_notice, author.telegram_user_id AS author_telegram_user_id, chat.title AS group_title,
               family_owner.user_id AS owner_user_id, family_owner.telegram_user_id AS owner_telegram_user_id
          FROM agent_schedules AS schedule
          JOIN family_memberships AS membership
@@ -87,19 +102,20 @@ export async function claimIdleNotices(now: Date): Promise<IdleNotice[]> {
            SELECT held.user_id, holder.telegram_user_id FROM family_memberships AS held JOIN users AS holder ON holder.id = held.user_id
             WHERE held.family_id = schedule.family_id AND held.role = 'owner' ORDER BY held.created_at, held.user_id LIMIT 1
          ) AS family_owner ON true
-        WHERE schedule.idle_notice_due AND schedule.status = 'active' AND (chat.id IS NULL OR chat.disconnected_at IS NULL)
+        WHERE (schedule.idle_notice, schedule.status) IN (('ask', 'active'), ('paused', 'paused')) AND (chat.id IS NULL OR chat.disconnected_at IS NULL)
           AND extract(hour FROM $1::timestamptz AT TIME ZONE schedule.timezone) BETWEEN $2 AND $3
         ORDER BY schedule.idle_review_at, schedule.id
         LIMIT $4
         FOR UPDATE OF schedule SKIP LOCKED
      )
-     UPDATE agent_schedules AS schedule SET idle_notice_due = false
+     UPDATE agent_schedules AS schedule SET idle_notice = NULL
        FROM due WHERE schedule.id = due.id
-     RETURNING schedule.id::text, schedule.family_id::text, schedule.scope, schedule.title, schedule.timezone, schedule.silent_runs,
+     RETURNING schedule.id::text, due.idle_notice, schedule.family_id::text, schedule.scope, schedule.title, schedule.timezone, schedule.silent_runs,
                schedule.silent_since, schedule.telegram_chat_id, schedule.telegram_chat_type, schedule.message_thread_id::text,
                schedule.group_id::text, schedule.author_user_id::text, due.author_telegram_user_id, due.group_title,
                due.owner_user_id::text, due.owner_telegram_user_id,
-               EXISTS (SELECT 1 FROM agent_schedule_checks AS watched WHERE watched.schedule_id = schedule.id) AS server_looks`,
+               (SELECT jsonb_build_object('trouble_since', watched.trouble_since, 'found', coalesce(watched.last_found_at >= schedule.silent_since, false))
+                  FROM agent_schedule_checks AS watched WHERE watched.schedule_id = schedule.id) AS watch`,
     [now, REVIEW_HOURS.from, REVIEW_HOURS.until - 1, NOTICES_PER_CYCLE],
   );
   return due.rows.flatMap((row) => {
@@ -111,14 +127,17 @@ export async function claimIdleNotices(now: Date): Promise<IdleNotice[]> {
     return [{
       familyId: row.family_id,
       groupTitle: row.scope === "group" ? row.group_title : null,
+      kind: row.idle_notice,
       messageThreadId: row.scope === "family" ? row.message_thread_id : null,
       recipient,
       scheduleId: row.id,
-      serverLooks: row.server_looks,
       silentRuns: row.silent_runs,
       silentSince: row.silent_since,
       timezone: row.timezone,
       title: row.title,
+      watch: row.watch === null ? null : {
+        blindSince: row.watch.trouble_since === null ? null : new Date(row.watch.trouble_since), foundUseless: row.watch.found,
+      },
     }];
   });
 }
@@ -129,7 +148,7 @@ export function createIdleNotices(dependencies: { readonly claim: (now: Date) =>
     for (const notice of due) {
       // A failed send is logged by the delivery itself, and the next review asks again.
       await dependencies.deliver({
-        buttons: notice.serverLooks ? BUTTONS.serverLooks : BUTTONS.runs,
+        buttons: notice.kind === "paused" ? BUTTONS.paused : notice.watch === null ? BUTTONS.runs : BUTTONS.serverLooks,
         connector: "schedules",
         familyId: notice.familyId,
         kind: "schedule_idle_notice",

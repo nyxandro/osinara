@@ -24,6 +24,7 @@
 import type { PoolClient } from "pg";
 
 import { SCHEDULE_RUN_WITHDRAWN_CODE, scheduleAuthorIsGone } from "../agent-schedules/agent-schedule-former-author.js";
+import { RUN_OF_OWN_DAY } from "../agent-schedules/claimed-agent-schedule.js";
 import { AppError } from "../app-error.js";
 import { database } from "../database.js";
 import { settleScheduleCheckRun } from "../schedule-checks/schedule-check-store.js";
@@ -81,13 +82,13 @@ export async function closeWakeup(
   await client.query("UPDATE telegram_ingress_queues SET active_wakeup_id = NULL WHERE active_wakeup_id = $1", [wakeupId]);
 }
 
-interface CheckRunRow { check_revision: number | null; check_trigger: string | null }
+interface CheckRunRow { check_revision: number | null; check_trigger: string | null; own_day: boolean }
 
-/** Whether a check had started this run; what it found is then met again at a later look (#638). */
+/** What a check had found for this run is met again at a later look (#638). Returns whether the own day is still to come. */
 async function releaseCheck(client: PoolClient, scheduleId: string, run: CheckRunRow): Promise<boolean> {
   if (run.check_trigger === null) return false;
   await settleScheduleCheckRun(client, { now: new Date(), position: null, revision: run.check_revision, scheduleId, succeeded: false });
-  return true;
+  return !run.own_day;
 }
 
 /**
@@ -101,9 +102,11 @@ export async function withdrawUnstartedRun(
   code: string | null,
 ): Promise<boolean> {
   const removed = (await client.query<CheckRunRow>(
-    `DELETE FROM agent_schedule_runs
-      WHERE id = $1 AND recovery_protocol = 2 AND status IN ('dispatching', 'running') AND agent_turn_id IS NULL
-      RETURNING check_trigger, check_revision`,
+    `DELETE FROM agent_schedule_runs AS run
+      USING agent_schedules AS schedule
+      WHERE run.id = $1 AND schedule.id = run.schedule_id AND run.recovery_protocol = 2
+        AND run.status IN ('dispatching', 'running') AND run.agent_turn_id IS NULL
+      RETURNING run.check_trigger, run.check_revision, ${RUN_OF_OWN_DAY} AS own_day`,
     [runId],
   )).rows[0];
   if (removed === undefined) return false;
@@ -138,9 +141,11 @@ export async function failUnstartedRun(client: PoolClient, scheduleId: string, r
   // The owner took the author out of the family (#642): the wake-up waits paused, and that is no failure.
   const withdrawn = code === DESTINATION_REVOKED_CODE && await scheduleAuthorIsGone(client, scheduleId);
   const failed = (await client.query<CheckRunRow>(
-    `UPDATE agent_schedule_runs SET status = 'failed', error_code = $2, completed_at = now(), updated_at = now()
-      WHERE id = $1 AND status IN ('dispatching', 'running')
-      RETURNING check_trigger, check_revision`,
+    `UPDATE agent_schedule_runs AS run
+        SET status = 'failed', error_code = $2, completed_at = now(), check_position = NULL, updated_at = now()
+       FROM agent_schedules AS schedule
+      WHERE run.id = $1 AND schedule.id = run.schedule_id AND run.status IN ('dispatching', 'running')
+      RETURNING run.check_trigger, run.check_revision, ${RUN_OF_OWN_DAY} AS own_day`,
     [runId, withdrawn ? SCHEDULE_RUN_WITHDRAWN_CODE : code],
   )).rows[0];
   const keepsOwnDay = failed !== undefined && await releaseCheck(client, scheduleId, failed);

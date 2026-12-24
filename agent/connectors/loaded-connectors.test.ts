@@ -59,7 +59,7 @@ const tool = {
 const mailCheck: NonNullable<ConnectorRuntime["mailCheck"]> = {
   look: async () => ({ kind: "quiet", position: {} }),
   refusal: () => null,
-  start: async () => ({ kind: "ready", latest: [], matchesLastWeek: 0, position: {} }),
+  start: async () => ({ kind: "ready", latest: [], matchesLastWeek: 0, onlyOwnLetters: false, position: {} }),
 };
 
 function logged(spy: { mock: { calls: unknown[][] } }): Array<Record<string, unknown>> {

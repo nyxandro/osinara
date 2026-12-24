@@ -28,7 +28,7 @@ import type { PoolClient } from "pg";
 
 import { database } from "../database.js";
 import type { AgentScheduleRecurrenceKind } from "./agent-schedule-record.js";
-import { nextAgentScheduleOccurrence } from "./agent-schedule-next-occurrence.js";
+import { passAgentScheduleOccurrence } from "./agent-schedule-next-occurrence.js";
 
 export interface AgentScheduleSkipTarget {
   addresseeTelegramUserId: string;
@@ -164,20 +164,7 @@ export async function passSkippedAgentSchedules(client: PoolClient, now: Date): 
   for (const schedule of due.rows) {
     // An occurrence exactly at the skip's end runs: the search returns the first one after its argument.
     const after = new Date(schedule.skipped_until.getTime() - 1);
-    const next = await nextAgentScheduleOccurrence(client, schedule.id, schedule.recurrence_kind, after);
-    if (next === null) {
-      await client.query(
-        "UPDATE agent_schedules SET status = 'completed', attempts = 0, last_error_code = NULL, updated_at = $2 WHERE id = $1",
-        [schedule.id, now],
-      );
-      continue;
-    }
-    await client.query(
-      `UPDATE agent_schedules
-          SET next_run_at = $2, occurrence_index = $3, attempts = 0, last_error_code = NULL, updated_at = $4
-        WHERE id = $1`,
-      [schedule.id, next.next_run_at, next.next_index, now],
-    );
+    await passAgentScheduleOccurrence(client, schedule, after, now);
   }
   return due.rows.length;
 }

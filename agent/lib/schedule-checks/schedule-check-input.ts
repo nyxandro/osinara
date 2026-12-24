@@ -30,10 +30,12 @@ import {
 
 const INPUT_ERROR_CODE = "AGENT_SCHEDULE_CHECK_INPUT_INVALID";
 const DAY_MILLISECONDS = 24 * 60 * 60_000;
+/** The same date a month later may come at a later hour than now. */
+const LATER_HOUR_MILLISECONDS = 23 * 60 * 60_000;
 const DAYS_IN_PERIOD = { daily: 1, monthly: 31, weekly: 7 } as const;
 
 const MAIL_EXAMPLE = { everyMinutes: 5, mail: "from:support@shop.ru OR subject:\"заказ 4512\"" };
-const SCRIPT_EXAMPLE = { everyMinutes: 30, script: "curl -fsS https://example.com/status | grep -o 'Доставлен' || true" };
+const SCRIPT_EXAMPLE = { everyMinutes: 30, script: "page=$(curl -fsS https://example.com/status) || exit 1; grep -o 'Доставлен' <<< \"$page\" || true" };
 
 export const SCHEDULE_CHECK_EXAMPLES = { mail: MAIL_EXAMPLE, script: SCRIPT_EXAMPLE } as const;
 
@@ -89,7 +91,7 @@ export function requireOwnDay(recurrence: AgentScheduleRecurrence, ownDay: Date,
         "для слежения до срока — {\"kind\":\"once\"} с датой этого срока",
     );
   }
-  if (ownDay.getTime() > now.getTime() + SCHEDULE_CHECK_OWN_DAY_MAX_DAYS * DAY_MILLISECONDS) {
+  if (ownDay.getTime() > now.getTime() + SCHEDULE_CHECK_OWN_DAY_MAX_DAYS * DAY_MILLISECONDS + LATER_HOUR_MILLISECONDS) {
     throw new AppError(
       INPUT_ERROR_CODE,
       `С полем check следующий собственный запуск (firstRunAt или nextRunAt) — не дальше ${SCHEDULE_CHECK_OWN_DAY_MAX_DAYS} дней от сегодня: в этот день вы проверяете, нужно ли слежение`,

@@ -16,9 +16,10 @@ import type { PoolClient } from "pg";
 
 import { AGENT_SCHEDULE_CONVERSATION_DEFER_MILLISECONDS } from "../agent-schedules/agent-schedule-config.js";
 import type { ScheduleRunCheck } from "../agent-schedules/claimed-agent-schedule.js";
-import { type IdleReview, idleReviewMustTell } from "../schedule-checks/idle-review.js";
+import { RUN_OF_OWN_DAY } from "../agent-schedules/claimed-agent-schedule.js";
+import type { AgentScheduleRecurrenceKind } from "../agent-schedules/agent-schedule-record.js";
+import type { IdleReview } from "../schedule-checks/idle-review.js";
 import type { ScheduleCheckTrigger } from "../schedule-checks/schedule-check-contract.js";
-import { SILENCE_COLUMNS, type SilenceRow, silenceOf } from "../schedule-checks/schedule-silence-row.js";
 import { SCHEDULE_CHECK_JSON, scheduleWatch, type ScheduleWatch, type StoredScheduleCheck } from "../schedule-checks/schedule-watch.js";
 import { loadLiveConversationSession } from "./conversation-live-session.js";
 import {
@@ -45,6 +46,9 @@ export interface PreparedConversationWakeup {
   idleReview: IdleReview | null;
   maxRuns: number;
   messageThreadId: string | null;
+  /** The schedule's own day came, with a find or without. */
+  ownDay: boolean;
+  recurrenceKind: AgentScheduleRecurrenceKind;
   role: "member" | "owner" | "recovery_owner";
   runId: string;
   sandboxSessionId: string;
@@ -82,7 +86,7 @@ const STALE = {
   status: "failed",
 } as const;
 
-interface LoadedWakeup extends SilenceRow {
+interface LoadedWakeup {
   application_conversation_id: string | null;
   author_user_id: string;
   check_output: string | null;
@@ -96,7 +100,10 @@ interface LoadedWakeup extends SilenceRow {
   idle_review: boolean;
   max_runs: number;
   message_thread_id: string | null;
+  own_day: boolean;
   pause_requested: boolean;
+  person_must_hear: boolean;
+  recurrence_kind: AgentScheduleRecurrenceKind;
   role: "member" | "owner" | "recovery_owner" | null;
   run_id: string;
   run_status: string;
@@ -105,6 +112,8 @@ interface LoadedWakeup extends SilenceRow {
   schedule_status: string;
   scheduled_for: Date;
   scope: "family" | "personal";
+  silent_runs: number;
+  silent_since: Date | null;
   skill_allowlist: string[] | null;
   telegram_chat_id: string;
   telegram_chat_type: "group" | "private" | "supergroup";
@@ -119,7 +128,8 @@ async function loadClaimed(client: PoolClient, claim: { id: string; leaseToken: 
   const loaded = await client.query<LoadedWakeup>(
     `SELECT schedule.id::text AS schedule_id, schedule.status::text AS schedule_status,
             run.id::text AS run_id, run.status::text AS run_status, run.scheduled_for,
-            run.check_trigger, run.check_output, run.idle_review, ${SILENCE_COLUMNS("schedule")},
+            run.check_trigger, run.check_output, run.idle_review, run.person_must_hear, ${RUN_OF_OWN_DAY} AS own_day,
+            schedule.silent_runs, schedule.silent_since, schedule.recurrence_kind,
             ${SCHEDULE_CHECK_JSON("schedule")} AS watch,
             schedule.family_id::text, schedule.author_user_id::text, schedule.scope,
             schedule.group_id::text, schedule.title, schedule.user_request, schedule.scenario_prompt,
@@ -235,10 +245,12 @@ export async function prepareConversationWakeup(
         groupId: row.group_id,
         // Asked when the run was leased; the count has not moved since.
         idleReview: row.idle_review && row.silent_since !== null
-          ? { mustTellPerson: idleReviewMustTell(silenceOf(row), watch !== null), silentRuns: row.silent_runs, since: row.silent_since }
+          ? { mustTellPerson: row.person_must_hear, silentRuns: row.silent_runs, since: row.silent_since }
           : null,
         maxRuns: row.max_runs,
         messageThreadId: row.message_thread_id,
+        ownDay: row.own_day,
+        recurrenceKind: row.recurrence_kind,
         role: row.role,
         runId: row.run_id,
         sandboxSessionId: live.sandboxSessionId,

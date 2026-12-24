@@ -121,7 +121,10 @@ export function conversationWakeupMessage(wakeup: PreparedConversationWakeup, no
       "- Tell the person briefly about each step you took outside; say nothing after a check that found nothing.",
       "- If the goal is reached or there is nothing more to do, report the result and pause the scenario through manage_agent_schedule with action pause and this schedule_id as `id`.",
       `- If there is nothing to report but checks are still needed, end the turn with exactly the line ${EMPTY_DELIVERY_MARKER} and no other text: any phrase like "пока без изменений" would be sent to the chat.`,
-      "- If execution_number equals max_runs, this is the last run: be sure to report the outcome, what never happened and whether it is worth continuing, with buttons to go on or to stop.",
+      // A run that only says the server cannot look spends no run of the limit (`agent-schedule-run-completion.ts`).
+      ...(wakeup.found !== null && wakeup.found.trigger !== "fired" && !wakeup.ownDay ? [] : [
+        "- If execution_number equals max_runs, this is the last run: be sure to report the outcome, what never happened and whether it is worth continuing, with buttons to go on or to stop.",
+      ]),
       "- Do not put reactions and do not save facts through remember: a wake-up has no message from a person.",
     ].join("\n"),
   };

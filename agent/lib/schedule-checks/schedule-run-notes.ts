@@ -8,10 +8,12 @@
  * Key constructs:
  * - A run that a check started gets what was found as untrusted data, with whose text it is and what to do for this reason.
  * - A run on the own day of a schedule with a check is told how the check has gone, so it can judge whether the watch is
- *   still needed and can still catch the event.
+ *   still needed and can still catch the event. A server that could not look has not found "nothing", and is said so.
+ * - A one-time day ends the watch: the person hears how it went, or the wake-up sets another day.
  * - The question about a silent schedule names the choices this run really has: a wake-up may change its own schedule, a
  *   separate run may only make itself rarer, change what its mail check looks for, or pause.
  */
+import type { AgentScheduleRecurrenceKind } from "../agent-schedules/agent-schedule-record.js";
 import type { ScheduleRunCheck } from "../agent-schedules/claimed-agent-schedule.js";
 import { withForeignTextNote } from "../foreign-text.js";
 import { localScheduledTime } from "../scheduling/local-time.js";
@@ -24,6 +26,9 @@ export interface ScheduleRunNotesInput {
   readonly executionContext: "conversation" | "isolated";
   readonly found: ScheduleRunCheck | null;
   readonly idleReview: IdleReview | null;
+  /** The schedule's own day came, whether or not the check found something just before it. */
+  readonly ownDay: boolean;
+  readonly recurrenceKind: AgentScheduleRecurrenceKind;
   readonly timezone: string;
   readonly watch: ScheduleWatch | null;
 }
@@ -43,7 +48,9 @@ function foundRule(check: ScheduleRunCheck, context: Context): string {
         ? "- trigger failed: the script broke several times in a row; output is its error. Fix it through manage_agent_schedule update with `check`, or tell the person the watch does not work and pause it."
         : "- trigger failed: the script broke several times in a row; output is its error. Tell the person in a sentence that this watch does not work and why; you can fix it in the chat when they ask.";
     case "access_lost":
-      return "- trigger access_lost: the mail cannot be read: the account was disconnected, its access ended, or the owner turned the mail tool off here. Tell the person in a sentence what this stops and that the account has to be connected again; the application may have told them about the account itself already, so do not repeat that part. The watch goes on by itself once access is back, letters that came meanwhile included: set up nothing anew.";
+      return check.kind === "script"
+        ? "- trigger access_lost: the owner turned Bash off here, so the script may not run. Tell the person in a sentence that this watch has stopped and that the owner can turn Bash on again; it then goes on by itself."
+        : "- trigger access_lost: the mail cannot be read: the account was disconnected, its access ended, it has no mailbox (watch.notLookingSince names the reason), or the owner turned the mail tool off here. Tell the person in a sentence what this stops and what has to be done: connect the account again, or one that has mail; the application may have told them about the account itself already, so do not repeat that part. The watch goes on by itself once access is back, letters that came meanwhile included: set up nothing anew.";
     case "unavailable":
       return "- trigger unavailable: for a day nobody could look, because the service or the sandbox does not answer. Tell the person in a sentence that this watch sees nothing for now and since when. It goes on by itself: set up nothing anew.";
   }
@@ -59,24 +66,46 @@ function foundLines(check: ScheduleRunCheck, watch: ScheduleWatch | null, input:
     ...(check.output === null ? [] : [escapeUntrustedContextJson(check.kind === "mail" ? withForeignTextNote(LETTERS_BY_SENDERS, found) : found)]),
     "</event_check>",
     foundRule(check, input.executionContext),
+    ...(input.ownDay ? ["- This is the schedule's own day as well: do what the task has for it too.", ...lastDayLines(input)] : []),
   ];
 }
 
+/** With a one-time day the watch ends together with this run. */
+function lastDayLines(input: ScheduleRunNotesInput): string[] {
+  if (input.recurrenceKind !== "once") return [];
+  return [
+    "- This is the last day of the watch: after this run the server stops looking. Tell the person how it went, also when nothing came, whatever is said above about staying silent. " +
+      (input.executionContext === "conversation"
+        ? "If it still makes sense to wait, set the next own day in this run (update `nextRunAt`, and `maxRuns` when the runs are used up): the server then goes on looking."
+        : "You cannot go on by yourself here: offer it with the buttons «Следить ещё» and «Хватит»."),
+  ];
+}
+
+const OWN_SEARCH = {
+  mail: "search the mail yourself once, `in:spam` included, for a letter that came after sinceLocal and the search missed. A letter from before that was known when the watch was set, and one the watch found has been told: neither is news, so do not report it.",
+  script: "see yourself whether the page, the file or the value the script reads is still there.",
+} as const;
+
 function ownDayLines(watch: ScheduleWatch, input: ScheduleRunNotesInput): string[] {
+  const looked = watch.trouble === null
+    ? "- This is the schedule's own day, and the server has just looked: nothing new."
+    : "- This is the schedule's own day. The server cannot look now (watch.notLookingSince says why and since when), so the absence of finds proves nothing: check yourself what came since then, and tell the person that the watch does not work and why.";
   return [
     "<event_check>",
     `watch: ${escapeUntrustedContextJson(describeScheduleWatch(watch, input.timezone))}`,
     "</event_check>",
-    "- Nothing new was found: this is the schedule's own day. The server goes on checking without you. Do what the task has for this day, and look whether the watch can still catch the event: " +
-      (watch.kind === "mail"
-        ? "search the mail yourself once, `in:spam` included, for a letter that came after sinceLocal and the search missed. A letter from before that was known when the watch was set, and one the watch found has been told: neither is news, so do not report it."
-        : "whether the page, the file or the value the script reads is still there."),
+    `${looked} Do what the task has for this day, and look whether the watch can still catch the event: ${OWN_SEARCH[watch.kind]}`,
+    ...lastDayLines(input),
   ];
 }
 
 function idleLines(review: IdleReview, input: ScheduleRunNotesInput): string[] {
   const choices = input.executionContext === "conversation"
     ? "change the condition or the rhythm through manage_agent_schedule update, pause it when it is no longer needed, or leave it"
+    : input.watch?.kind === "mail"
+    ? "correct the search through manage_agent_schedule update with `check` alone, pause it when it is no longer needed, or leave it"
+    : input.watch !== null
+    ? "pause it through manage_agent_schedule when it is no longer needed, leave it, or tell the person what the script should look for instead: it changes only in the chat"
     : "through manage_agent_schedule make it run more rarely (update `recurrence` with `nextRunAt`), let the server look into the mail instead of you (update `check` with `mail`, together with a daily or rarer `recurrence` and `nextRunAt`), pause it when it is no longer needed, or leave it";
   return [
     "<idle_review>",

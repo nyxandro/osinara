@@ -46,8 +46,8 @@ export const MANAGE_AGENT_SCHEDULE_CALL_EXAMPLES: CallExamples = {
     },
     conversation: {
       action: "create", executionContext: "conversation", title: "Ждём доставку посылки", firstRunAt: "2026-07-15T12:00:00+03:00",
-      timezone: "Europe/Moscow", recurrence: { kind: "minutely", interval: 30 }, maxRuns: 12, scope: "personal",
-      scenarioPrompt: "Проверь статус посылки по ссылке из разговора; когда она доставлена, скажи об этом и останови пробуждение.",
+      timezone: "Europe/Moscow", recurrence: { kind: "once" }, check: SCHEDULE_CHECK_EXAMPLES.script, maxRuns: 5, scope: "personal",
+      scenarioPrompt: "Страница посылки показала доставку: скажи об этом и останови пробуждение. В последний день без новостей скажи, что посылки всё нет.",
       userRequest: "скажи, когда привезут посылку",
     },
     watch: {

@@ -63,6 +63,8 @@ describe("gmail client", () => {
     [new Response("<html>captive portal</html>", { status: 200 }), "transient"],
     [reply(200, { messages: "nothing like a list" }), "transient"],
     [googleError(400, "invalidArgument"), "rejected"],
+    [googleError(400, "failedPrecondition"), "no_mailbox"],
+    [new Response("<html>Forbidden by proxy</html>", { status: 403 }), "transient"],
   ])("sorts %#: %s", async (response, kind) => {
     const error = await clientWith(response as Response).client.search("x", 5).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(GmailCallError);
@@ -81,7 +83,7 @@ describe("gmail client", () => {
   it("reads the envelope of a letter, and only that", async () => {
     const { client, fetchMock } = clientWith(reply(200, {
       id: "a", internalDate: "1798102800000", labelIds: ["INBOX", "UNREAD"],
-      payload: { headers: [{ name: "from", value: "Магазин <help@shop.example>" }, { name: "Subject", value: "Заказ\r\n 4512" }] }, snippet: "Здравствуйте",
+      payload: { headers: [{ name: "from", value: "Магазин <help@shop.example>" }, { name: "Subject", value: "Заказ\r\n\u0000 4512" }] }, snippet: "Здравствуйте",
     }));
     await expect(client.letter("a")).resolves.toEqual({
       from: "Магазин <help@shop.example>", id: "a", labels: new Set(["INBOX", "UNREAD"]), receivedAt: new Date(1798102800000), subject: "Заказ 4512",

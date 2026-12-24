@@ -43,7 +43,7 @@ export async function replaceScheduleCheck(
        SET kind = EXCLUDED.kind, condition = EXCLUDED.condition, interval_minutes = EXCLUDED.interval_minutes,
            next_check_at = EXCLUDED.next_check_at, position = EXCLUDED.position, last_checked_at = EXCLUDED.last_checked_at,
            set_at = EXCLUDED.set_at,
-           revision = agent_schedule_checks.revision + 1, quiet_checks = 0, last_found_at = NULL, trouble = NULL,
+           revision = EXCLUDED.revision, taken_at = NULL, looked_at = NULL, quiet_checks = 0, last_found_at = NULL, trouble = NULL,
            trouble_since = NULL, trouble_count = 0, trouble_told = false, last_error_code = NULL, retries = 0, updated_at = now()`,
     [scheduleId, spec.kind, spec.condition, spec.everyMinutes, firstLook.at, firstLook.position === null ? null : JSON.stringify(firstLook.position)],
   );
@@ -55,19 +55,19 @@ export async function removeScheduleCheck(client: PoolClient, scheduleId: string
 
 /** What a look leaves on the check; one that did not happen leaves the time of the last one that did. */
 export async function saveScheduleCheckLook(
-  client: PoolClient, check: { readonly revision: number; readonly scheduleId: string }, decision: ScheduleCheckDecision, now: Date,
+  client: PoolClient, check: { readonly revision: number; readonly scheduleId: string; readonly takenAt: Date }, decision: ScheduleCheckDecision, now: Date,
 ): Promise<void> {
   const { trouble } = decision.state;
   await client.query(
     `UPDATE agent_schedule_checks
         SET position = $3::jsonb, quiet_checks = $4, trouble = $5, trouble_since = $6, trouble_count = $7, trouble_told = $8,
             last_error_code = $9, next_check_at = $10, last_checked_at = CASE WHEN $5::text IS NULL THEN $11 ELSE last_checked_at END,
-            updated_at = $11
+            looked_at = $12, updated_at = $11
       WHERE schedule_id = $1 AND revision = $2`,
     [
       check.scheduleId, check.revision, decision.state.position === null ? null : JSON.stringify(decision.state.position),
       decision.state.quietChecks, trouble?.kind ?? null, trouble?.since ?? null, trouble?.count ?? 0, trouble?.told ?? false,
-      trouble?.errorCode ?? null, decision.nextCheckAt, now,
+      trouble?.errorCode ?? null, decision.nextCheckAt, now, check.takenAt,
     ],
   );
 }
@@ -100,7 +100,10 @@ export async function settleScheduleCheckRun(
     return;
   }
   await client.query(
-    `UPDATE agent_schedule_checks SET retries = retries + 1, trouble_told = false, next_check_at = $2, updated_at = $3 WHERE schedule_id = $1`,
+    // The look behind this run is void: an own day that is still to come waits for another.
+    `UPDATE agent_schedule_checks
+        SET retries = retries + 1, trouble_told = false, next_check_at = $2, taken_at = NULL, looked_at = NULL, updated_at = $3
+      WHERE schedule_id = $1`,
     [run.scheduleId, at(retryDelayMinutes(watched.interval_minutes, watched.retries + 1)), run.now],
   );
 }
