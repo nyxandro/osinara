@@ -18,6 +18,7 @@
  */
 import { callTelegramApi } from "../../runtime/telegram/api.js";
 import type { JsonObject } from "../../runtime/json.js";
+import { linkPreviewOptions } from "../../runtime/telegram/link-preview.js";
 
 import { TELEGRAM_API_REQUEST_TIMEOUT_MS } from "../../config.js";
 import { localParts } from "../scheduling/wall-clock.js";
@@ -166,7 +167,7 @@ async function deliver(
     // A refusal delivered nothing: the prepared buttons go away and the words still go out.
     await dependencies.buttons.discard(staged.id);
     buttonId = null;
-    if (answer.status === TELEGRAM_BAD_REQUEST_STATUS) answer = await dependencies.send("sendMessage", { chat_id: chatId, text });
+    if (answer.status === TELEGRAM_BAD_REQUEST_STATUS) answer = await dependencies.send("sendMessage", { chat_id: chatId, ...linkPreviewOptions(text), text });
   }
   const messageId = answer.ok ? messageIdOf(answer) : null;
   if (messageId === null) throw new Error(`AGENT_REMINDER_TIMEZONE_FOLLOWUP_REJECTED: Telegram status ${answer.status}`);

@@ -11,6 +11,7 @@ import type {
   TelegramContext,
   TelegramHitlCallbackResult,
 } from "../../runtime/telegram/channel-types.js";
+import { linkPreviewOptions } from "../../runtime/telegram/link-preview.js";
 
 import { AppError } from "../app-error.js";
 import {
@@ -86,11 +87,13 @@ export function createTelegramHitlCallbackAuthorizer(
       if (result.replayed) return { acknowledgementText: "Решение сохранено", auth: result.auth, continuationToken: result.continuationToken };
       // Replace the exact claimed prompt before the turn continues; an empty keyboard removes stale buttons.
       try {
+        const text = resolvedApprovalText(result);
         const edited = await ctx.telegram.request("editMessageText", {
+          ...linkPreviewOptions(text),
           chat_id: message.chat.id,
           message_id: Number(message.messageId),
           reply_markup: { inline_keyboard: [] },
-          text: resolvedApprovalText(result),
+          text,
         });
         if (!edited.ok) throw new AppError("AGENT_APPROVAL_MESSAGE_FINALIZE_FAILED", "Telegram не обновил сообщение с выбранным решением");
       } catch (error) {
