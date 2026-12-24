@@ -7,6 +7,7 @@
  */
 import type { PoolClient } from "pg";
 
+import { adoptFormerAuthorSchedule } from "./agent-schedule-former-author.js";
 import { AppError } from "../app-error.js";
 import { database } from "../database.js";
 import {
@@ -380,6 +381,7 @@ export const agentScheduleRepository = {
         schedule,
         input.capabilityAllowlist,
       );
+      if (input.enabled === true) await adoptFormerAuthorSchedule(client, auth, schedule);
       if (input.enabled === true && schedule.execution_context === "conversation") {
         await rebindConversationSchedule(client, auth, schedule);
       }
@@ -558,6 +560,7 @@ export const agentScheduleRepository = {
       }
       requireScheduleLimitRemaining(schedule.max_runs, schedule.completed_runs);
       requireMonitorWindowOpen(schedule.check_until, new Date());
+      await adoptFormerAuthorSchedule(client, auth, schedule);
       if (schedule.execution_context === "conversation") await rebindConversationSchedule(client, auth, schedule);
       const updated = await client.query<AgentScheduleRow>(
         `UPDATE agent_schedules

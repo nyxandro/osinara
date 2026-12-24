@@ -198,7 +198,7 @@ describeWithDatabase("schedule monitors", () => {
     });
     const turn = { applicationSessionId: sessionId, agentSessionId: "ses_agent_1", agentTurnId: "turn_9", runId: last.runId };
     await conversationWakeupRunRepository.admitTurn(turn);
-    expect(await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), failureCode: null })).toBe(true);
+    expect(await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), end: { kind: "ended" } })).toBe(true);
 
     expect(await scheduleState(monitor.id)).toMatchObject({ completed_runs: 1, status: "completed" });
   });

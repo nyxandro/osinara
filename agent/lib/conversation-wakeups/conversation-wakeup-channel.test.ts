@@ -84,7 +84,7 @@ describe("telegram wake-up turn lifecycle", () => {
       applicationSessionId: "application-session-1",
       agentSessionId: "agent-session-1",
       agentTurnId: "turn-4",
-      failureCode: null,
+      end: { kind: "ended" },
       runId: "run-1",
     }));
     expect(dependencies.recordTurnCompleted).toHaveBeenCalledWith("application-session-1", "agent-session-1", false, false);
@@ -95,14 +95,14 @@ describe("telegram wake-up turn lifecycle", () => {
 
     await expect(handler("turn.failed")({ code: "AGENT_MODEL_FAILED" }, channel, wakeupTurn)).rejects.toThrow("incident store");
 
-    expect(dependencies.finishTurn).toHaveBeenCalledWith(expect.objectContaining({ failureCode: "AGENT_MODEL_FAILED", runId: "run-1" }));
+    expect(dependencies.finishTurn).toHaveBeenCalledWith(expect.objectContaining({ end: { code: "AGENT_MODEL_FAILED", kind: "failed" }, runId: "run-1" }));
   });
 
   it("closes the run of a cancelled wake-up with the cancellation code", async () => {
     await handler("turn.cancelled")({}, channel, wakeupTurn);
 
     expect(dependencies.finishTurn).toHaveBeenCalledWith(expect.objectContaining({
-      failureCode: "AGENT_CONVERSATION_WAKEUP_CANCELLED",
+      end: { kind: "withdrawn" },
       runId: "run-1",
     }));
   });

@@ -2,8 +2,8 @@
  * SQL-backed completion helpers for scheduled agent runs.
  *
  * Exports:
- * - `AgentScheduleRunOutcome`: delivered result, a result kept for a resend, deliberate silence, or failure
- *   with its code.
+ * - `AgentScheduleRunOutcome`: delivered result, a result kept for a resend, deliberate silence, a run cut because
+ *   access was taken away, or failure with its code.
  * - `finishActiveAgentScheduleRun`: marks a running hand-off completed or failed and advances recurrence.
  * - `completeDeliveredAgentScheduleRun`: atomically records Telegram delivery and successful completion.
  *
@@ -51,8 +51,12 @@ export type AgentScheduleRunOutcome =
   | { kind: "offered" }
   // The model finished the run with the empty-delivery marker, as its scenario allowed.
   | { kind: "silent" }
+  // Its person or chat lost access while it ran (#642): nobody is alerted. A schedule whose author is gone is
+  // paused by the removal itself or by the next minute's pass (`agent-schedule-former-author.ts`).
+  | { kind: "withdrawn" }
   | { errorCode: string; kind: "failed" };
 
+const WITHDRAWN_CODE = "AGENT_SCHEDULE_ACCESS_REVOKED";
 // Silence claimed after a delivery may already have started cannot be told apart from a lost receipt.
 const SILENCE_AFTER_DELIVERY_CODE = "AGENT_SCHEDULE_DELIVERY_CONFIRMATION_MISSING";
 
@@ -120,9 +124,10 @@ export async function finishActiveAgentScheduleRun(
   const outcome: AgentScheduleRunOutcome = input.outcome.kind === "silent" && row.delivery_may_have_happened
     ? { errorCode: SILENCE_AFTER_DELIVERY_CODE, kind: "failed" }
     : input.outcome;
-  const errorCode = outcome.kind === "failed" ? outcome.errorCode : null;
+  const withdrawn = outcome.kind === "withdrawn";
+  const errorCode = outcome.kind === "failed" ? outcome.errorCode : withdrawn ? WITHDRAWN_CODE : null;
   const reportFailure = async (nextRunAt: Date | null): Promise<void> => {
-    if (errorCode === null) return;
+    if (errorCode === null || withdrawn) return;
     await recordOperationalIncident({ key: `schedule-run:${row.run_id}`, code: "AGENT_SCHEDULE_EXECUTION_FAILED",
       summary: scheduleFailureSummary({
         answerMayHaveArrived: row.delivery_may_have_happened, errorCode, executionContext: row.execution_context, nextRunAt,
@@ -178,7 +183,7 @@ export async function finishActiveAgentScheduleRun(
             completed_runs = $7, pause_requested = false, requested_next_run_at = NULL
       WHERE id = $1
       RETURNING next_run_at`,
-    [row.schedule_id, next.next_index, next.next_run_at, errorCode, input.completedAt,
+    [row.schedule_id, next.next_index, next.next_run_at, withdrawn ? null : errorCode, input.completedAt,
       row.pause_requested ? "paused" : "active", completedRuns],
   );
   await reportFailure(planned.rows[0]!.next_run_at);

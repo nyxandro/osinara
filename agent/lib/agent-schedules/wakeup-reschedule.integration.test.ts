@@ -152,7 +152,7 @@ describeWithDatabase("a wake-up that plans its own next check", () => {
       .resolves.toMatchObject({ status: "leased" });
     expect((await state(schedule.id)).requested_next_run_at?.getTime()).toBe(sixHours.getTime());
 
-    await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), failureCode: null });
+    await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), end: { kind: "ended" } });
     const after = await state(schedule.id);
     expect(after).toMatchObject({ completed_runs: 1, occurrence_index: 0, requested_next_run_at: null, status: "active" });
     expect(after.next_run_at.getTime()).toBe(sixHours.getTime());
@@ -193,7 +193,7 @@ describeWithDatabase("a wake-up that plans its own next check", () => {
     const before = await state(schedule.id);
     const { turn } = await startRun();
 
-    await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), failureCode: null });
+    await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), end: { kind: "ended" } });
     const after = await state(schedule.id);
     expect(after.next_run_at.getTime()).toBe(before.next_run_at.getTime() + 24 * HOUR);
   });
@@ -204,7 +204,7 @@ describeWithDatabase("a wake-up that plans its own next check", () => {
     const twoHours = new Date(Math.ceil((Date.now() + 2 * HOUR) / 1000) * 1000);
     await agentScheduleRepository.update(wakeTurn, schedule.id, { nextRunAt: twoHours, operationKey: "soon" });
 
-    await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), failureCode: "AGENT_MODEL_UNAVAILABLE" });
+    await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), end: { code: "AGENT_MODEL_UNAVAILABLE", kind: "failed" } });
     const after = await state(schedule.id);
     expect(after).toMatchObject({ completed_runs: 0, requested_next_run_at: null, status: "active" });
     expect(after.next_run_at.getTime()).toBe(twoHours.getTime());
@@ -222,7 +222,7 @@ describeWithDatabase("a wake-up that plans its own next check", () => {
       nextRunAt: inThreeHours, operationKey: "rhythm", recurrence: { interval: 6, kind: "hourly" },
     });
 
-    await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), failureCode: null });
+    await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), end: { kind: "ended" } });
     expect(await state(schedule.id)).toMatchObject({ recurrence_interval: 6, recurrence_kind: "hourly" });
     expect((await state(schedule.id)).next_run_at.getTime()).toBe(inThreeHours.getTime());
   });
@@ -249,7 +249,7 @@ describeWithDatabase("a wake-up that plans its own next check", () => {
       maxRuns: 20, nextRunAt: tomorrow, operationKey: "repeat", recurrence: { interval: 1, kind: "daily" },
     });
 
-    await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), failureCode: null });
+    await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), end: { kind: "ended" } });
     const after = await state(schedule.id);
     expect(after).toMatchObject({ recurrence_kind: "daily", status: "active" });
     expect(after.next_run_at.getTime()).toBe(tomorrow.getTime());
@@ -263,7 +263,7 @@ describeWithDatabase("a wake-up that plans its own next check", () => {
       .rejects.toThrow("AGENT_SCHEDULE_WAKEUP_REQUEST_READ_ONLY");
     await agentScheduleRepository.update(wakeTurn, schedule.id, { operationKey: "state", scenarioPrompt: "Состояние: магазин просит акт" });
 
-    await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), failureCode: null });
+    await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), end: { kind: "ended" } });
     await expect(agentScheduleRepository.update(auth, schedule.id, { operationKey: "person", userRequest: "Согласен и на бонусы" }))
       .resolves.toMatchObject({ userRequest: "Согласен и на бонусы" });
   });
@@ -315,7 +315,7 @@ describeWithDatabase("a wake-up that plans its own next check", () => {
       .rejects.toThrow("AGENT_SCHEDULE_WAKEUP_NO_RUNS_LEFT");
     await agentScheduleRepository.update(wakeTurn, schedule.id, { maxRuns: 10, nextRunAt: later, operationKey: "more" });
 
-    await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), failureCode: null });
+    await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), end: { kind: "ended" } });
     expect((await state(schedule.id)).next_run_at.getTime()).toBe(later.getTime());
   });
 

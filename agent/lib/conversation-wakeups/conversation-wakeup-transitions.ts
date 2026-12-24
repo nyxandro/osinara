@@ -23,6 +23,7 @@
  */
 import type { PoolClient } from "pg";
 
+import { scheduleAuthorIsGone } from "../agent-schedules/agent-schedule-former-author.js";
 import { AppError } from "../app-error.js";
 import { database } from "../database.js";
 import { moveLeasedScheduleToNextRun } from "./conversation-wakeup-next-run.js";
@@ -35,10 +36,11 @@ export const WAKEUP_HANDOFF_FAILED_CODE = "AGENT_CONVERSATION_WAKEUP_HANDOFF_FAI
 // The item shares the chat's Telegram lane and its lease, so the ingress observer's code applies.
 export const WAKEUP_LEASE_LOST_CODE = "AGENT_TELEGRAM_LEASE_LOST";
 
-/** Causes after which nothing can run the wake-up any more: its author or chat is gone, its item is stale, or the
+const DESTINATION_REVOKED_CODE = "AGENT_SCHEDULE_DESTINATION_REVOKED";
+/** Causes after which nothing can run the wake-up any more: its chat is gone, its item is stale, or the
  * conversation it ran in was erased. Any other failure before the hand-off leaves it to its next time. */
 const SCHEDULE_ENDING_CODES = new Set([
-  "AGENT_SCHEDULE_DESTINATION_REVOKED",
+  DESTINATION_REVOKED_CODE,
   "AGENT_CONVERSATION_WAKEUP_STALE",
   "AGENT_CONVERSATION_WAKEUP_TURN_LOST",
 ]);
@@ -126,6 +128,11 @@ export async function failUnstartedRun(client: PoolClient, scheduleId: string, r
       WHERE id = $1 AND status IN ('dispatching', 'running')`,
     [runId, code],
   );
+  // The owner took the author out of the family (#642): the wake-up waits paused, and that is no failure.
+  if (code === DESTINATION_REVOKED_CODE && await scheduleAuthorIsGone(client, scheduleId)) {
+    await parkLeasedSchedule(client, scheduleId, null);
+    return;
+  }
   const ending = SCHEDULE_ENDING_CODES.has(code);
   if (ending) {
     await client.query(

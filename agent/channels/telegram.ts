@@ -225,7 +225,7 @@ export const telegramTurnEvents: TelegramTurnEvents = {
     // Terminal failure releases the temporary timeline retention after all tool writes have stopped.
     await releaseTurnSources(ctx);
     // First, so a failing failure notice below cannot leave the wake-up's schedule leased for good.
-    await finishConversationWakeupTurn(ctx, data.code);
+    await finishConversationWakeupTurn(ctx, { code: data.code, kind: "failed" });
     const sessionId = applicationSessionId(ctx);
     const scheduledDelivery = scheduledDeliveryMetadata(ctx);
     let notifyFailure = true;
@@ -283,13 +283,12 @@ export const telegramTurnEvents: TelegramTurnEvents = {
   async "turn.cancelled"(_data, _channel, ctx) {
     await answerDrafts.close(ctx.session.turn.id);
     await releaseTurnSources(ctx);
-    await finishConversationWakeupTurn(ctx, "AGENT_CONVERSATION_WAKEUP_CANCELLED");
-    // A cancelled turn is not a failure and its session keeps serving the replacement turn, so
-    // only its own approval rows are released here.
-    await telegramHitlApprovalRepository.clearForAgentSession(
-      applicationSessionId(ctx),
-      ctx.session.id,
-    );
+    const sessionId = applicationSessionId(ctx);
+    // A turn is cancelled only when the owner closed the access of its person or chat (#642): what it was
+    // running for stops with it, and nobody is told of a failure.
+    await finishConversationWakeupTurn(ctx, { kind: "withdrawn" });
+    if (isScheduledSession(ctx)) await agentScheduleDispatchRepository.withdrawRun(sessionId, ctx.session.id, new Date());
+    await telegramHitlApprovalRepository.clearForAgentSession(sessionId, ctx.session.id);
   },
   async "turn.started"(data, channel, ctx) {
     // "Typing" shows at once: preparing the turn reads memory and may take seconds.
@@ -313,7 +312,7 @@ export const telegramTurnEvents: TelegramTurnEvents = {
       );
     }
     // A parked wake-up has already asked its question; the run is done either way.
-    await finishConversationWakeupTurn(ctx, null);
+    await finishConversationWakeupTurn(ctx, { kind: "ended" });
     await sessionRepository.recordTurnCompleted(sessionId, ctx.session.id, awaitingApproval, !isConversationWakeupTurn(ctx));
     if (!awaitingApproval) {
       await telegramHitlApprovalRepository.clearForAgentSession(sessionId, ctx.session.id);

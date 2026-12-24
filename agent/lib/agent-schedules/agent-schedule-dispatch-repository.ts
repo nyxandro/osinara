@@ -4,7 +4,7 @@
  * Exports:
  * - `ClaimedAgentSchedule`: leased, authorization-revalidated proactive agent run.
  * - `agentScheduleDispatchRepository`: claim of scenarios or of monitor ticks, side-effect markers,
- *   run completion, silence and failure.
+ *   run completion, silence, withdrawal and failure.
  */
 import type { PoolClient } from "pg";
 
@@ -21,6 +21,7 @@ import type {
   AgentScheduleScope,
 } from "./agent-schedule-record.js";
 import { passDisconnectedGroupSchedules } from "./agent-schedule-disconnected-group.js";
+import { pauseFormerAuthorClaim, pauseFormerAuthorSchedules } from "./agent-schedule-former-author.js";
 import { passSkippedAgentSchedules } from "./agent-schedule-skip.js";
 import {
   completeDeliveredAgentScheduleRun,
@@ -36,7 +37,7 @@ import {
   failAgentScheduleRunForNotification,
 } from "./agent-schedule-run-failure.js";
 import { completeOfferedAgentScheduleRun } from "./agent-schedule-run-offered.js";
-import { completeSilentAgentScheduleRun } from "./agent-schedule-run-silence.js";
+import { completeSilentAgentScheduleRun, withdrawAgentScheduleRun } from "./agent-schedule-run-silence.js";
 import {
   beginAgentScheduleDispatch,
   markAgentScheduleRunning,
@@ -241,7 +242,10 @@ async function claimDueSchedules(options: ClaimOptions, monitors: boolean): Prom
       [options.now, AGENT_SCHEDULE_DISPATCH_MAX_SAFE_ATTEMPTS],
     );
 
-    // Removed memberships or changed trust zones invalidate proactive runs fail-closed.
+    // A person the owner took out of the family: their schedules wait paused, and that is no failure (#642).
+    await pauseFormerAuthorSchedules(client, options.now);
+
+    // Changed trust zones invalidate proactive runs fail-closed.
     const invalid = await client.query<{ family_id: string; id: string }>(
       `UPDATE agent_schedules AS schedule
           SET status = 'failed', pause_requested = false, last_error_code = 'AGENT_SCHEDULE_DESTINATION_REVOKED',
@@ -446,6 +450,10 @@ export const agentScheduleDispatchRepository = {
     const client = await database().connect();
     try {
       await client.query("BEGIN");
+      if (await pauseFormerAuthorClaim(client, job, errorCode)) {
+        await client.query("COMMIT");
+        return;
+      }
       const failed = await client.query<{ family_id: string }>(
         `UPDATE agent_schedules
             SET status = 'failed', pause_requested = false, lease_token = NULL, lease_expires_at = NULL,
@@ -480,4 +488,5 @@ export const agentScheduleDispatchRepository = {
   failRun: failAgentScheduleRun,
   failRunByIdentityForNotification: failAgentScheduleRunByIdentityForNotification,
   failRunForNotification: failAgentScheduleRunForNotification,
+  withdrawRun: withdrawAgentScheduleRun,
 };
