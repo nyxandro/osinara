@@ -20,6 +20,8 @@ const READS = [
   ["gmail", "+triage", "--max", "20"],
   ["gmail", "users", "messages", "get", "--params", "{}"],
   ["gmail", "users", "threads", "get", "--params", "{}"],
+  ["gmail", "users", "threads", "list", "--params", "{}"],
+  ["drive", "accessproposals", "list", "--params", "{}"],
   ["calendar", "+agenda", "--today"],
   ["calendar", "events", "list", "--params", "{}"],
   ["docs", "documents", "get", "--params", "{}"],
@@ -43,6 +45,12 @@ describe("googleForeignText", () => {
     [["schema", "gmail.users.messages.get"]],
   ])("%j brings nobody's text", (argv) => {
     expect(googleForeignText(argv)).toBeNull();
+  });
+
+  it("never tells the model that the person did not write a letter or a document of their own", () => {
+    for (const argv of READS.filter(([service, resource]) => service !== "drive" || resource !== "accessproposals")) {
+      expect(googleForeignText(argv)!.origin).not.toContain("not your person");
+    }
   });
 
   it("puts the note before the letter and nothing on a sent one", async () => {

@@ -32,6 +32,7 @@ import {
 } from "./conversation-wakeups/conversation-wakeup-context.js";
 import type { TurnInterjectionContentKind } from "./turn-interjection/turn-interjection-repository.js";
 import { formatBackgroundTasksContext } from "./background-tasks/background-task-context.js";
+import { REMINDER_OFFERS_ATTRIBUTE } from "./reminder-offers/reminder-offer.js";
 import { formatReminderOffersContext, type ReminderOfferFacts } from "./reminder-offers/reminder-offer-context.js";
 import type { BackgroundTask } from "./background-tasks/background-task-records.js";
 
@@ -124,6 +125,7 @@ export function buildTelegramTurnResult(input: {
         ...(input.group ? { groupType: input.group.type } : {}),
         ...(input.groupTurnTrigger === null ? {} : { telegramGroupTurnTrigger: input.groupTurnTrigger }),
         memoryScopes: input.access.memoryScopes,
+        ...(input.reminderOffers === null ? {} : { [REMINDER_OFFERS_ATTRIBUTE]: "true" }),
         ...(input.pendingDelivery ? { proactiveDeliveryCursor: input.pendingDelivery.cursor } : {}),
         role: input.access.role,
         sandboxSessionId: input.appSession.sandboxSessionId,

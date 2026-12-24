@@ -15,6 +15,7 @@ const nullableString = z.string().nullable();
 const replyButtonSchema = z.object({
   color: z.string().optional(),
   copyText: z.string().optional(),
+  remind: z.object({ about: z.string(), at: z.string(), timezone: z.string().optional() }).optional(),
   skipScheduleId: z.string().optional(),
   text: z.string(),
   url: z.string().optional(),

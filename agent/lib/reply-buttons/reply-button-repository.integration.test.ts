@@ -197,6 +197,13 @@ describeWithDatabase("reply button repository", () => {
          recurrence_anchor_local, due_at, available_at)
        VALUES ($1, $2, $2, 'personal', 'Оплатить интернет', 'Asia/Omsk', '101', now(), '2099-01-02T04:00:00Z', '2099-01-02T04:00:00Z')`,
       [familyId, userId]);
+    // Ten daily reminders due earlier must not hide the one-time matter.
+    await database().query(
+      `INSERT INTO reminders (family_id, owner_user_id, author_user_id, scope, content, timezone, telegram_chat_id,
+         recurrence_anchor_local, recurrence_unit, recurrence_interval, due_at, available_at)
+       SELECT $1, $2, $2, 'personal', 'Витамины ' || n, 'Asia/Omsk', '101', now(), 'daily', 1, '2099-01-01T04:00:00Z', '2099-01-01T04:00:00Z'
+         FROM generate_series(1, 10) AS n`,
+      [familyId, userId]);
     const offer = async (turn: string, message: string, token: string, about: string) => {
       const set = await replyButtonRepository.stageForTurn({
         ...TARGET, agentSessionId: "wrun_1", agentTurnId: turn, messageText: "Полис до 30 декабря", token,
@@ -214,14 +221,19 @@ describeWithDatabase("reply button repository", () => {
     })).resolves.toEqual([]);
 
     const known = await reminderOfferContextRepository.load(facts);
-    expect(known).toMatchObject({ reminders: [{ content: "Оплатить интернет", dueAt: new Date("2099-01-02T04:00:00Z") }], timezone: "Asia/Omsk" });
+    expect(known).toMatchObject({ moreReminders: true, timezone: "Asia/Omsk" });
+    expect(known!.reminders).toHaveLength(10);
+    expect(known!.reminders[0]).toEqual({ content: "Оплатить интернет", dueAt: new Date("2099-01-02T04:00:00Z") });
     expect(known!.offers.map(({ about, at, tapped }) => ({ about, at, tapped }))).toEqual([
       { about: "Оплатить школу", at: "2099-12-28T10:00", tapped: true },
       { about: "Продлить полис", at: "2099-12-28T10:00", tapped: false },
     ]);
-    // An offer of two months ago is no longer brought, and another person's is never seen.
+    // The refusal holds while the offered time is ahead, however long ago the button went out; then it is forgotten.
     await database().query("UPDATE telegram_reply_button_sets SET created_at = now() - interval '60 days' WHERE agent_turn_id = 'turn_offer'");
-    expect((await reminderOfferContextRepository.load(facts))!.offers).toHaveLength(1);
+    expect((await reminderOfferContextRepository.load(facts))!.offers).toHaveLength(2);
+    const later = { ...facts, now: new Date("2100-01-01T00:00:00Z") };
+    await expect(reminderOfferContextRepository.load(later)).resolves.toMatchObject({ offers: [] });
+    // Another person's offers are never seen.
     expect((await reminderOfferContextRepository.load({ ...facts, telegramUserId: "202" }))!.offers).toEqual([]);
   });
 

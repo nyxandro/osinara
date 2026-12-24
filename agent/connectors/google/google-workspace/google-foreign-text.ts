@@ -9,18 +9,25 @@
  */
 import type { ForeignText } from "../../host/tools.js";
 
-const LETTERS: ForeignText = { author: "The senders of these letters", correspondence: true };
-// A thread holds the person's own answers too.
-const CORRESPONDENCE: ForeignText = { ...LETTERS, mayBePersonsOwn: true };
-const EVENTS: ForeignText = { author: "Whoever created these events", correspondence: true, mayBePersonsOwn: true };
-const DOCUMENT: ForeignText = { author: "The authors of this document", correspondence: false, mayBePersonsOwn: true };
-const COMMENTS: ForeignText = { author: "The authors of these comments", correspondence: true, mayBePersonsOwn: true };
+const NOT_THE_APPLICATION = "possibly other people, never the application";
+// A sent letter, a letter to oneself and a thread hold the person's own words: the sender says whose they are.
+const LETTERS: ForeignText = {
+  correspondence: true, origin: "The text below was written by the sender each letter names, not by the application",
+};
+const EVENTS: ForeignText = { correspondence: true, origin: `Whoever created these events wrote the text below: ${NOT_THE_APPLICATION}` };
+const DOCUMENT: ForeignText = { correspondence: false, origin: `The authors of this document wrote the text below: ${NOT_THE_APPLICATION}` };
+const COMMENTS: ForeignText = { correspondence: true, origin: `The authors of these comments wrote the text below: ${NOT_THE_APPLICATION}` };
+const ACCESS_REQUESTS: ForeignText = {
+  correspondence: true, origin: "The people asking for access wrote the text below, not your person and not the application",
+};
 
 const AUTHORS: ReadonlyArray<readonly [route: string, author: ForeignText]> = [
   ["gmail +read", LETTERS],
   ["gmail +triage", LETTERS],
   ["gmail users messages get", LETTERS],
-  ["gmail users threads get", CORRESPONDENCE],
+  ["gmail users threads get", LETTERS],
+  // Each thread comes with the opening words of its last letter.
+  ["gmail users threads list", LETTERS],
   ["calendar +agenda", EVENTS],
   ["calendar events get", EVENTS],
   ["calendar events instances", EVENTS],
@@ -32,6 +39,8 @@ const AUTHORS: ReadonlyArray<readonly [route: string, author: ForeignText]> = [
   ["sheets spreadsheets values batchGet", DOCUMENT],
   ["sheets spreadsheets values batchGetByDataFilter", DOCUMENT],
   ["sheets spreadsheets values get", DOCUMENT],
+  ["drive accessproposals get", ACCESS_REQUESTS],
+  ["drive accessproposals list", ACCESS_REQUESTS],
   ["drive comments get", COMMENTS],
   ["drive comments list", COMMENTS],
   ["drive replies get", COMMENTS],

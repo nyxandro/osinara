@@ -27,7 +27,9 @@ import { type Bitrix24ChatAction, type Bitrix24ChatCall, chatInputSchema } from 
 const BITRIX24_CONNECTOR_NAME = "bitrix24";
 
 const NAME = "bitrix24_chat";
-const CHAT_MEMBERS: ForeignText = { author: "The members of that Bitrix24 chat", correspondence: true, mayBePersonsOwn: true };
+const CHAT_MEMBERS: ForeignText = {
+  correspondence: true, origin: "The author each message names wrote the text below, not the application",
+};
 const READING: readonly Bitrix24ChatAction[] = ["status", "read"];
 
 interface Dependencies {

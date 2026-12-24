@@ -263,9 +263,9 @@ export function requireManageTelegramGroupInput(input: unknown) {
   return { action, registration: requireRegistration(payload) } as const;
 }
 
-// Disconnecting, reconnecting and deleting a group happen only at the owner's own request in their
+// Connecting, disconnecting, deleting a group and changing its rights happen only at the owner's own request in their
 // private conversation: never from a schedule, a wake-up or a delegated task, which read untrusted text (#465, #637).
-const CONNECTION_CHANGES: ReadonlySet<string> = new Set(["disconnect", "reconnect", "remove"]);
+const CONNECTION_CHANGES: ReadonlySet<string> = new Set(["disconnect", "reconnect", "register", "remove", "update_policy"]);
 
 function inOwnersConversation(ctx: { session: Parameters<typeof turnPresence>[0] }): boolean {
   return turnPresence(ctx.session) === "live";
@@ -274,7 +274,7 @@ function inOwnersConversation(ctx: { session: Parameters<typeof turnPresence>[0]
 function connectionChangeOutsideConversation(): AppError {
   return new AppError(
     "AGENT_GROUP_CHANGE_NOT_SCHEDULED",
-    "Подключать, отключать и удалять группы можно только по вашей просьбе в личном чате",
+    "Подключать, отключать и удалять группы и менять их права можно только по вашей просьбе в личном чате",
     { isExpectedRefusal: true },
   );
 }
@@ -324,6 +324,7 @@ export default withCallExamples(defineTool({
   inputSchema: manageTelegramGroupSchema,
   async execute(input, ctx) {
     const parsed = requireManageTelegramGroupInput(input);
+    if (CONNECTION_CHANGES.has(parsed.action) && !inOwnersConversation(ctx)) throw connectionChangeOutsideConversation();
     const owner = requirePrivateTelegramOwner(ctx);
 
     if (parsed.action === "status") {
@@ -449,7 +450,6 @@ export default withCallExamples(defineTool({
       };
     }
     if (parsed.action === "disconnect" || parsed.action === "reconnect") {
-      if (!inOwnersConversation(ctx)) throw connectionChangeOutsideConversation();
       const request = {
         familyId: owner.familyId,
         ownerTelegramChatId: owner.telegramChatId,
@@ -463,7 +463,6 @@ export default withCallExamples(defineTool({
       return changed;
     }
     if (parsed.action === "remove") {
-      if (!inOwnersConversation(ctx)) throw connectionChangeOutsideConversation();
       const removed = await groupConnectionActions.remove({
         familyId: owner.familyId,
         ownerTelegramChatId: owner.telegramChatId,

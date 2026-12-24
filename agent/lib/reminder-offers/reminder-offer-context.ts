@@ -22,13 +22,16 @@ import { cutToCodeUnits } from "../unicode-text.js";
 import { escapeUntrustedContextJson } from "../untrusted-context-json.js";
 
 const REMINDERS_LIMIT = 10;
-const OFFERS_LIMIT = 10;
-/** Older offers concern matters long gone. */
+const OFFERS_LIMIT = 15;
+/** An offer is remembered this long, and longer while its own time is ahead. */
 const OFFERS_DAYS = 30;
-const REMINDER_TEXT_MAX_LENGTH = 160;
+// The block comes with every message of the chat and stays in its history.
+const TEXT_MAX_LENGTH = 100;
 const DAY_MILLISECONDS = 24 * 60 * 60 * 1_000;
 
 export interface ReminderOfferFacts {
+  /** More reminders are ahead than the block names. */
+  readonly moreReminders: boolean;
   readonly now: Date;
   readonly offers: readonly { readonly about: string; readonly at: string; readonly offeredAt: Date; readonly tapped: boolean }[];
   readonly reminders: readonly { readonly content: string; readonly dueAt: Date }[];
@@ -58,22 +61,29 @@ export const reminderOfferContextRepository = {
     const reminders = await database().query<{ content: string; due_at: Date }>(
       `SELECT content, due_at FROM reminders
         WHERE family_id = $1 AND scope = 'personal' AND owner_user_id = $2 AND status IN ${REMINDER_LIVE_STATUSES}
-        ORDER BY due_at, id LIMIT $3`,
-      [input.familyId, input.userId, REMINDERS_LIMIT],
+        -- A matter is reminded of once; what repeats every day must not crowd it out.
+        ORDER BY recurrence_unit IS NOT NULL, due_at, id LIMIT $3`,
+      [input.familyId, input.userId, REMINDERS_LIMIT + 1],
     );
     const offers = await database().query<{ buttons: ReplyButtonRows; offered_at: Date; status: "active" | "selected" }>(
       `SELECT buttons, coalesce(activated_at, created_at) AS offered_at, status FROM telegram_reply_button_sets
         WHERE telegram_chat_id = $1 AND addressee_telegram_user_id = $2 AND status IN ('active', 'selected')
-          AND created_at > $3 AND jsonb_path_exists(buttons, '$[*][*].remind')
-        ORDER BY created_at DESC, id LIMIT $4`,
-      [input.telegramChatId, input.telegramUserId, new Date(input.now.getTime() - OFFERS_DAYS * DAY_MILLISECONDS), OFFERS_LIMIT],
+          AND jsonb_path_exists(buttons, '$[*][*].remind')
+          AND (created_at > $3 OR jsonb_path_query_first(buttons, '$[*][*].remind.at') #>> '{}' >= $4)
+        ORDER BY created_at DESC, id LIMIT $5`,
+      [
+        input.telegramChatId, input.telegramUserId, new Date(input.now.getTime() - OFFERS_DAYS * DAY_MILLISECONDS),
+        // Both are the person's clock time written the same way, so they compare as text.
+        instantToLocal(input.now, timezone).slice(0, 16), OFFERS_LIMIT,
+      ],
     );
     return {
+      moreReminders: reminders.rows.length > REMINDERS_LIMIT,
       now: input.now,
       offers: offers.rows.flatMap((row) => row.buttons.flat().flatMap(({ remind }) => remind === undefined
         ? []
         : [{ about: remind.about, at: remind.at, offeredAt: row.offered_at, tapped: row.status === "selected" }])),
-      reminders: reminders.rows.map((row) => ({ content: row.content, dueAt: row.due_at })),
+      reminders: reminders.rows.slice(0, REMINDERS_LIMIT).map((row) => ({ content: row.content, dueAt: row.due_at })),
       timezone,
     };
   },
@@ -90,10 +100,11 @@ export function formatReminderOffersContext(facts: ReminderOfferFacts | null): s
       localTimeNow: now.slice(0, 16),
       weekday: localWeekday(now),
       ...(facts.reminders.length === 0 ? {} : {
-        reminders: facts.reminders.map(({ content, dueAt }) => ({ at: local(dueAt), text: cutToCodeUnits(content, REMINDER_TEXT_MAX_LENGTH) })),
+        reminders: facts.reminders.map(({ content, dueAt }) => ({ at: local(dueAt), text: cutToCodeUnits(content, TEXT_MAX_LENGTH) })),
       }),
+      ...(facts.moreReminders ? { moreReminders: "the list is cut: check manage_reminder list before offering or setting one" } : {}),
       ...(facts.offers.length === 0 ? {} : {
-        alreadyOffered: facts.offers.map(({ about, at, offeredAt, tapped }) => ({ about, at, offered: local(offeredAt), tapped })),
+        alreadyOffered: facts.offers.map(({ about, at, offeredAt, tapped }) => ({ about: cutToCodeUnits(about, TEXT_MAX_LENGTH), at, offered: local(offeredAt), tapped })),
       }),
     }),
     "</reminder_offers>",

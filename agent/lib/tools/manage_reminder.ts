@@ -267,7 +267,7 @@ const TOOL_DESCRIPTION = [
   "Not an agent schedule: for future work with research or a report use manage_agent_schedule.",
   "When the result has calendarCopy, it says whether the reminder appears in the person's connected calendar by itself (will_appear) or why not; never create a separate calendar event for a reminder.",
   "content is laid out like your answers, Markdown, reply buttons and a workspace file on its own line as ![caption](/workspace/...) included; a file is checked now and read at delivery, so it must stay in place.",
-  "Name the first run exactly one way: firstRunAt with timezone when the person's zone is set; localFirstRun, the clock time the person said as YYYY-MM-DDTHH:MM without a zone, when it is not; firstRunInMinutes for a countdown such as «через 20 минут».",
+  "Name the first run exactly one way: localFirstRun, the person's clock time as YYYY-MM-DDTHH:MM without a zone, whether their zone is set or not; or firstRunAt with timezone when it is set; firstRunInMinutes for a countdown such as «через 20 минут».",
   "Without the person's zone a localFirstRun returns status awaiting_timezone: the reminder waits and is set by itself once the zone is saved; a countdown is set at once, alone or repeating by minutes or hours.",
   "Create payload: {\"action\":\"create\",\"content\":\"Позвонить врачу\",\"firstRunAt\":\"2026-08-01T10:00:00+03:00\",\"timezone\":\"Europe/Moscow\",\"scope\":\"personal\",\"recurrence\":null}.",
   "Recurrence: none is recurrence=null; a repeat is {\"unit\":\"daily\",\"interval\":1} with unit minutely, hourly, daily, weekly, monthly or yearly and interval 1-365.",

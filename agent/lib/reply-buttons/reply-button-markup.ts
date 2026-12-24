@@ -63,6 +63,7 @@ const COPY_TYPES = new Set(["copy", "copy_text"]);
 // Our own types, never sent to Telegram: a scenario's "read" button (#480) and an offered reminder (#636).
 const READ_TYPE = "read";
 const REMIND_TYPE = "remind";
+const OFFER_ATTRIBUTES = new Set(["about", "at", "color", "data", "style", "type"]);
 const COLOR_BY_STYLE: Readonly<Record<string, ReplyButtonColor>> = {
   blue: "blue",
   danger: "red",
@@ -136,8 +137,20 @@ function actionOf(
   return invalid(`Кнопка может быть ответом, ссылкой (type="url"), копированием (type="copy_text") или «прочитано» сценария (type="read" schedule="id"); type="${attributes.get("type")}" не поддерживается`);
 }
 
+/**
+ * An inner straight quote ends `about` early, and nobody would see the cut: the button shows only a date. What is
+ * left over between or after the attributes gives it away.
+ */
+function requireWholeOfferAttributes(source: string, attributes: ReadonlyMap<string, string>): void {
+  const leftover = source.replace(ATTRIBUTE_PATTERN, "").replaceAll("/", "").trim();
+  if (leftover.length > 0 || [...attributes.keys()].some((name) => !OFFER_ATTRIBUTES.has(name))) {
+    invalid("Внутри about кнопки-напоминания не бывает прямых кавычек: пишите «ёлочки»");
+  }
+}
+
 function toButton(raw: RawButton, shownText: string): ReplyButton {
   const attributes = attributesOf(raw.attributes);
+  if (attributes.get("type")?.toLowerCase() === REMIND_TYPE) requireWholeOfferAttributes(raw.attributes, attributes);
   const action = actionOf(attributes, shownText);
   // The application words an offered reminder itself, from its exact time.
   const text = action.remind === undefined
@@ -167,6 +180,8 @@ function toRows(rawRows: readonly (readonly RawButton[])[], shownText: string): 
   if (total === 0 || total > REPLY_BUTTONS_MAX) invalid(`Нужно от 1 до ${REPLY_BUTTONS_MAX} кнопок`);
   const seen = new Set<string>();
   for (const button of rows.flat()) {
+    // The application words an offered reminder; two of them are told apart by their dates.
+    if (button.remind !== undefined) continue;
     const key = button.text.toLowerCase();
     if (seen.has(key)) invalid(`Тексты кнопок не должны повторяться: «${button.text}»`);
     seen.add(key);
@@ -279,7 +294,7 @@ export function readReplyButtonMarkup(markdown: string, options: { readonly offe
     if (problem !== null) invalid(problem);
     const read = toRows(rows, shownTextOf(text));
     if (!options.offers && read.flat().some((button) => button.remind !== undefined)) {
-      invalid("Кнопка-напоминание (type=\"remind\") бывает только под ответом в личном чате");
+      invalid("Кнопка-напоминание (type=\"remind\") бывает только под ответом на сообщение человека в личном чате: уберите её");
     }
     return { error: null, markdown: text, rows: read };
   } catch (error) {

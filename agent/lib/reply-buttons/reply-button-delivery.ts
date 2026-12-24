@@ -34,7 +34,7 @@ import {
   findAgentScheduleSkipTargets,
   type AgentScheduleSkipTarget,
 } from "../agent-schedules/agent-schedule-skip.js";
-import { settledReminderOffer } from "../reminder-offers/reminder-offer.js";
+import { REMINDER_OFFERS_ATTRIBUTE, settledReminderOffer } from "../reminder-offers/reminder-offer.js";
 import { reminderOfferContextRepository } from "../reminder-offers/reminder-offer-context.js";
 import {
   hasAnswerButtons,
@@ -113,13 +113,13 @@ export async function withCheckedSkipTargets(
  */
 async function withSettledReminderOffer(
   rows: ReplyButtonRows,
-  target: { readonly addresseeTelegramUserId: string; readonly telegramChatType: string },
+  target: { readonly addresseeTelegramUserId: string; readonly offersAllowed: boolean },
   agentTurnId: string,
 ): Promise<ReplyButtonRows> {
   if (!rows.flat().some((button) => button.remind !== undefined)) return rows;
   const settled = settledReminderOffer(rows, {
     now: new Date(),
-    private: target.telegramChatType === "private",
+    allowed: target.offersAllowed,
     timezone: await reminderOfferContextRepository.timezoneOf(target.addresseeTelegramUserId),
   });
   if (settled.refused !== null) {
@@ -187,7 +187,9 @@ export function turnReplyButtons(input: {
     }
     try {
       const checked = await withSettledReminderOffer(
-        await withCheckedSkipTargets(buttons, target, input.agentTurnId), target, input.agentTurnId,
+        await withCheckedSkipTargets(buttons, target, input.agentTurnId),
+        { ...target, offersAllowed: input.attributes?.[REMINDER_OFFERS_ATTRIBUTE] === "true" },
+        input.agentTurnId,
       );
       if (checked.length === 0) return null;
       // The set's token is not known yet; a fresh one has the same length, so the size is final.

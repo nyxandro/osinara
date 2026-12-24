@@ -78,6 +78,7 @@ describe("reply buttons on a turn's final answer", () => {
 
   describe("an offered reminder", () => {
     const REMIND = { remind: { about: "Продлить полис", at: "2099-12-28T10:00" }, text: "⏰ Напомнить" };
+    const OFFERING = { ...ATTRIBUTES, reminderOffersShown: "true" };
     beforeEach(() => {
       timezoneOf.mockReset().mockResolvedValue("Europe/Moscow");
       vi.spyOn(console, "info").mockImplementation(() => undefined);
@@ -86,26 +87,33 @@ describe("reply buttons on a turn's final answer", () => {
 
     it("goes out dated for the person it is offered to", async () => {
       const post = vi.fn().mockResolvedValue(SENT);
-      await turnReplyButtons({ ...TURN, found: { error: null, rows: [[REMIND]] } })!.sendLast(CHUNK, post);
+      await turnReplyButtons({ ...TURN, attributes: OFFERING, found: { error: null, rows: [[REMIND]] } })!.sendLast(CHUNK, post);
       expect(timezoneOf).toHaveBeenCalledWith("101");
       expect(repository.stageForTurn).toHaveBeenCalledWith(expect.objectContaining({
-        buttons: [[{ remind: { ...REMIND.remind, timezone: "Europe/Moscow" }, text: "⏰ Напомнить 28 декабря в 10:00" }]],
+        buttons: [[{ remind: { ...REMIND.remind, timezone: "Europe/Moscow" }, text: "⏰ Напомнить 28 декабря 2099 в 10:00" }]],
       }));
-      expect(post).toHaveBeenCalledWith(expect.stringContaining(`data="rb:${TOKEN}:0">⏰ Напомнить 28 декабря в 10:00</tg-button>`));
+      expect(post).toHaveBeenCalledWith(expect.stringContaining(`data="rb:${TOKEN}:0">⏰ Напомнить 28 декабря 2099 в 10:00</tg-button>`));
     });
 
     it("is left out without a zone: the answer goes as it is, its link stays, and nothing is staged", async () => {
       timezoneOf.mockResolvedValue(null);
       const post = vi.fn().mockResolvedValue(SENT);
-      await turnReplyButtons({ ...TURN, found: { error: null, rows: [[REMIND]] } })!.sendLast(CHUNK, post);
+      await turnReplyButtons({ ...TURN, attributes: OFFERING, found: { error: null, rows: [[REMIND]] } })!.sendLast(CHUNK, post);
       expect(post).toHaveBeenLastCalledWith(CHUNK.text);
-      await turnReplyButtons({ ...TURN, found: { error: null, rows: [[REMIND], [LINK]] } })!.sendLast(CHUNK, post);
+      await turnReplyButtons({ ...TURN, attributes: OFFERING, found: { error: null, rows: [[REMIND], [LINK]] } })!.sendLast(CHUNK, post);
       expect(post).toHaveBeenLastCalledWith(`${CHUNK.text}\n\n<tg-button-row><tg-button type="url" url="https://example.com/menu">🌐 Меню</tg-button></tg-button-row>`);
       expect(repository.stageForTurn).not.toHaveBeenCalled();
     });
 
+    it("is left out in a turn that was not told what had been offered, such as a wake-up", async () => {
+      const post = vi.fn().mockResolvedValue(SENT);
+      await turnReplyButtons({ ...TURN, found: { error: null, rows: [[REMIND]] } })!.sendLast(CHUNK, post);
+      expect(post).toHaveBeenLastCalledWith(CHUNK.text);
+      expect(repository.stageForTurn).not.toHaveBeenCalled();
+    });
+
     it("leaves the question its answers when both were written", async () => {
-      await turnReplyButtons({ ...TURN, found: { error: null, rows: [...ROWS, [REMIND]] } })!.sendLast(CHUNK, vi.fn().mockResolvedValue(SENT));
+      await turnReplyButtons({ ...TURN, attributes: OFFERING, found: { error: null, rows: [...ROWS, [REMIND]] } })!.sendLast(CHUNK, vi.fn().mockResolvedValue(SENT));
       expect(repository.stageForTurn).toHaveBeenCalledWith(expect.objectContaining({ buttons: ROWS }));
     });
   });

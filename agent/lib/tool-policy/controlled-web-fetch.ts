@@ -439,7 +439,9 @@ export function createControlledWebFetch(dependencies: ControlledWebFetchDepende
 }
 
 /** The author named above a page's text (#637). */
-export const WEB_PAGE_TEXT: ForeignText = { author: "The site", correspondence: false };
+export const WEB_PAGE_TEXT: ForeignText = {
+  correspondence: false, origin: "The site wrote the text below, not your person and not the application",
+};
 
 export const executeControlledWebFetch = createControlledWebFetch({
   dispatcher: controlledWebFetchDispatcher,

@@ -84,6 +84,20 @@ describe("manage_telegram_group disconnect and reconnect", () => {
     expect(reconnect).not.toHaveBeenCalled();
   });
 
+  it.each([["a schedule", { scheduled: true }], ["a wake-up", { wakeup: true }], ["a delegated task", { parent: true }]])(
+    "refuses %s to connect a group or change its rights, before any button (#637)", async (_case, options) => {
+      const registration = { messageMode: "owner_only", telegramChatId: "-1001", title: "Группа", toolAllowlist: [], type: "external" };
+      for (const input of [
+        { action: "register", registration },
+        { action: "update_policy", messageMode: "all", telegramChatId: "-1001", toolAllowlist: [] },
+      ]) {
+        expect(approval(input, context(options))).toMatchObject({ reason: expect.stringContaining("AGENT_GROUP_CHANGE_NOT_SCHEDULED"), type: "denied" });
+        await expect(manageTelegramGroup.execute(input as never, context(options))).rejects.toMatchObject({ code: "AGENT_GROUP_CHANGE_NOT_SCHEDULED" });
+        expect(approval(input, context())).toBe("user-approval");
+      }
+    },
+  );
+
   it("refuses a malformed chat id before anything changes", async () => {
     await expect(manageTelegramGroup.execute({ action: "disconnect", telegramChatId: "1001" }, context()))
       .rejects.toMatchObject({ code: "AGENT_TELEGRAM_GROUP_INPUT_INVALID" });

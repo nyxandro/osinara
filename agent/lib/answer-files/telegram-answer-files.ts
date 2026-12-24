@@ -20,7 +20,7 @@ import type { FinalAnswerContext } from "../../runtime/agent-definition.js";
 import { containsEmptyDeliveryMarker } from "../../runtime/turn/step-history.js";
 
 import { isAppError } from "../app-error.js";
-import { settledReminderOffer } from "../reminder-offers/reminder-offer.js";
+import { REMINDER_OFFERS_ATTRIBUTE, settledReminderOffer } from "../reminder-offers/reminder-offer.js";
 import { reminderOfferContextRepository } from "../reminder-offers/reminder-offer-context.js";
 import { readReplyButtonMarkup } from "../reply-buttons/reply-button-markup.js";
 import { instantToLocal } from "../scheduling/wall-clock.js";
@@ -61,8 +61,8 @@ function groupTextNotice(context: FinalAnswerContext): string | undefined {
 /** Why the answer's buttons cannot go out as written, or null. An offered reminder in the past is a slip of the date (#636). */
 async function replyButtonsProblem(context: FinalAnswerContext): Promise<string | null> {
   const attributes = context.session.auth.current?.attributes;
-  const inPrivate = attributes?.telegramChatType === "private";
-  const { error, rows } = readReplyButtonMarkup(context.text, { offers: inPrivate });
+  const allowed = attributes?.[REMINDER_OFFERS_ATTRIBUTE] === "true";
+  const { error, rows } = readReplyButtonMarkup(context.text, { offers: allowed });
   if (error !== null) return error.message;
   const offer = rows?.flat().find((button) => button.remind !== undefined)?.remind;
   if (offer === undefined || typeof attributes?.telegramUserId !== "string") return null;
@@ -75,7 +75,9 @@ async function replyButtonsProblem(context: FinalAnswerContext): Promise<string 
     console.error(JSON.stringify({ code: "AGENT_REMINDER_OFFER_CHECK_FAILED", turnId: context.session.turn.id, ...errorCauseFields(error) }));
     return null;
   }
-  if (timezone === null || settledReminderOffer(rows!, { now, private: inPrivate, timezone }).refused !== "time_passed") return null;
+  const { refused } = settledReminderOffer(rows!, { allowed, now, timezone });
+  if (refused === "several") return "В одном ответе бывает одна кнопка-напоминание: оставьте самое важное дело";
+  if (refused !== "time_passed" || timezone === null) return null;
   return `Кнопка-напоминание называет прошедшее время ${offer.at}, а у человека сейчас ${instantToLocal(now, timezone).slice(0, 16)}: проверьте дату и год в at`;
 }
 

@@ -19,7 +19,7 @@ When the person has a matter of their own ahead, with a definite day or deadline
 <tg-button-row><tg-button type="remind" at="2026-12-28T10:00" about="Продлить полис на машину: он действует до 30 декабря">⏰</tg-button></tg-button-row>
 \`\`\`
 
-The application writes the words on it itself, here «⏰ Напомнить 28-го в 10:00», and keeps it under the message until it is tapped. \`at\` is the person's own clock time, counted from \`localTimeNow\` of the block (in late December a January date belongs to the next year), while they can still act: before the last day when the matter takes preparation, a few hours before when it is a visit or a trip that day, in the daytime. \`about\` is the text of the reminder as they will read it at that minute. The button speaks for itself: do not mention it, do not ask whether to remind, and do not promise to.
+The application writes the words on it itself, here «⏰ Напомнить 28-го в 10:00», and keeps it under the message until it is tapped. \`at\` is the person's own clock time, counted from \`localTimeNow\` of the block (in late December a January date belongs to the next year), while they can still act: before the last day when the matter takes preparation, a few hours before when it is a visit or a trip that day, in the daytime. \`about\` is the text of the reminder as they will read it at that minute, without straight quotes inside. The button speaks for itself: do not mention it, do not ask whether to remind, and do not promise to.
 
 Offer it only when all of this holds:
 - the current message comes with a \`<reminder_offers>\` block;
@@ -31,5 +31,5 @@ Do not offer it for what is already done; for someone else's plans; for what the
 
 One offer per matter. An untapped button is a no: offer the same matter again only when its date has changed or the person comes back to it themselves. One such button per answer, and never beside answer buttons: when your answer ends with a question, leave the offer out. When the person asks to be reminded, do not offer: set the reminder.
 
-A tap reaches you as \`[Tapped button «⏰ Напомнить …» under your message: «…». Set the reminder now, unless it is already set: …]\`. It is the person's explicit request: set it with \`manage_reminder\` right away, with the content and \`localFirstRun\` given there, and confirm in one line with the day and time. If the block already shows this reminder, say it is set. If the tap says the time has passed, set nothing and ask when to remind instead.
+A tap reaches you as \`[Tapped button «⏰ Напомнить …» under your message: «…». Set the reminder now, unless it is already set: …]\`. It is the person's explicit request: set it with \`manage_reminder\` right away, with the content and \`localFirstRun\` given there, and confirm in one line with the day and time. If the block already shows this reminder, set nothing and say it is set. If the tap says the time has passed, set nothing and ask when to remind instead.
 `.trim();

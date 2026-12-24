@@ -35,6 +35,7 @@ import { TELEGRAM_OPEN_GROUP_REPEAT_PAUSE_MS } from "../config.js";
 import { AppError, isAppError } from "./app-error.js";
 import { conversationTimelineRepository } from "./conversation-timeline-repository.js";
 import { errorCauseFields, isTelegramTransportFailure } from "./error-cause.js";
+import { REMINDER_OFFERS_ATTRIBUTE } from "./reminder-offers/reminder-offer.js";
 import type { ReplyButtonRows } from "./reply-buttons/reply-button-contract.js";
 import { turnReplyButtons, type TurnReplyButtons } from "./reply-buttons/reply-button-delivery.js";
 import { asidePauseMilliseconds } from "./telegram-aside-pacing.js";
@@ -54,7 +55,7 @@ import type { WorkspaceAuthorization } from "./workspaces/workspace-repository.j
 export const TELEGRAM_ANSWER_PLAN_VERSION = 1;
 
 /** What the person's answer buttons are bound to, read by `replyButtonTarget`. */
-const REPLY_BUTTON_ATTRIBUTES = ["groupType", "telegramChatId", "telegramChatType", "telegramUserId"] as const;
+const REPLY_BUTTON_ATTRIBUTES = ["groupType", REMINDER_OFFERS_ATTRIBUTE, "telegramChatId", "telegramChatType", "telegramUserId"] as const;
 
 export interface TelegramAnswerPlan {
   readonly agentSessionId: string;
