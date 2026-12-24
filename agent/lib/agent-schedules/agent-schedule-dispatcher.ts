@@ -4,6 +4,7 @@
  * Exports:
  * - `createAgentScheduleDispatcher`: injectable deterministic lease-to-turn handoff processor.
  * - `dispatchDueAgentSchedules`: production dispatcher used by the minute schedule.
+ * - `startClaimedAgentSchedule`: starts one run leased elsewhere, by the schedule's check.
  * - `ScheduledChatStart`: starts the run's turn in its own session of the target chat.
  *
  * A conversation occurrence is not started here: it waits in its chat's queue and runs as a turn of
@@ -14,7 +15,9 @@ import { telegramContinuationToken } from "../../runtime/telegram/api.js";
 import type { TelegramReceiveTarget } from "../../runtime/telegram/telegram-channel.js";
 
 import { AGENT_SCHEDULE_DISPATCH_BATCH_SIZE, AGENT_SCHEDULE_DISPATCH_LEASE_MILLISECONDS } from "./agent-schedule-config.js";
-import { type ClaimedAgentSchedule, agentScheduleDispatchRepository } from "./agent-schedule-dispatch-repository.js";
+import { agentScheduleDispatchRepository } from "./agent-schedule-dispatch-repository.js";
+import type { ClaimedAgentSchedule } from "./claimed-agent-schedule.js";
+import { scheduleRunNotes } from "../schedule-checks/schedule-run-notes.js";
 import { scheduledGroupHistorySnapshotRepository } from "./scheduled-group-history-snapshot-repository.js";
 import { numericMessageThreadId } from "./agent-schedule-validation.js";
 import { sessionRepository, type PreparedSession } from "../sessions/session-repository.js";
@@ -103,6 +106,7 @@ function scheduledRunPrompt(job: ClaimedAgentSchedule): string {
     "scenario:",
     job.scenarioPrompt,
     "</scheduled_agent_run>",
+    ...scheduleRunNotes(job),
   ].join("\n");
 }
 
@@ -145,6 +149,7 @@ function scheduledAuth(job: ClaimedAgentSchedule, prepared: PreparedSession) {
   };
 }
 
+/** Starts one leased run: in its chat's queue for a wake-up, in a session of its own for a separate scenario. */
 async function dispatchOne(dependencies: AgentScheduleDispatcherDependencies, job: ClaimedAgentSchedule, now: Date): Promise<void> {
   if (job.executionContext === "conversation") {
     const outcome = await dependencies.enqueueConversation(job);
@@ -246,8 +251,17 @@ export function createAgentScheduleDispatcher(dependencies: AgentScheduleDispatc
   };
 }
 
+/** Starts a run its schedule's check has leased (#638), exactly as one whose own day came. */
+export async function startClaimedAgentSchedule(startInChat: ScheduledChatStart, job: ClaimedAgentSchedule, now: Date): Promise<void> {
+  await dispatchOne(productionDependencies(startInChat), job, now);
+}
+
 export function dispatchDueAgentSchedules(startInChat: ScheduledChatStart, now = new Date()): Promise<number> {
-  return createAgentScheduleDispatcher({
+  return createAgentScheduleDispatcher(productionDependencies(startInChat))(now);
+}
+
+function productionDependencies(startInChat: ScheduledChatStart): AgentScheduleDispatcherDependencies {
+  return {
     discardSession: (applicationSessionId) => sessionRepository.retireUnstartedScheduledSession(applicationSessionId),
     enqueueConversation: (job) => conversationWakeupRepository.enqueue(job),
     prepareHistory: (job) =>
@@ -269,5 +283,5 @@ export function dispatchDueAgentSchedules(startInChat: ScheduledChatStart, now =
       }),
     repository: agentScheduleDispatchRepository,
     startInChat,
-  })();
+  };
 }

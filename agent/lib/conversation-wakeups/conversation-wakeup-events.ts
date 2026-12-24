@@ -34,9 +34,13 @@ export async function admitConversationWakeupTurn(ctx: TurnContext): Promise<voi
   });
 }
 
-/** `withdrawn`: the turn was cancelled because its person or chat lost access (#642). */
+/**
+ * `withdrawn`: the turn was cancelled because its person or chat lost access (#642). `askedPerson`: it stopped at a button the
+ * person has to press, and that card is what they got from it.
+ */
 export type WakeupTurnEnd =
-  | { readonly kind: "ended" | "withdrawn" }
+  | { readonly askedPerson: boolean; readonly kind: "ended" }
+  | { readonly kind: "withdrawn" }
   | { readonly code: string; readonly kind: "failed" };
 
 export async function finishConversationWakeupTurn(ctx: TurnContext, end: WakeupTurnEnd): Promise<void> {

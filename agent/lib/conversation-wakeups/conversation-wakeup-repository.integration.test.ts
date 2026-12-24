@@ -301,8 +301,8 @@ describeWithDatabase("conversation wake-ups", () => {
     const turn = { applicationSessionId: sessionId, agentSessionId: "ses_agent_1", agentTurnId: "turn_4", runId: job.runId };
     await conversationWakeupRunRepository.admitTurn(turn);
 
-    expect(await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), end: { kind: "ended" } })).toBe(true);
-    expect(await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), end: { kind: "ended" } })).toBe(false);
+    expect(await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), end: { askedPerson: false, kind: "ended" } })).toBe(true);
+    expect(await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), end: { askedPerson: false, kind: "ended" } })).toBe(false);
 
     const state = await database().query(
       "SELECT status, completed_runs, next_run_at > now() AS future FROM agent_schedules WHERE id = $1",
@@ -332,7 +332,7 @@ describeWithDatabase("conversation wake-ups", () => {
     await insertAnswerResendOffer(database(), { deliveryId: delivery.rows[0]!.id, deliveryInput: {}, formatVersion: 1,
       messageThreadId: null, telegramChatId: "101", token: newAnswerResendToken() });
 
-    expect(await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), end: { kind: "ended" } })).toBe(true);
+    expect(await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), end: { askedPerson: false, kind: "ended" } })).toBe(true);
 
     const run = await database().query("SELECT status, error_code FROM agent_schedule_runs WHERE id = $1", [job.runId]);
     expect(run.rows[0]).toEqual({ error_code: null, status: "completed" });
@@ -434,7 +434,7 @@ describeWithDatabase("conversation wake-ups", () => {
       await conversationWakeupRepository.bindDispatch(database(), claim!, { ...handoff(), sessionId: "ses_agent_1", turnId: "turn_wakeup" });
       const turn = { applicationSessionId: sessionId, agentSessionId: "ses_agent_1", agentTurnId, runId: job.runId };
       await conversationWakeupRunRepository.admitTurn(turn);
-      expect(await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), end: { kind: "ended" } })).toBe(true);
+      expect(await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), end: { askedPerson: false, kind: "ended" } })).toBe(true);
       await conversationWakeupRepository.complete(claim!, "ses_agent_1");
     }
     const state = await database().query("SELECT completed_runs FROM agent_schedules WHERE id = $1", [schedule.id]);
@@ -510,9 +510,9 @@ describeWithDatabase("conversation wake-ups", () => {
     await conversationWakeupRepository.bindDispatch(database(), next!, { ...handoff(), sessionId: "ses_agent_1", turnId: "turn_wakeup" });
     const own = { ...turn, agentTurnId: "turn_6", runId: again.runId };
     await conversationWakeupRunRepository.admitTurn(own);
-    expect(await conversationWakeupRunRepository.finishTurn({ ...own, completedAt: new Date(), agentTurnId: "turn_8", end: { kind: "ended" } }))
+    expect(await conversationWakeupRunRepository.finishTurn({ ...own, completedAt: new Date(), agentTurnId: "turn_8", end: { askedPerson: false, kind: "ended" } }))
       .toBe(false);
-    expect(await conversationWakeupRunRepository.finishTurn({ ...own, completedAt: new Date(), end: { kind: "ended" } })).toBe(true);
+    expect(await conversationWakeupRunRepository.finishTurn({ ...own, completedAt: new Date(), end: { askedPerson: false, kind: "ended" } })).toBe(true);
   });
 
   it("sweeps a run whose item ended: unstarted past its deadline, or with a lost turn", async () => {

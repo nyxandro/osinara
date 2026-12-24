@@ -151,9 +151,9 @@ export async function skipAgentScheduleForDay(input: AgentScheduleSkipTarget & {
  */
 export async function passSkippedAgentSchedules(client: PoolClient, now: Date): Promise<number> {
   const due = await client.query<{
-    check_until: Date | null; id: string; recurrence_kind: AgentScheduleRecurrenceKind; skipped_until: Date;
+    id: string; recurrence_kind: AgentScheduleRecurrenceKind; skipped_until: Date;
   }>(
-    `SELECT id, recurrence_kind, check_until, skipped_until
+    `SELECT id, recurrence_kind, skipped_until
        FROM agent_schedules
       WHERE status = 'active' AND next_run_at <= $1
         AND skipped_until IS NOT NULL AND next_run_at < skipped_until
@@ -165,7 +165,7 @@ export async function passSkippedAgentSchedules(client: PoolClient, now: Date): 
     // An occurrence exactly at the skip's end runs: the search returns the first one after its argument.
     const after = new Date(schedule.skipped_until.getTime() - 1);
     const next = await nextAgentScheduleOccurrence(client, schedule.id, schedule.recurrence_kind, after);
-    if (next === null || (schedule.check_until !== null && next.next_run_at > schedule.check_until)) {
+    if (next === null) {
       await client.query(
         "UPDATE agent_schedules SET status = 'completed', attempts = 0, last_error_code = NULL, updated_at = $2 WHERE id = $1",
         [schedule.id, now],

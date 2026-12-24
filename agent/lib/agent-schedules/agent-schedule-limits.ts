@@ -16,8 +16,11 @@ export function requireAgentScheduleMaxRuns(value: unknown): number | null | und
   return parsed.data;
 }
 
-export function requireScheduleLimitConsistency(maxRuns: number | null, completedRuns: number, kind: AgentScheduleRecurrenceKind): void {
-  if (maxRuns !== null && (maxRuns < completedRuns || (kind === "once" && maxRuns !== 1))) {
+/** A one-time schedule runs once, unless the server checks for it: a find starts runs before its day (#638). */
+export function requireScheduleLimitConsistency(
+  maxRuns: number | null, completedRuns: number, schedule: { readonly hasCheck: boolean; readonly kind: AgentScheduleRecurrenceKind },
+): void {
+  if (maxRuns !== null && (maxRuns < completedRuns || (schedule.kind === "once" && !schedule.hasCheck && maxRuns !== 1))) {
     throw new AppError("AGENT_SCHEDULE_LIMIT_INVALID",
       "Лимит не может быть меньше уже выполненного количества; для однократного расписания допустимо только одно выполнение");
   }
@@ -29,14 +32,17 @@ export function requireScheduleLimitRemaining(maxRuns: number | null, completedR
 }
 
 // What a wake-up turn may adjust in its own schedule while that schedule is still leased by the turn (#618): the
-// check, the window, the state of the task, its next check and rhythm, and its run limit. The person's assignment
+// check, the state of the task, its next check and rhythm, and its run limit. The person's assignment
 // (`userRequest`) is not among them: a wake-up never changes it (`agent-schedule-wakeup-update.ts`).
-const WAKEUP_CONTENT_FIELDS = new Set(["checkCommand", "checkUntil", "maxRuns", "nextRunAt", "recurrence", "scenarioPrompt", "title"]);
+const WAKEUP_CONTENT_FIELDS = new Set(["check", "maxRuns", "nextRunAt", "recurrence", "scenarioPrompt", "title"]);
+
+export function changedScheduleFields(input: AgentScheduleUpdateInput): string[] {
+  return Object.entries(input).flatMap(([key, value]) => value === undefined || ["operationKey", "requiredScope"].includes(key) ? [] : [key]);
+}
 
 export function isWakeupContentUpdate(input: AgentScheduleUpdateInput): boolean {
-  const changed = Object.entries(input).filter(([key, value]) =>
-    value !== undefined && !["operationKey", "requiredScope"].includes(key));
-  return changed.length > 0 && changed.every(([key]) => WAKEUP_CONTENT_FIELDS.has(key));
+  const changed = changedScheduleFields(input);
+  return changed.length > 0 && changed.every((key) => WAKEUP_CONTENT_FIELDS.has(key));
 }
 
 export function isPauseOnlyUpdate(input: AgentScheduleUpdateInput): boolean {

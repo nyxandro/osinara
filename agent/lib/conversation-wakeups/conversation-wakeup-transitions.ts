@@ -26,6 +26,7 @@ import type { PoolClient } from "pg";
 import { SCHEDULE_RUN_WITHDRAWN_CODE, scheduleAuthorIsGone } from "../agent-schedules/agent-schedule-former-author.js";
 import { AppError } from "../app-error.js";
 import { database } from "../database.js";
+import { settleScheduleCheckRun } from "../schedule-checks/schedule-check-store.js";
 import { moveLeasedScheduleToNextRun } from "./conversation-wakeup-next-run.js";
 
 export const CONVERSATION_CHANGED_CODE = "AGENT_SCHEDULE_CONVERSATION_CHANGED";
@@ -80,6 +81,15 @@ export async function closeWakeup(
   await client.query("UPDATE telegram_ingress_queues SET active_wakeup_id = NULL WHERE active_wakeup_id = $1", [wakeupId]);
 }
 
+interface CheckRunRow { check_revision: number | null; check_trigger: string | null }
+
+/** Whether a check had started this run; what it found is then met again at a later look (#638). */
+async function releaseCheck(client: PoolClient, scheduleId: string, run: CheckRunRow): Promise<boolean> {
+  if (run.check_trigger === null) return false;
+  await settleScheduleCheckRun(client, { now: new Date(), position: null, revision: run.check_revision, scheduleId, succeeded: false });
+  return true;
+}
+
 /**
  * Returns false when the turn was admitted meanwhile: that turn now owns the run. The admission
  * of a later turn needs this run, so a turn that was still on its way can no longer start.
@@ -90,14 +100,16 @@ export async function withdrawUnstartedRun(
   runId: string,
   code: string | null,
 ): Promise<boolean> {
-  const removed = await client.query(
+  const removed = (await client.query<CheckRunRow>(
     `DELETE FROM agent_schedule_runs
-      WHERE id = $1 AND recovery_protocol = 2 AND status IN ('dispatching', 'running') AND agent_turn_id IS NULL`,
+      WHERE id = $1 AND recovery_protocol = 2 AND status IN ('dispatching', 'running') AND agent_turn_id IS NULL
+      RETURNING check_trigger, check_revision`,
     [runId],
-  );
-  if (removed.rowCount !== 1) return false;
-  if (code === WAKEUP_NOT_STARTED_CODE) await moveLeasedScheduleToNextRun(client, scheduleId, code, { routine: false });
-  else if (code === CONVERSATION_ROTATING_CODE) await moveLeasedScheduleToNextRun(client, scheduleId, code, { routine: true });
+  )).rows[0];
+  if (removed === undefined) return false;
+  const keepsOwnDay = await releaseCheck(client, scheduleId, removed);
+  if (code === WAKEUP_NOT_STARTED_CODE) await moveLeasedScheduleToNextRun(client, scheduleId, code, { keepsOwnDay, routine: false });
+  else if (code === CONVERSATION_ROTATING_CODE) await moveLeasedScheduleToNextRun(client, scheduleId, code, { keepsOwnDay, routine: true });
   else await parkLeasedSchedule(client, scheduleId, code);
   return true;
 }
@@ -125,11 +137,13 @@ export async function parkLeasedSchedule(client: PoolClient, scheduleId: string,
 export async function failUnstartedRun(client: PoolClient, scheduleId: string, runId: string, code: string): Promise<void> {
   // The owner took the author out of the family (#642): the wake-up waits paused, and that is no failure.
   const withdrawn = code === DESTINATION_REVOKED_CODE && await scheduleAuthorIsGone(client, scheduleId);
-  await client.query(
+  const failed = (await client.query<CheckRunRow>(
     `UPDATE agent_schedule_runs SET status = 'failed', error_code = $2, completed_at = now(), updated_at = now()
-      WHERE id = $1 AND status IN ('dispatching', 'running')`,
+      WHERE id = $1 AND status IN ('dispatching', 'running')
+      RETURNING check_trigger, check_revision`,
     [runId, withdrawn ? SCHEDULE_RUN_WITHDRAWN_CODE : code],
-  );
+  )).rows[0];
+  const keepsOwnDay = failed !== undefined && await releaseCheck(client, scheduleId, failed);
   if (withdrawn) {
     await parkLeasedSchedule(client, scheduleId, null);
     return;
@@ -144,7 +158,7 @@ export async function failUnstartedRun(client: PoolClient, scheduleId: string, r
       [scheduleId, code],
     );
   } else {
-    await moveLeasedScheduleToNextRun(client, scheduleId, code, { routine: false });
+    await moveLeasedScheduleToNextRun(client, scheduleId, code, { keepsOwnDay, routine: false });
   }
   await client.query(
     `INSERT INTO operational_incidents (operation_key, code, summary, context)

@@ -323,7 +323,7 @@ export const telegramTurnEvents: TelegramTurnEvents = {
       );
     }
     // A parked wake-up has already asked its question; the run is done either way.
-    await finishConversationWakeupTurn(ctx, { kind: "ended" });
+    await finishConversationWakeupTurn(ctx, { askedPerson: awaitingApproval, kind: "ended" });
     await sessionRepository.recordTurnCompleted(sessionId, ctx.session.id, awaitingApproval, !isConversationWakeupTurn(ctx));
     if (!awaitingApproval) {
       await telegramHitlApprovalRepository.clearForAgentSession(sessionId, ctx.session.id);

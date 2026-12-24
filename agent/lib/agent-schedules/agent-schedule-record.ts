@@ -9,6 +9,8 @@
  */
 import { createHash } from "node:crypto";
 
+import { type DescribedScheduleWatch, describeScheduleWatch, scheduleWatch, type StoredScheduleCheck } from "../schedule-checks/schedule-watch.js";
+import { localScheduledTime } from "../scheduling/local-time.js";
 import { scheduleTiming } from "./agent-schedule-timing.js";
 
 export type AgentScheduleScope = "family" | "group" | "personal";
@@ -25,9 +27,6 @@ export type AgentScheduleRecurrence =
   | { daysOfWeek: number[]; interval: number; kind: "weekly" };
 
 export interface AgentScheduleRow {
-  check_command: string | null;
-  check_failures: number;
-  check_until: Date | null;
   completed_runs: number;
   execution_context: AgentScheduleExecutionContext;
   max_runs: number | null;
@@ -36,8 +35,6 @@ export interface AgentScheduleRow {
   history_window_days: number | null;
   id: string;
   forum_topic_id: string | null;
-  last_check_error_code: string | null;
-  last_checked_at: Date | null;
   last_error_code: string | null;
   message_thread_id: string | null;
   next_run_at: Date;
@@ -50,6 +47,8 @@ export interface AgentScheduleRow {
   rhythm_anchor_local: string;
   scenario_prompt: string;
   scope: AgentScheduleScope;
+  silent_runs: number;
+  silent_since: Date | null;
   skipped_at: Date | null;
   skipped_until: Date | null;
   status: AgentScheduleStatus;
@@ -58,20 +57,12 @@ export interface AgentScheduleRow {
   tool_allowlist: string[];
   updated_at: Date;
   user_request: string;
-}
-
-/** A monitor's check as the agent sees it in the list: the script, the window, and how it fares. */
-export interface AgentScheduleCheckRecord {
-  command: string;
-  consecutiveFailures: number;
-  lastCheckedAt: string | null;
-  lastErrorCode: string | null;
-  until: string;
+  watch: StoredScheduleCheck | null;
 }
 
 export interface AgentScheduleRecord {
-  /** Present only on a monitor, so plain schedules list exactly as before. */
-  check?: AgentScheduleCheckRecord;
+  /** What the server checks without the model; absent on a plain schedule. */
+  check?: DescribedScheduleWatch;
   completedRuns: number;
   executionContext: AgentScheduleExecutionContext;
   maxRuns: number | null;
@@ -88,6 +79,8 @@ export interface AgentScheduleRecord {
   repeats?: string;
   scenarioPrompt: string;
   scope: AgentScheduleScope;
+  /** Runs in a row after which the person got nothing; absent when the last one brought something. */
+  silence?: { runsInRow: number; sinceLocal: string };
   /** Present only after its "read" button was pressed: runs before `until` pass without running. */
   skip?: AgentScheduleSkipRecord;
   status: AgentScheduleStatus;
@@ -117,19 +110,8 @@ export function rowToRecurrence(
   };
 }
 
-function rowCheck(row: AgentScheduleRow): AgentScheduleCheckRecord | null {
-  if (row.check_command === null || row.check_until === null) return null;
-  return {
-    command: row.check_command,
-    consecutiveFailures: row.check_failures,
-    lastCheckedAt: row.last_checked_at?.toISOString() ?? null,
-    lastErrorCode: row.last_check_error_code,
-    until: row.check_until.toISOString(),
-  };
-}
-
 export function rowToAgentSchedule(row: AgentScheduleRow): AgentScheduleRecord {
-  const check = rowCheck(row);
+  const watch = scheduleWatch(row.watch);
   const recurrence = rowToRecurrence(row);
   const { nextRunAt, ...timing } = scheduleTiming({
     nextRunAt: row.next_run_at,
@@ -143,7 +125,7 @@ export function rowToAgentSchedule(row: AgentScheduleRow): AgentScheduleRecord {
     ? null
     : { pressedAt: row.skipped_at.toISOString(), until: row.skipped_until.toISOString() };
   return {
-    ...(check === null ? {} : { check }),
+    ...(watch === null ? {} : { check: describeScheduleWatch(watch, row.timezone) }),
     completedRuns: row.completed_runs,
     executionContext: row.execution_context,
     maxRuns: row.max_runs,
@@ -157,6 +139,9 @@ export function rowToAgentSchedule(row: AgentScheduleRow): AgentScheduleRecord {
     recurrence,
     scenarioPrompt: row.scenario_prompt,
     scope: row.scope,
+    ...(row.silent_since === null ? {} : {
+      silence: { runsInRow: row.silent_runs, sinceLocal: localScheduledTime(row.silent_since.toISOString(), row.timezone) },
+    }),
     ...(skip === null ? {} : { skip }),
     status: row.status,
     timezone: row.timezone,

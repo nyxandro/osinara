@@ -27,6 +27,7 @@ export const GOOGLE_DECLARATION = defineConnector({
     volumes: ["google-workspace-credentials"],
   },
   holdsPersonalConnections: true,
+  mailCheckTool: "execute_google_workspace",
   name: "google",
   noticeKinds: ["calendar_mirror_notice", "wakeup_recipient_notice"],
   promptLines: { family_group: PROMPT_LINE, guest: PROMPT_LINE, member: PROMPT_LINE, owner: PROMPT_LINE },

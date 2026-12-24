@@ -15,7 +15,11 @@
 import type { PoolClient } from "pg";
 
 import { AGENT_SCHEDULE_CONVERSATION_DEFER_MILLISECONDS } from "../agent-schedules/agent-schedule-config.js";
-import type { ScheduleCheckTrigger } from "../agent-schedules/agent-schedule-check-contract.js";
+import type { ScheduleRunCheck } from "../agent-schedules/claimed-agent-schedule.js";
+import { type IdleReview, idleReviewMustTell } from "../schedule-checks/idle-review.js";
+import type { ScheduleCheckTrigger } from "../schedule-checks/schedule-check-contract.js";
+import { SILENCE_COLUMNS, type SilenceRow, silenceOf } from "../schedule-checks/schedule-silence-row.js";
+import { SCHEDULE_CHECK_JSON, scheduleWatch, type ScheduleWatch, type StoredScheduleCheck } from "../schedule-checks/schedule-watch.js";
 import { loadLiveConversationSession } from "./conversation-live-session.js";
 import {
   CONVERSATION_CHANGED_CODE,
@@ -27,25 +31,18 @@ import {
   withdrawUnstartedRun,
 } from "./conversation-wakeup-transitions.js";
 
-/** Why a monitor woke the agent; absent on a plain wake-up. */
-export interface PreparedMonitorCheck {
-  /** The run due at the end of the watch: after it the monitor is over. */
-  last: boolean;
-  output: string | null;
-  trigger: ScheduleCheckTrigger;
-  until: Date;
-}
-
 export interface PreparedConversationWakeup {
   applicationConversationId: string;
   applicationSessionId: string;
   authorUserId: string;
-  check: PreparedMonitorCheck | null;
   completedRuns: number;
   agentSessionId: string;
   familyId: string;
   forumTopicId: string | null;
+  /** What the schedule's check found, on a wake-up it started. */
+  found: ScheduleRunCheck | null;
   groupId: string | null;
+  idleReview: IdleReview | null;
   maxRuns: number;
   messageThreadId: string | null;
   role: "member" | "owner" | "recovery_owner";
@@ -62,6 +59,7 @@ export interface PreparedConversationWakeup {
   timezone: string;
   title: string;
   userRequest: string;
+  watch: ScheduleWatch | null;
 }
 
 export type ConversationWakeupPreparation =
@@ -84,19 +82,18 @@ const STALE = {
   status: "failed",
 } as const;
 
-interface LoadedWakeup {
+interface LoadedWakeup extends SilenceRow {
   application_conversation_id: string | null;
   author_user_id: string;
-  check_last: boolean;
   check_output: string | null;
   check_trigger: ScheduleCheckTrigger | null;
-  check_until: Date | null;
   completed_runs: number;
   conversation_session_id: string | null;
   family_id: string;
   forum_topic_id: string | null;
   group_id: string | null;
   group_valid: boolean;
+  idle_review: boolean;
   max_runs: number;
   message_thread_id: string | null;
   pause_requested: boolean;
@@ -115,14 +112,15 @@ interface LoadedWakeup {
   timezone: string;
   title: string;
   user_request: string;
+  watch: StoredScheduleCheck | null;
 }
 
 async function loadClaimed(client: PoolClient, claim: { id: string; leaseToken: string }): Promise<LoadedWakeup> {
   const loaded = await client.query<LoadedWakeup>(
     `SELECT schedule.id::text AS schedule_id, schedule.status::text AS schedule_status,
             run.id::text AS run_id, run.status::text AS run_status, run.scheduled_for,
-            run.check_trigger, run.check_output, schedule.check_until,
-            coalesce(run.scheduled_for >= schedule.check_until, false) AS check_last,
+            run.check_trigger, run.check_output, run.idle_review, ${SILENCE_COLUMNS("schedule")},
+            ${SCHEDULE_CHECK_JSON("schedule")} AS watch,
             schedule.family_id::text, schedule.author_user_id::text, schedule.scope,
             schedule.group_id::text, schedule.title, schedule.user_request, schedule.scenario_prompt,
             schedule.timezone, schedule.completed_runs, schedule.max_runs, schedule.pause_requested,
@@ -219,20 +217,26 @@ export async function prepareConversationWakeup(
       await withdraw(client, row, claim.id, CONVERSATION_ROTATING_CODE);
       return { kind: "withdrawn" };
     }
+    const watch = scheduleWatch(row.watch);
     return {
       kind: "ready",
       wakeup: {
         applicationConversationId: row.application_conversation_id,
         applicationSessionId: live.applicationSessionId,
         authorUserId: row.author_user_id,
-        check: row.check_trigger === null || row.check_until === null
-          ? null
-          : { last: row.check_last, output: row.check_output, trigger: row.check_trigger, until: row.check_until },
         completedRuns: row.completed_runs,
         agentSessionId: live.agentSessionId,
         familyId: row.family_id,
         forumTopicId: row.forum_topic_id,
+        // Without its check the find has lost its meaning: the person removed the watch while the wake-up waited.
+        found: row.check_trigger === null || watch === null
+          ? null
+          : { kind: watch.kind, output: row.check_output, trigger: row.check_trigger },
         groupId: row.group_id,
+        // Asked when the run was leased; the count has not moved since.
+        idleReview: row.idle_review && row.silent_since !== null
+          ? { mustTellPerson: idleReviewMustTell(silenceOf(row), watch !== null), silentRuns: row.silent_runs, since: row.silent_since }
+          : null,
         maxRuns: row.max_runs,
         messageThreadId: row.message_thread_id,
         role: row.role,
@@ -249,6 +253,7 @@ export async function prepareConversationWakeup(
         timezone: row.timezone,
         title: row.title,
         userRequest: row.user_request,
+        watch,
       },
     };
   });

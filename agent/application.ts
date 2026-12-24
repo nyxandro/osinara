@@ -35,9 +35,9 @@ import { syncPrivateQuestionCommands } from "./lib/private-questions/private-que
 import { createPrivateQuestionIngress } from "./lib/private-questions/private-question-ingress.js";
 import { PRIVATE_QUESTION_CHANNEL_KIND } from "./lib/private-questions/private-question-turn.js";
 import { SANDBOX_RUNNER_BASE_URL, TELEGRAM_INGRESS_LEASE_MS } from "./config.js";
-import { createScheduleCheckRunner } from "./lib/agent-schedules/agent-schedule-check-runner.js";
 import { AGENT_SCHEDULE_CONVERSATION_ADMISSION_MILLISECONDS } from "./lib/agent-schedules/agent-schedule-config.js";
 import type { ScheduledChatStart } from "./lib/agent-schedules/agent-schedule-dispatcher.js";
+import { createScriptCheckRunner } from "./lib/schedule-checks/schedule-check-script.js";
 import { createConversationWakeupProcessor } from "./lib/conversation-wakeups/conversation-wakeup-drain.js";
 import { closeBackgroundTaskBrowser } from "./lib/background-tasks/background-task-browser.js";
 import { createBackgroundTaskDispatcher } from "./lib/background-tasks/background-task-dispatcher.js";
@@ -79,6 +79,7 @@ import { agentScheduleDispatchSchedule } from "./schedules/agent-schedule-dispat
 import { memoryReviewDispatchSchedule } from "./schedules/memory-review-dispatch.js";
 import { reminderDispatchSchedule } from "./schedules/reminder-dispatch.js";
 import { answerResendNoticesSchedule } from "./schedules/answer-resend-notices.js";
+import { scheduleIdleNoticesSchedule } from "./schedules/schedule-idle-notices.js";
 import { softwareUpdateCheckSchedule } from "./schedules/software-update-check.js";
 import { registerRunningTurns } from "./lib/running-turns.js";
 import { turnResumeAccess } from "./lib/turn-resume-access.js";
@@ -151,7 +152,7 @@ export async function startApplication(options: ApplicationOptions): Promise<Run
     events: telegramTurnEvents,
     ...telegramChannelHooks,
   });
-  // Turns and monitor checks open a chat's sandbox the same way, from the same verified identity.
+  // Turns and schedules' script checks open a chat's sandbox the same way, from the same verified identity.
   const sessionSandboxes = createSessionSandboxes({ baseUrl: options.sandboxRunnerBaseUrl, database: db });
   const runtime = {
     agent: options.agent,
@@ -243,10 +244,11 @@ export async function startApplication(options: ApplicationOptions): Promise<Run
       }),
     }),
     agentScheduleDispatchSchedule(startInChat),
-    agentScheduleCheckDispatchSchedule(createScheduleCheckRunner({ openSandbox: sessionSandboxes })),
+    agentScheduleCheckDispatchSchedule({ runScript: createScriptCheckRunner({ openSandbox: sessionSandboxes }), startInChat }),
     memoryReviewDispatchSchedule(createMemoryReviewStart({ database: db, dispatcher })),
     softwareUpdateCheckSchedule(),
     answerResendNoticesSchedule(),
+    scheduleIdleNoticesSchedule(),
     { cron: "* * * * *", name: "turn-recovery", run: ({ waitUntil }) => waitUntil(dispatcher.recover()) },
   ], { failed: FAILED_CONNECTORS, loaded: LOADED_CONNECTORS });
 

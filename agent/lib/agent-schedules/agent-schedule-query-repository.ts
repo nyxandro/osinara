@@ -15,7 +15,7 @@ import {
   type AgentScheduleRow,
   rowToAgentSchedule,
 } from "./agent-schedule-record.js";
-import { AGENT_SCHEDULE_COLUMNS } from "./agent-schedule-repository-helpers.js";
+import { agentScheduleColumns } from "./agent-schedule-repository-helpers.js";
 import { LAST_RUN_PROJECTION, rowToScheduleListItem, type ScheduleListItem, type ScheduleListRow } from "./agent-schedule-run-observation.js";
 
 export async function listAgentSchedules(
@@ -31,7 +31,7 @@ export async function listAgentSchedules(
     "Не удалось продолжить просмотр агентных расписаний",
   );
   const result = await database().query<ScheduleListRow>(
-    `SELECT ${AGENT_SCHEDULE_COLUMNS}, ${LAST_RUN_PROJECTION}
+    `SELECT ${agentScheduleColumns("schedule")}, ${LAST_RUN_PROJECTION}
        FROM agent_schedules AS schedule
       WHERE schedule.family_id = $1
         AND EXISTS (
@@ -61,7 +61,7 @@ export async function findAgentScheduleById(
   id: string,
 ): Promise<AgentScheduleRecord | null> {
   const result = await database().query<AgentScheduleRow>(
-    `SELECT ${AGENT_SCHEDULE_COLUMNS}
+    `SELECT ${agentScheduleColumns("schedule")}
        FROM agent_schedules AS schedule
       WHERE schedule.id = $3 AND schedule.family_id = $1
         AND EXISTS (

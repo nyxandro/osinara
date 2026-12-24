@@ -143,6 +143,15 @@ describe("schedules without a person", () => {
     expect(calls.listSchedules).toHaveBeenCalledTimes(1);
   });
 
+  it("a run by schedule may offer to run more rarely, which the repository checks against the question it was asked", async () => {
+    const rarer = { action: "update", id: OWN, nextRunAt: "2027-01-20T09:00:00+03:00", recurrence: { interval: 1, kind: "monthly" } };
+    await run(manageAgentSchedule, rarer, "scenario");
+    expect(calls.updateSchedule).toHaveBeenCalledTimes(1);
+    await expect(run(manageAgentSchedule, { ...rarer, id: OTHER }, "scenario")).rejects.toMatchObject({ code: "AGENT_SCHEDULE_CHANGE_NEEDS_PERSON" });
+    await expect(run(manageAgentSchedule, { ...rarer, userRequest: "Каждую минуту" }, "scenario")).rejects.toMatchObject({ code: "AGENT_SCHEDULE_CHANGE_NEEDS_PERSON" });
+    expect(calls.updateSchedule).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["background result", "delegated"] as const)("a %s turn has no schedule of its own to pause", async (turn) => {
     await expect(run(manageAgentSchedule, { action: "pause", id: OWN }, turn)).rejects.toMatchObject({ code: "AGENT_SCHEDULE_CHANGE_NEEDS_PERSON" });
   });

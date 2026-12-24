@@ -10,8 +10,10 @@
  * Key constructs:
  * - A deliberately silent run advances `completed_runs` like a delivered one: `max_runs` limits
  *   executions, and a limited scenario that keeps finding nothing to report must still end.
- * - A monitor's next tick never lands after its window, and the run due at the window's end is its
- *   last: the watch is over once the agent reported how it went.
+ * - A run its check started leaves the schedule's own day where it was: a letter that came early must not cancel the day
+ *   the agent set to look itself (#638). What the check found counts as seen here, in the same commit.
+ * - The runs after which the person got nothing are counted here, and a question left without an answer is noted for the
+ *   server's own message (`schedule-checks/idle-review.ts`).
  * - The time a wake-up's own run set for its next check (#618) replaces the rhythm's, whatever the run's outcome;
  *   the rhythm then counts from that time, which the update already made its anchor.
  */
@@ -23,13 +25,26 @@ import { SCHEDULE_RUN_WITHDRAWN_CODE } from "./agent-schedule-former-author.js";
 import { scheduleFailureSummary } from "./agent-schedule-failure-summary.js";
 import { nextAgentScheduleOccurrence } from "./agent-schedule-next-occurrence.js";
 import { recordProactiveDelivery } from "../proactive-deliveries/proactive-delivery-repository.js";
-import type { AgentScheduleExecutionContext, AgentScheduleRecurrenceKind } from "./agent-schedule-record.js";
+import type { AgentScheduleExecutionContext, AgentScheduleRecurrenceKind, AgentScheduleScope } from "./agent-schedule-record.js";
+import type { JsonObject } from "../../runtime/json.js";
+import { idleReviewDue, idleReviewMustTell, silenceAfterRun } from "../schedule-checks/idle-review.js";
+import { settleScheduleCheckRun } from "../schedule-checks/schedule-check-store.js";
+import { saveSilence, SILENCE_COLUMNS, type SilenceRow, silenceOf } from "../schedule-checks/schedule-silence-row.js";
 
-interface ActiveRunRow {
+interface ActiveRunRow extends SilenceRow {
+  chat_disconnected: boolean;
+  check_position: JsonObject | null;
+  check_revision: number | null;
+  check_trigger: string | null;
   delivery_may_have_happened: boolean;
+  has_check: boolean;
+  idle_review: boolean;
+  next_run_at: Date;
+  reached_by_tool: boolean;
+  scheduled_for: Date;
+  scope: AgentScheduleScope;
   occurrence_index: number;
   requested_next_run_at: Date | null;
-  monitor_window_closed: boolean;
   completed_runs: number;
   max_runs: number | null;
   pause_requested: boolean;
@@ -77,6 +92,26 @@ export interface CompleteDeliveredAgentScheduleRunInput {
   title: string;
 }
 
+/**
+ * Counts a run after which the person got nothing, and closes the question it carried. An external group is never asked:
+ * its owner hears from the server. Neither is a person who was to hear about it now and did not: the server writes.
+ */
+async function countSilence(client: PoolClient, row: ActiveRunRow, reachedPerson: boolean, completedAt: Date): Promise<void> {
+  const before = silenceOf(row);
+  const ofGroup = row.scope === "group";
+  const reviewed = row.idle_review ||
+    (ofGroup && !reachedPerson && idleReviewDue(before, { foundByCheck: false, hasCheck: false, timezone: row.timezone }, completedAt) !== null);
+  const silence = silenceAfterRun(before, { completedAt, reachedPerson, reviewed, scheduledFor: row.scheduled_for });
+  const noticeDue = reviewed && !reachedPerson && (ofGroup || idleReviewMustTell(before, row.has_check));
+  await saveSilence(client, row.schedule_id, silence, { noticeDue });
+  if (reviewed) {
+    console.info(JSON.stringify({
+      code: "AGENT_SCHEDULE_IDLE_REVIEW", noticeDue, reachedPerson, reviews: silence.reviews, scheduleId: row.schedule_id,
+      silentRuns: silence.silentRuns,
+    }));
+  }
+}
+
 export async function finishActiveAgentScheduleRun(
   client: PoolClient,
   input: {
@@ -92,7 +127,16 @@ export async function finishActiveAgentScheduleRun(
     `SELECT run.id AS run_id, schedule.id AS schedule_id, schedule.family_id,
             schedule.recurrence_kind, schedule.max_runs, schedule.completed_runs, schedule.pause_requested,
             schedule.occurrence_index, schedule.requested_next_run_at,
-            coalesce(run.scheduled_for >= schedule.check_until, false) AS monitor_window_closed,
+            schedule.next_run_at, schedule.scope, ${SILENCE_COLUMNS("schedule")},
+            run.scheduled_for, run.check_trigger, run.check_position, run.check_revision, run.idle_review,
+            EXISTS (SELECT 1 FROM agent_schedule_checks watched WHERE watched.schedule_id = schedule.id) AS has_check,
+            -- A voice message, a card or a poll sent by a tool reached the person though the run wrote nothing.
+            (run.reached_person OR EXISTS (
+              SELECT 1 FROM proactive_deliveries sent WHERE sent.source_kind = 'agent_schedule' AND sent.source_id = run.id
+            )) AS reached_by_tool,
+            EXISTS (
+              SELECT 1 FROM telegram_groups chat WHERE chat.id = schedule.group_id AND chat.disconnected_at IS NOT NULL
+            ) AS chat_disconnected,
             schedule.title, schedule.timezone, schedule.execution_context,
             (schedule.scope <> 'personal' OR EXISTS (
               SELECT 1 FROM family_memberships owner WHERE owner.user_id = schedule.owner_user_id AND owner.role = 'owner'
@@ -140,10 +184,21 @@ export async function finishActiveAgentScheduleRun(
   // The run row is terminal before the schedule is re-opened, avoiding overlap windows.
   await client.query(
     `UPDATE agent_schedule_runs
-        SET status = $2, completed_at = $3, error_code = $4, updated_at = $3
+        SET status = $2, completed_at = $3, error_code = $4, outcome = $5, updated_at = $3
       WHERE id = $1`,
-    [row.run_id, errorCode === null ? "completed" : "failed", input.completedAt, errorCode],
+    [
+      row.run_id, errorCode === null ? "completed" : "failed", input.completedAt, errorCode,
+      outcome.kind === "failed" ? null : outcome.kind === "silent" && row.reached_by_tool ? "delivered" : outcome.kind,
+    ],
   );
+  if (row.check_trigger !== null) {
+    await settleScheduleCheckRun(client, {
+      now: input.completedAt, position: row.check_position, revision: row.check_revision, scheduleId: row.schedule_id,
+      succeeded: errorCode === null,
+    });
+  }
+  // A group the owner disconnected got nothing by their own decision; a failure says nothing about the scenario.
+  if (errorCode === null && !row.chat_disconnected) await countSilence(client, row, outcome.kind !== "silent" || row.reached_by_tool, input.completedAt);
   // History chunks exist only to serve the active model run and must not become retained copies.
   await client.query("DELETE FROM agent_schedule_history_snapshots WHERE run_id = $1", [row.run_id]);
 
@@ -154,8 +209,11 @@ export async function finishActiveAgentScheduleRun(
   // 5xx or a lost connection once a month would otherwise leave an hourly scenario off until re-enabled.
   const requested = row.requested_next_run_at === null
     ? null : { next_index: row.occurrence_index, next_run_at: row.requested_next_run_at };
-  const next = limitReached || row.monitor_window_closed
-    ? null : requested ?? await nextAgentScheduleOccurrence(client, row.schedule_id, row.recurrence_kind, input.completedAt);
+  const next = limitReached
+    ? null
+    : requested ?? (row.check_trigger !== null
+      ? { next_index: row.occurrence_index, next_run_at: row.next_run_at }
+      : await nextAgentScheduleOccurrence(client, row.schedule_id, row.recurrence_kind, input.completedAt));
   if (!next) {
     // Cut by the owner's removal of its author, the schedule waits like the person's others; a group's own ends (#465).
     const waits = withdrawn && row.pause_requested;
@@ -179,7 +237,7 @@ export async function finishActiveAgentScheduleRun(
 
   const planned = await client.query<{ next_run_at: Date }>(
     `UPDATE agent_schedules
-        SET status = $6, occurrence_index = $2, next_run_at = least($3::timestamptz, check_until),
+        SET status = $6, occurrence_index = $2, next_run_at = $3,
             attempts = 0, lease_token = NULL, lease_expires_at = NULL,
             dispatch_started_at = NULL, last_error_code = $4, updated_at = $5,
             completed_runs = $7, pause_requested = false, requested_next_run_at = NULL

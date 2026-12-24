@@ -56,6 +56,12 @@ const tool = {
   scenario: false,
 } as const;
 
+const mailCheck: NonNullable<ConnectorRuntime["mailCheck"]> = {
+  look: async () => ({ kind: "quiet", position: {} }),
+  refusal: () => null,
+  start: async () => ({ kind: "ready", latest: [], matchesLastWeek: 0, position: {} }),
+};
+
 function logged(spy: { mock: { calls: unknown[][] } }): Array<Record<string, unknown>> {
   return spy.mock.calls.map((call) => JSON.parse(String(call[0])) as Record<string, unknown>);
 }
@@ -123,6 +129,9 @@ describe("loadConnectors", () => {
       connector("noreads", () => ({ tools: [{ ...tool, child: "read", name: "reader", zones: new Set(["owner"]) }] })),
       connector("nozone", () => ({ tools: [{ ...tool, name: "nowhere", zones: new Set() }] })),
       connector("foreigncard", () => ({ approvalCards: { web_search: () => ({ actionLabel: "поиск", facts: [] }) } })),
+      connector("maildeclared", () => ({ tools: [{ ...tool, name: "letters", zones: new Set(["owner"]) }] }), { mailCheckTool: "letters" }),
+      connector("mailundeclared", () => ({ mailCheck })),
+      connector("mailforeign", () => ({ mailCheck }), { mailCheckTool: "web_search" }),
       connector("undeclaredprocedure", () => ({}), {}, PROCEDURE_FOLDER),
       connector("missingprocedure", () => ({
         serviceSkills: [{ environments: new Set(["private"]), name: "procedure", tools: ["own"] }],
@@ -130,7 +139,7 @@ describe("loadConnectors", () => {
       })),
     ]);
     expect(result.loaded).toEqual([]);
-    expect(result.failed.map(({ reason }) => reason)).toEqual(Array(8).fill("invalid_runtime"));
+    expect(result.failed.map(({ reason }) => reason)).toEqual(Array(11).fill("invalid_runtime"));
   });
 
   it("writes one summary of what loaded and what failed", async () => {

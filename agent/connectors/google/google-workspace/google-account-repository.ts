@@ -7,7 +7,7 @@
 import { lockWorkspace } from "../../host/access.js";
 import { connectorDatabase } from "../../host/database.js";
 import type { PoolClient } from "pg";
-import { assertGoogleWorkspaceAccess } from "./google-integration-access.js";
+import { assertGoogleWorkspaceAccess, type GoogleWorkspaceActor } from "./google-integration-access.js";
 import type {
   DecryptedGoogleAccount,
   GoogleIntegrationAuthorization,
@@ -59,7 +59,7 @@ async function loadDefaultAccount(
 
 export const googleAccountRepository = {
   async getDefaultAccount(
-    auth: GoogleIntegrationAuthorization,
+    auth: GoogleWorkspaceActor,
     encryptionKey: string,
   ): Promise<DecryptedGoogleAccount | null> {
     const client = await connectorDatabase().connect();

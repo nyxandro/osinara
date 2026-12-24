@@ -3,13 +3,14 @@
  *
  * Exports:
  * - `agentScheduleColumns` and `AGENT_SCHEDULE_COLUMNS`: qualified and plain row projections.
- * - Membership, timezone, replay, idempotency-lock, row-lock, and mutation authorization helpers.
+ * - Membership, destination, timezone, replay, idempotency-lock, row-lock, and mutation authorization helpers.
  */
 import type { PoolClient } from "pg";
 
 import { AppError } from "../app-error.js";
+import { SCHEDULE_CHECK_JSON } from "../schedule-checks/schedule-watch.js";
 import type { AgentScheduleAuthorization } from "./agent-schedule-context.js";
-import type { AgentScheduleRow } from "./agent-schedule-record.js";
+import type { AgentScheduleRow, AgentScheduleScope } from "./agent-schedule-record.js";
 
 export interface MutableAgentScheduleRow extends AgentScheduleRow {
   author_user_id: string;
@@ -29,8 +30,8 @@ export function agentScheduleColumns(qualifier?: string): string {
   ${column("next_run_at")}, ${column("status")}, ${column("message_thread_id")}::text, ${column("forum_topic_id")}::text,
   ${column("history_window_days")}, ${column("tool_allowlist")}, ${column("last_error_code")}, ${column("created_at")}, ${column("updated_at")},
   ${column("max_runs")}, ${column("completed_runs")}, ${column("pause_requested")}, ${column("execution_context")},
-  ${column("check_command")}, ${column("check_until")}, ${column("check_failures")}, ${column("last_checked_at")},
-  ${column("last_check_error_code")}, ${column("skipped_until")}, ${column("skipped_at")},
+  ${column("silent_runs")}, ${column("silent_since")}, ${SCHEDULE_CHECK_JSON(qualifier ?? "agent_schedules")} AS watch,
+  ${column("skipped_until")}, ${column("skipped_at")},
   ${column("requested_next_run_at")}, to_char(${column("recurrence_anchor_local")}, 'YYYY-MM-DD HH24:MI') AS rhythm_anchor_local`;
 }
 
@@ -49,6 +50,22 @@ export async function requireCurrentScheduleMembership(
     throw new AppError("AGENT_ACCESS_DENIED", "У вас больше нет доступа к этой семье");
   }
   return role;
+}
+
+export function requireAgentScheduleDestination(auth: AgentScheduleAuthorization, scope: AgentScheduleScope): void {
+  // Destination is accepted only from the verified current Telegram conversation.
+  if (scope === "personal" && auth.telegramChatType !== "private") {
+    throw new AppError(
+      "AGENT_SCHEDULE_DESTINATION_INVALID",
+      "Личный агентный сценарий можно запланировать только в личном чате",
+    );
+  }
+  if (scope === "family" && (auth.groupType !== "family_private" || !auth.groupId)) {
+    throw new AppError(
+      "AGENT_SCHEDULE_DESTINATION_INVALID",
+      "Семейный агентный сценарий планируется только в зарегистрированной семейной группе",
+    );
+  }
 }
 
 export async function requireAgentScheduleTimezone(

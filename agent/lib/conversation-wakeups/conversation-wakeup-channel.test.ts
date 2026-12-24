@@ -85,7 +85,7 @@ describe("telegram wake-up turn lifecycle", () => {
       applicationSessionId: "application-session-1",
       agentSessionId: "agent-session-1",
       agentTurnId: "turn-4",
-      end: { kind: "ended" },
+      end: { askedPerson: false, kind: "ended" },
       runId: "run-1",
     }));
     expect(dependencies.recordTurnCompleted).toHaveBeenCalledWith("application-session-1", "agent-session-1", false, false);

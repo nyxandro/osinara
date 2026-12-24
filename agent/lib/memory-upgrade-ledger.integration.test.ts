@@ -200,6 +200,7 @@ const POST_V0101_MIGRATIONS = [
   "165_google_wakeup_recipient_notice.sql",
         "166_former_family_members.sql",
         "167_withdrawn_schedule_runs_are_no_failure.sql",
+        "168_schedule_checks.sql",
 ] as const;
 
 const EXPECTED_R0_R7_TABLES = [

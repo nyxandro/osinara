@@ -37,6 +37,11 @@ export const conversationWakeupRunRepository = {
     }
   },
 
+  /** A tool of the wake-up's turn has just sent the person something: the run counts as one that reached them (#638). */
+  async markReachedPerson(runId: string): Promise<void> {
+    await database().query("UPDATE agent_schedule_runs SET reached_person = true, updated_at = now() WHERE id = $1", [runId]);
+  },
+
   /** Returns false when the run was already closed, which a replayed terminal event may observe. */
   async finishTurn(turn: WakeupTurn & { completedAt: Date; end: WakeupTurnEnd }): Promise<boolean> {
     return await inTransaction(async (client) => {
@@ -70,7 +75,7 @@ export const conversationWakeupRunRepository = {
         outcome: turn.end.kind === "failed"
           ? { errorCode: turn.end.code, kind: "failed" }
           : turn.end.kind === "withdrawn" ? { kind: "withdrawn" }
-          : delivered ? { kind: "delivered" } : offered ? { kind: "offered" } : { kind: "silent" },
+          : delivered || turn.end.askedPerson ? { kind: "delivered" } : offered ? { kind: "offered" } : { kind: "silent" },
         runId: turn.runId,
       });
     });

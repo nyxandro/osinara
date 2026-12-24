@@ -12,12 +12,17 @@ import { AppError } from "../app-error.js";
 import { database } from "../database.js";
 import {
   isPauseOnlyUpdate,
+  changedScheduleFields,
   isWakeupContentUpdate,
   requireAgentScheduleMaxRuns,
   requireScheduleLimitConsistency,
   requireScheduleLimitRemaining,
 } from "./agent-schedule-limits.js";
-import { requireMonitorWindowOpen, resolveCreatedScheduleCheck, resolveUpdatedScheduleCheck } from "./agent-schedule-check-policy.js";
+import { requireIdleReviewUpdate } from "../schedule-checks/idle-review-update.js";
+import type { FirstLookedCheck } from "../schedule-checks/schedule-check-contract.js";
+import { requireOwnDay } from "../schedule-checks/schedule-check-input.js";
+import { removeScheduleCheck, replaceScheduleCheck } from "../schedule-checks/schedule-check-store.js";
+import { forgetSilence } from "../schedule-checks/schedule-silence-row.js";
 import { advanceReactivatedSchedule } from "./agent-schedule-next-occurrence.js";
 import {
   requireNoScheduleCreatedFromWakeup,
@@ -34,6 +39,7 @@ import {
   type AgentScheduleScope,
   agentScheduleOperationHash,
   rowToAgentSchedule,
+  rowToRecurrence,
 } from "./agent-schedule-record.js";
 import {
   findAgentScheduleById,
@@ -43,6 +49,7 @@ import {
   AGENT_SCHEDULE_COLUMNS,
   findAgentScheduleOperation,
   lockAgentScheduleOperation,
+  requireAgentScheduleDestination,
   requireAgentScheduleMutationAccess,
   requireAgentScheduleTimezone,
   requireCurrentScheduleMembership,
@@ -73,9 +80,8 @@ import {
 } from "./external-agent-schedule-policy.js";
 
 export interface AgentScheduleCreateInput {
-  /** A monitor's check and the end of its watch; both or neither. */
-  checkCommand?: string;
-  checkUntil?: Date;
+  /** What the server checks without the model, with what it saw at the first look. */
+  check?: FirstLookedCheck;
   executionContext: AgentScheduleExecutionContext;
   maxRuns?: number | null;
   firstRunAt: Date;
@@ -89,8 +95,8 @@ export interface AgentScheduleCreateInput {
 }
 
 export interface AgentScheduleUpdateInput {
-  checkCommand?: string;
-  checkUntil?: Date;
+  /** null takes the check away. */
+  check?: FirstLookedCheck | null;
   maxRuns?: number | null;
   capabilityAllowlist?: ExternalScheduleCapability[];
   enabled?: boolean;
@@ -102,22 +108,6 @@ export interface AgentScheduleUpdateInput {
   scenarioPrompt?: string;
   title?: string;
   userRequest?: string;
-}
-
-function requireDestination(auth: AgentScheduleAuthorization, scope: AgentScheduleScope): void {
-  // Destination is accepted only from the verified current Telegram conversation.
-  if (scope === "personal" && auth.telegramChatType !== "private") {
-    throw new AppError(
-      "AGENT_SCHEDULE_DESTINATION_INVALID",
-      "Личный агентный сценарий можно запланировать только в личном чате",
-    );
-  }
-  if (scope === "family" && (auth.groupType !== "family_private" || !auth.groupId)) {
-    throw new AppError(
-      "AGENT_SCHEDULE_DESTINATION_INVALID",
-      "Семейный агентный сценарий планируется только в зарегистрированной семейной группе",
-    );
-  }
 }
 
 export const agentScheduleRepository = {
@@ -133,18 +123,14 @@ export const agentScheduleRepository = {
     const recurrence = requireAgentScheduleRecurrence(input.recurrence);
     const recurrenceValue = recurrenceValues(recurrence);
     const maxRuns = requireAgentScheduleMaxRuns(input.maxRuns);
-    requireScheduleLimitConsistency(maxRuns === undefined ? null : maxRuns, 0, recurrence.kind);
+    requireScheduleLimitConsistency(maxRuns === undefined ? null : maxRuns, 0, { hasCheck: input.check !== undefined, kind: recurrence.kind });
     const conversation = requireExecutionContext(input.executionContext) === "conversation";
     if (conversation) requireConversationRunLimit(maxRuns);
-    const check = resolveCreatedScheduleCheck({
-      checkCommand: input.checkCommand,
-      checkUntil: input.checkUntil,
-      executionContext: input.executionContext,
-      firstRunAt,
-      recurrence,
-    }, new Date());
+    if (input.check !== undefined) requireOwnDay(recurrence, firstRunAt, new Date());
     const inputHash = agentScheduleOperationHash({
       ...input,
+      // What the first look saw is no part of the request: a repeated call looks again and may see more.
+      check: input.check?.spec,
       firstRunAt: firstRunAt.toISOString(),
       recurrence,
       scenarioPrompt,
@@ -171,7 +157,7 @@ export const agentScheduleRepository = {
         return rowToAgentSchedule(existing);
       }
       const timezone = await requireAgentScheduleTimezone(client, input.timezone);
-      requireDestination(auth, input.scope);
+      requireAgentScheduleDestination(auth, input.scope);
       if (input.scope === "family") {
         const group = await client.query(
           `SELECT 1 FROM telegram_groups
@@ -196,10 +182,10 @@ export const agentScheduleRepository = {
             user_request, scenario_prompt, timezone, recurrence_kind,
             recurrence_interval, recurrence_days_of_week, recurrence_anchor_local, recurrence_anchor_at,
               next_run_at, telegram_chat_id, telegram_chat_type, message_thread_id, forum_topic_id, max_runs,
-              execution_context, conversation_session_id, ingress_queue_id, check_command, check_until)
+              execution_context, conversation_session_id, ingress_queue_id)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
                   $13::timestamptz AT TIME ZONE $9, $13, $13, $14, $15, $16::bigint, $17::bigint, $18,
-                  $19, $20::uuid, $21::uuid, $22, $23)
+                  $19, $20::uuid, $21::uuid)
          RETURNING ${AGENT_SCHEDULE_COLUMNS}`,
         [
           auth.familyId,
@@ -223,11 +209,13 @@ export const agentScheduleRepository = {
           input.executionContext,
           binding?.conversationSessionId ?? null,
           binding?.ingressQueueId ?? null,
-          check?.checkCommand ?? null,
-          check?.checkUntil ?? null,
         ],
       );
-      const schedule = inserted.rows[0]!;
+      let schedule = inserted.rows[0]!;
+      if (input.check !== undefined) {
+        await replaceScheduleCheck(client, schedule.id, input.check.spec, input.check.firstLook);
+        schedule = (await selectAgentSchedule(client, auth.familyId, schedule.id))!;
+      }
       await client.query(
         `INSERT INTO agent_schedule_operations
            (family_id, operation_key, operation_kind, input_hash, schedule_id)
@@ -271,8 +259,7 @@ export const agentScheduleRepository = {
   ): Promise<AgentScheduleRecord> {
     if (
       input.capabilityAllowlist === undefined &&
-      input.checkCommand === undefined &&
-      input.checkUntil === undefined &&
+      input.check === undefined &&
       input.maxRuns === undefined &&
       input.enabled === undefined &&
       input.historyWindowDays === undefined &&
@@ -301,6 +288,7 @@ export const agentScheduleRepository = {
     const maxRuns = requireAgentScheduleMaxRuns(input.maxRuns);
     const inputHash = agentScheduleOperationHash({
       ...input,
+      check: input.check === null ? null : input.check?.spec,
       nextRunAt: nextRunAt?.toISOString(),
       recurrence,
       historyWindowDays,
@@ -337,19 +325,29 @@ export const agentScheduleRepository = {
           "Окно истории доступно только для автоматизации внешней группы",
         );
       }
+      const hasCheck = input.check === undefined ? schedule.watch !== null : input.check !== null;
       // A wake-up turn changes only what `agent-schedule-wakeup-update.ts` allows (#618).
       const fromWakeup = auth.wakeupScheduleId === undefined ? null : requireWakeupScheduleUpdate({
         id, maxRuns, nextRunAt, now: new Date(), recurrence,
         schedule: {
-          completedRuns: schedule.completed_runs, maxRuns: schedule.max_runs, recurrenceKind: schedule.recurrence_kind,
+          completedRuns: schedule.completed_runs, hasCheck, maxRuns: schedule.max_runs, recurrenceKind: schedule.recurrence_kind,
           status: schedule.status,
         },
         userRequest, wakeupScheduleId: auth.wakeupScheduleId,
       });
-      const deferNextRun = fromWakeup?.deferNextRun === true;
+      const pauseOnly = isPauseOnlyUpdate(input);
+      // A separate run asked about a long silence may make its own schedule rarer (#638); otherwise it only pauses itself.
+      const fromIdleReview = auth.scheduledRun !== undefined && !pauseOnly;
+      if (fromIdleReview) {
+        await requireIdleReviewUpdate(client, {
+          changedFields: changedScheduleFields(input), check: input.check === null ? null : input.check?.spec,
+          current: rowToRecurrence(schedule), nextRunAt, recurrence, run: auth.scheduledRun!, scheduleId: id,
+        });
+      }
+      const deferNextRun = fromWakeup?.deferNextRun === true || (fromIdleReview && schedule.status === "leased");
       // The wake-up turn of this very schedule may still fix its check, note, next check and limit while it runs.
-      const ownWakeup = auth.wakeupScheduleId === id && isWakeupContentUpdate(input);
-      if (schedule.status === "leased" && !isPauseOnlyUpdate(input) && !ownWakeup) {
+      const ownRun = fromIdleReview || (auth.wakeupScheduleId === id && isWakeupContentUpdate(input));
+      if (schedule.status === "leased" && !pauseOnly && !ownRun) {
         throw new AppError(
           "AGENT_SCHEDULE_RUN_IN_PROGRESS",
           "Запланированный сценарий сейчас выполняется. Повторите изменение после завершения",
@@ -365,17 +363,11 @@ export const agentScheduleRepository = {
       const recurrenceValue = recurrenceValues(nextRecurrence);
       const nextMaxRuns = maxRuns === undefined ? schedule.max_runs : maxRuns;
       if (schedule.execution_context === "conversation") requireConversationRunLimit(nextMaxRuns);
-      requireScheduleLimitConsistency(nextMaxRuns, schedule.completed_runs, nextRecurrence.kind);
+      requireScheduleLimitConsistency(nextMaxRuns, schedule.completed_runs, { hasCheck, kind: nextRecurrence.kind });
       if (input.enabled === true) requireScheduleLimitRemaining(nextMaxRuns, schedule.completed_runs);
-      if (input.checkCommand !== undefined) requireCheckChangedInScheduleChat(auth, schedule);
-      const now = new Date();
-      const check = resolveUpdatedScheduleCheck({
-        checkCommand: schedule.check_command,
-        checkUntil: schedule.check_until,
-        executionContext: schedule.execution_context,
-        nextRunAt: schedule.next_run_at,
-      }, { checkCommand: input.checkCommand, checkUntil: input.checkUntil, nextRunAt }, nextRecurrence, now);
-      if (input.enabled === true) requireMonitorWindowOpen(check.checkUntil, now);
+      const scheduleChanged = nextRunAt !== undefined || recurrence !== undefined;
+      if (input.check !== undefined) requireCheckChangedInScheduleChat(auth, schedule);
+      if (hasCheck && (scheduleChanged || input.check !== undefined)) requireOwnDay(nextRecurrence, nextRunAt ?? schedule.next_run_at, new Date());
       const capabilityAllowlist = await requireUpdatedExternalScheduleCapabilities(
         client,
         schedule,
@@ -385,7 +377,6 @@ export const agentScheduleRepository = {
       if (input.enabled === true && schedule.execution_context === "conversation") {
         await rebindConversationSchedule(client, auth, schedule);
       }
-      const scheduleChanged = nextRunAt !== undefined || recurrence !== undefined;
       const updated = await client.query<AgentScheduleRow>(
         `UPDATE agent_schedules
          SET title = $2,
@@ -398,8 +389,8 @@ export const agentScheduleRepository = {
               recurrence_anchor_at = CASE WHEN $8 THEN $9::timestamptz ELSE recurrence_anchor_at END,
              occurrence_index = CASE WHEN $8 THEN 0 ELSE occurrence_index END,
              -- A busy wake-up's own new time waits for its run's completion, which takes it (#618).
-             next_run_at = CASE WHEN $8 AND NOT $17::boolean THEN $9 ELSE next_run_at END,
-             requested_next_run_at = CASE WHEN $17::boolean THEN $9::timestamptz ELSE requested_next_run_at END,
+             next_run_at = CASE WHEN $8 AND NOT $14::boolean THEN $9 ELSE next_run_at END,
+             requested_next_run_at = CASE WHEN $14::boolean THEN $9::timestamptz WHEN $8 THEN NULL ELSE requested_next_run_at END,
               -- An explicit new time outranks a "read" press (#480): the skip would swallow it.
               skipped_until = CASE WHEN $8 THEN NULL ELSE skipped_until END,
               skipped_at = CASE WHEN $8 THEN NULL ELSE skipped_at END,
@@ -409,17 +400,13 @@ export const agentScheduleRepository = {
                             WHEN $10 = true THEN 'active'::agent_schedule_status ELSE status END,
                pause_requested = CASE WHEN $10::boolean IS NULL THEN pause_requested ELSE (status = 'leased' AND $10 = false) END,
                max_runs = $13,
-              attempts = CASE WHEN ($8 AND NOT $17) OR $10 = true THEN 0 ELSE attempts END,
+              attempts = CASE WHEN ($8 AND NOT $14) OR $10 = true THEN 0 ELSE attempts END,
               -- A person pausing a wake-up that paused by itself takes it off the agent's resume list.
               last_error_code = CASE WHEN $8 OR $10 = true THEN NULL
                                      WHEN $10 = false AND status = 'paused' AND execution_context = 'conversation' THEN NULL
                                      ELSE last_error_code END,
               history_window_days = $11,
               tool_allowlist = $12,
-              check_command = $14, check_until = $15,
-              -- A replaced script is a new check: its predecessor's failures do not count against it.
-              check_failures = CASE WHEN $16 THEN 0 ELSE check_failures END,
-              last_check_error_code = CASE WHEN $16 THEN NULL ELSE last_check_error_code END,
               updated_at = now()
          WHERE id = $1
          RETURNING ${AGENT_SCHEDULE_COLUMNS}`,
@@ -437,16 +424,15 @@ export const agentScheduleRepository = {
           historyWindowDays === undefined ? schedule.history_window_days : historyWindowDays,
           capabilityAllowlist ?? schedule.tool_allowlist,
           nextMaxRuns,
-          check.checkCommand,
-          check.checkUntil,
-          check.commandChanged,
           deferNextRun,
         ],
       );
-      if (input.enabled === true && nextRunAt === undefined) {
-        await advanceReactivatedSchedule(client, id, nextRecurrence.kind);
-        updated.rows[0] = (await selectAgentSchedule(client, auth.familyId, id))!;
-      }
+      if (input.enabled === true && nextRunAt === undefined) await advanceReactivatedSchedule(client, id, nextRecurrence.kind);
+      if (input.check === null) await removeScheduleCheck(client, id);
+      else if (input.check !== undefined) await replaceScheduleCheck(client, id, input.check.spec, input.check.firstLook);
+      // The person has just seen to the schedule: its silence so far says nothing about what they want now.
+      if (auth.wakeupScheduleId === undefined && auth.scheduledRun === undefined && !pauseOnly) await forgetSilence(client, id);
+      updated.rows[0] = (await selectAgentSchedule(client, auth.familyId, id))!;
       await client.query(
         `INSERT INTO agent_schedule_operations
            (family_id, operation_key, operation_kind, input_hash, schedule_id)
@@ -559,19 +545,21 @@ export const agentScheduleRepository = {
         );
       }
       requireScheduleLimitRemaining(schedule.max_runs, schedule.completed_runs);
-      requireMonitorWindowOpen(schedule.check_until, new Date());
       await adoptFormerAuthorSchedule(client, auth, schedule);
       if (schedule.execution_context === "conversation") await rebindConversationSchedule(client, auth, schedule);
-      const updated = await client.query<AgentScheduleRow>(
+      await client.query(
         `UPDATE agent_schedules
             SET status = 'active', next_run_at = now(), attempts = 0,
+                -- The day already set still comes: the run now is one more, not that one moved. A plain one-time schedule
+                -- has nothing after its run.
+                requested_next_run_at = CASE WHEN next_run_at > now() AND (recurrence_kind <> 'once' OR $2) THEN next_run_at END,
                 -- "Run it now" outranks a "read" press (#480): the skip would swallow the run.
                 skipped_until = NULL, skipped_at = NULL,
                 pause_requested = false, last_error_code = NULL, updated_at = now()
-          WHERE id = $1
-          RETURNING ${AGENT_SCHEDULE_COLUMNS}`,
-        [id],
+          WHERE id = $1`,
+        [id, schedule.watch !== null],
       );
+      await forgetSilence(client, id);
       await client.query(
         `INSERT INTO agent_schedule_operations
            (family_id, operation_key, operation_kind, input_hash, schedule_id)
@@ -583,8 +571,9 @@ export const agentScheduleRepository = {
          VALUES ($1, $2, 'agent_schedule.run_now', $3, '{}'::jsonb)`,
         [auth.familyId, auth.userId, id],
       );
+      const started = (await selectAgentSchedule(client, auth.familyId, id))!;
       await client.query("COMMIT");
-      return rowToAgentSchedule(updated.rows[0]!);
+      return rowToAgentSchedule(started);
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;

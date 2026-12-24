@@ -17,9 +17,9 @@ import { nextAgentScheduleOccurrence } from "./agent-schedule-next-occurrence.js
 
 export async function passDisconnectedGroupSchedules(client: PoolClient, now: Date): Promise<number> {
   const due = await client.query<{
-    check_until: Date | null; family_id: string; id: string; recurrence_kind: AgentScheduleRecurrenceKind;
+    family_id: string; id: string; recurrence_kind: AgentScheduleRecurrenceKind;
   }>(
-    `SELECT schedule.id, schedule.family_id, schedule.recurrence_kind, schedule.check_until
+    `SELECT schedule.id, schedule.family_id, schedule.recurrence_kind
        FROM agent_schedules AS schedule
        JOIN telegram_groups AS group_row ON group_row.id = schedule.group_id
       WHERE schedule.status = 'active' AND schedule.next_run_at <= $1
@@ -31,7 +31,7 @@ export async function passDisconnectedGroupSchedules(client: PoolClient, now: Da
   for (const schedule of due.rows) {
     const next = await nextAgentScheduleOccurrence(client, schedule.id, schedule.recurrence_kind, now);
     // A monitor's watch never runs past its end: a next tick after it means the watch is over.
-    if (next === null || (schedule.check_until !== null && next.next_run_at > schedule.check_until)) {
+    if (next === null) {
       await client.query(
         "UPDATE agent_schedules SET status = 'completed', attempts = 0, last_error_code = NULL, updated_at = $2 WHERE id = $1",
         [schedule.id, now],

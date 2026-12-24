@@ -23,8 +23,9 @@ export type ScheduleListItem = AgentScheduleRecord & {
 export const LAST_RUN_PROJECTION = `(SELECT jsonb_build_object(
   'id', run.id, 'executionStatus', run.status, 'scheduledFor', run.scheduled_for,
   'completedAt', run.completed_at, 'errorCode', run.error_code,
-  'deliveredAt', (SELECT max(delivered_at) FROM proactive_deliveries
-    WHERE source_kind='agent_schedule' AND source_id=run.id),
+  -- A wake-up's answer goes out as the conversation's own and leaves no delivery of the run: its outcome tells it.
+  'deliveredAt', coalesce((SELECT max(delivered_at) FROM proactive_deliveries
+    WHERE source_kind='agent_schedule' AND source_id=run.id), CASE WHEN run.outcome='delivered' THEN run.completed_at END),
   'diagnostics', COALESCE((SELECT jsonb_agg(jsonb_build_object(
     'code', incident.code, 'causeCode', incident.context->>'causeCode', 'phase', incident.context->>'phase'))
     FROM operational_incidents incident

@@ -24,6 +24,8 @@ import type { ToolContext } from "../runtime/tool.js";
 
 import { AppError } from "./app-error.js";
 import { scheduledDeliveryMetadata, type ScheduledDeliveryMetadata } from "./agent-schedules/scheduled-session.js";
+import { conversationWakeupRunRepository } from "./conversation-wakeups/conversation-wakeup-run-repository.js";
+import { conversationWakeupRunId } from "./conversation-wakeups/conversation-wakeup-turn.js";
 import { conversationTimelineRepository } from "./conversation-timeline-repository.js";
 import { database } from "./database.js";
 import { recordProactiveDelivery } from "./proactive-deliveries/proactive-delivery-repository.js";
@@ -109,6 +111,15 @@ async function recordScheduledToolDelivery(
   });
 }
 
+/** A wake-up that sent a card or a voice message is not a silent one (#638); its history is recorded either way. */
+async function countForWakeup(runId: string, input: { failureCode: string; telegramMessageId: string }): Promise<void> {
+  try {
+    await conversationWakeupRunRepository.markReachedPerson(runId);
+  } catch (error) {
+    console.error(JSON.stringify({ code: input.failureCode, error: error instanceof Error ? error.message : String(error), runId, telegramMessageId: input.telegramMessageId }));
+  }
+}
+
 export async function recordToolDeliveryInTimeline(
   ctx: ToolContext,
   target: ToolDeliveryTimelineTarget,
@@ -133,6 +144,8 @@ export async function recordToolDeliveryInTimeline(
     }));
     return false;
   }
+  const wakeupRunId = conversationWakeupRunId(ctx.session.auth);
+  if (wakeupRunId !== null) await countForWakeup(wakeupRunId, input);
   if (target.groupId === null && target.conversationId === null) return true;
   try {
     const sessionId = applicationSessionId(ctx);
