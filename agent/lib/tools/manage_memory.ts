@@ -25,6 +25,7 @@ import { MEMORY_UNDO_DENIED_MESSAGE } from "../memory-undo-repository.js";
 import { recordToolShows } from "../memory-tool-shows.js";
 import { loadMemorySubjectPeople, loadWrittenMemorySubjectPeople } from "../memory-subject-person.js";
 import { MEMORY_REF_PATTERN, toModelMemory } from "../model-memory.js";
+import { requirePersonTurn } from "../unattended-change.js";
 import {
   optionalEnum,
   pageInput,
@@ -260,6 +261,10 @@ export default defineTool({
         nextCursor: page.nextCursor,
       };
     }
+    requirePersonTurn(ctx.session, {
+      code: "AGENT_MEMORY_CHANGE_NEEDS_PERSON",
+      message: "Исправлять и удалять записи памяти можно только по сообщению человека в чате. Сообщите в итоге, какая запись устарела",
+    });
     if (parsed.action === "edit") {
       const updated = await memoryRepository.updateByRef(authorization, {
         ...parsed.values,

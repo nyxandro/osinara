@@ -31,6 +31,7 @@ import { isServiceSkillName } from "../family-skills/service-skills.js";
 import { readWorkspaceSkillFolder, skillManifest, writeWorkspaceSkillFolder } from "../family-skills/workspace-skill-folder.js";
 import { GROUP_SAFE_SKILL_NAMES, isGroupSafeSkillName } from "../group-skills/group-skill-catalog.js";
 import { loadGuestAccessPolicy } from "../guests/guest-repository.js";
+import { requirePersonTurn } from "../unattended-change.js";
 import {
   requireAction,
   requiredEnum,
@@ -44,6 +45,8 @@ const INPUT_ERROR_CODE = "AGENT_SKILL_INPUT_INVALID";
 const ACTIONS = ["checkout", "delete", "disable", "enable", "list", "rollback", "save", "view"] as const;
 const SCOPES = ["personal", "family"] as const;
 const TARGETS = ["me", "family_group"] as const;
+// These leave the library as it is; checkout writes a copy into the workspace.
+const READING_ACTIONS: ReadonlySet<string> = new Set(["checkout", "list", "view"]);
 const FIELDS = ["action", "group", "name", "path", "scope", "sourceUrl", "target", "version"] as const;
 const SOURCE_URL_MAX_LENGTH = 2_000;
 
@@ -159,6 +162,12 @@ export default defineTool({
     const parsed = requireManageSkillInput(input);
     const member = requirePrivateTelegramMember(ctx);
     const actor = actorOf(ctx, member.familyId, member.userId);
+    if (!READING_ACTIONS.has(parsed.action)) {
+      requirePersonTurn(ctx.session, {
+        code: "AGENT_SKILL_CHANGE_NEEDS_PERSON",
+        message: "Скиллы меняются только по просьбе человека в чате. Сообщите человеку, что вы предлагаете изменить",
+      });
+    }
     if (parsed.action !== "list" && parsed.action !== "save" && isGroupSafeSkillName(parsed.name)) {
       throw builtInSkillChangeRefused(parsed.name);
     }

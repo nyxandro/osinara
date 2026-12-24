@@ -14,6 +14,7 @@ import type { TelegramChatType } from "../../runtime/telegram/inbound.js";
 import type { TelegramEventContext } from "../../runtime/telegram/channel-types.js";
 import type { InputRequest } from "../../runtime/hitl/types.js";
 import type { SessionContext } from "../../runtime/context.js";
+import { linkPreviewOptions } from "../../runtime/telegram/link-preview.js";
 
 import type { TelegramInputRequest } from "../telegram-interface.js";
 import { AppError } from "../app-error.js";
@@ -281,6 +282,7 @@ export function createTelegramInputRequestHandler(dependencies: InputRequestDepe
         ...(channel.state.messageThreadId === null
           ? {}
           : { message_thread_id: channel.state.messageThreadId }),
+        ...linkPreviewOptions(rendered.text),
         reply_markup: toTelegramJson(replyMarkup),
         text: rendered.text,
       });

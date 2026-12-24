@@ -57,6 +57,7 @@ describe("selectTelegramBurstMembers", () => {
     ["an album", { ...photo, media_group_id: "album-1" }],
     ["a command", { text: "/help" }],
     ["a reply to the bot", { reply_to_message: { chat: { id: 101, type: "private" }, date: 1, from: { first_name: "Osinara", id: 900, is_bot: true }, message_id: 1, text: "Подтвердить?" }, text: "да" }],
+    ["a reply to the person's own message", { reply_to_message: { chat: { id: 101, type: "private" }, date: 1, from: { first_name: "Анна", id: 101, is_bot: false }, message_id: 2, text: "Список покупок" }, text: "сделай короче" }],
   ])("stops at %s", (_label, fields) => {
     const head = candidate(message({ text: "смотри" }));
     const stop = candidate(message(fields));

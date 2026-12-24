@@ -20,7 +20,10 @@ import type { FinalAnswerContext } from "../../runtime/agent-definition.js";
 import { containsEmptyDeliveryMarker } from "../../runtime/turn/step-history.js";
 
 import { isAppError } from "../app-error.js";
+import { REMINDER_OFFERS_ATTRIBUTE, settledReminderOffer } from "../reminder-offers/reminder-offer.js";
+import { reminderOfferContextRepository } from "../reminder-offers/reminder-offer-context.js";
 import { readReplyButtonMarkup } from "../reply-buttons/reply-button-markup.js";
+import { instantToLocal } from "../scheduling/wall-clock.js";
 import { telegramRichTagsNotice } from "../telegram-rich-tags.js";
 import { requireWorkspaceAuthorization } from "../workspaces/workspace-context.js";
 import type { WorkspaceAuthorization } from "../workspaces/workspace-repository.js";
@@ -55,6 +58,29 @@ function groupTextNotice(context: FinalAnswerContext): string | undefined {
   }
 }
 
+/** Why the answer's buttons cannot go out as written, or null. An offered reminder in the past is a slip of the date (#636). */
+async function replyButtonsProblem(context: FinalAnswerContext): Promise<string | null> {
+  const attributes = context.session.auth.current?.attributes;
+  const allowed = attributes?.[REMINDER_OFFERS_ATTRIBUTE] === "true";
+  const { error, rows } = readReplyButtonMarkup(context.text, { offers: allowed });
+  if (error !== null) return error.message;
+  const offer = rows?.flat().find((button) => button.remind !== undefined)?.remind;
+  if (offer === undefined || typeof attributes?.telegramUserId !== "string") return null;
+  const now = new Date();
+  let timezone: string | null;
+  try {
+    timezone = await reminderOfferContextRepository.timezoneOf(attributes.telegramUserId);
+  } catch (error) {
+    // A finished answer is not lost over its button: the delivery checks it again and leaves it out if it must.
+    console.error(JSON.stringify({ code: "AGENT_REMINDER_OFFER_CHECK_FAILED", turnId: context.session.turn.id, ...errorCauseFields(error) }));
+    return null;
+  }
+  const { refused } = settledReminderOffer(rows!, { allowed, now, timezone });
+  if (refused === "several") return "В одном ответе бывает одна кнопка-напоминание: оставьте самое важное дело";
+  if (refused !== "time_passed" || timezone === null) return null;
+  return `Кнопка-напоминание называет прошедшее время ${offer.at}, а у человека сейчас ${instantToLocal(now, timezone).slice(0, 16)}: проверьте дату и год в at`;
+}
+
 export async function checkTelegramAnswer(context: FinalAnswerContext): Promise<string | undefined> {
   if (isRestrictedChildTurn(context.session)) return undefined;
   // What a correction left of its tags, buttons and files is shown to the person as it is.
@@ -65,10 +91,10 @@ export async function checkTelegramAnswer(context: FinalAnswerContext): Promise<
   // Telegram refuses a whole message over one wrong tag; the model fixes it like a missing file.
   const tags = telegramRichTagsNotice(context.text);
   // Refused markup would drop every button of the set, the answers too, without the model knowing.
-  const buttonsError = readReplyButtonMarkup(context.text).error;
-  const buttons = buttonsError === null
+  const buttonsProblem = await replyButtonsProblem(context);
+  const buttons = buttonsProblem === null
     ? undefined
-    : `Your answer was not delivered: its buttons cannot go out. ${buttonsError.message}. Write the whole answer again with the buttons fixed or removed. Do not mention this notice.`;
+    : `Your answer was not delivered: its buttons cannot go out. ${buttonsProblem}. Write the whole answer again with the buttons fixed or removed. Do not mention this notice.`;
   const files = await answerFilesNotice({
     auth: () => answerWorkspaceAuthorization(context.session),
     resolver: answerFileResolver,

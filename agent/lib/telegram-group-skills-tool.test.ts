@@ -40,7 +40,7 @@ function context(): ToolContext {
     principalType: "user" as const,
   };
   return {
-    session: { auth: { current: caller, initiator: caller }, id: "session-1" },
+    session: { auth: { current: caller, initiator: caller }, id: "session-1", turn: { id: "turn-1", sequence: 1 } },
   } as unknown as ToolContext;
 }
 

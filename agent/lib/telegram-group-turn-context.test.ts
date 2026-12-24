@@ -284,7 +284,7 @@ describe("Telegram group turn context", () => {
     expect(result.durableMessage).toContain('"replyQuotedText":"чат на сорок человек"');
   });
 
-  it("keeps the highlighted fragment when its target does not fit the context budget", async () => {
+  it("shortens a target that does not fit the context budget and keeps its highlighted fragment", async () => {
     const deps = dependencies("99");
     deps.journal.listIncremental.mockResolvedValue({
       entries: [entry("100", "ц".repeat(12_000))],
@@ -299,26 +299,24 @@ describe("Telegram group turn context", () => {
       replyToSequenceId: "100",
     });
 
-    // The evicted target leaves the fragment as its only trace; the envelope still denies a guess.
-    expect(result.durableMessage).toContain('"replyTargetUnavailable":true');
+    expect(result.durableMessage).toContain(`"replyTargetSnapshot":{"contentText":"${"ц".repeat(4_095)}…"`);
     expect(result.durableMessage).toContain('"replyQuotedText":"чат на сорок человек"');
     expect(result.durableMessage).not.toContain("replyToSequenceId");
   });
 
-  it("rejects conflicting database and nested reply targets", async () => {
+  it("takes Telegram's words of a database target the timeline does not hold", async () => {
     const prepare = createTelegramGroupTurnContextPreparer(dependencies("100"));
 
-    await expect(prepare({
+    const result = await prepare({
       ...input,
       currentSequence: "101",
-      replyTargetSnapshot: {
-        contentText: "Вложенная цель",
-        senderDisplayName: "Канал",
-        senderUsername: null,
-      },
-      replyTargetUnavailable: false,
+      replyTargetSnapshot: { contentText: "Вложенная цель", senderDisplayName: "Канал", senderUsername: null },
       replyToSequenceId: "99",
-    })).rejects.toMatchObject({ code: "AGENT_TELEGRAM_TURN_MESSAGE_INVALID" });
+    });
+
+    expect(result.durableMessage).toContain('"replyTargetSnapshot":{"contentText":"Вложенная цель"');
+    expect(result.durableMessage).not.toContain("replyToSequenceId");
+    expect(result.durableMessage).not.toContain("replyTargetUnavailable");
   });
 
   it("retains the current reply target when unrelated recent context exceeds the character budget", async () => {

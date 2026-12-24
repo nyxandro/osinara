@@ -70,6 +70,12 @@ describe("createTimedOutPromptFinalizer", () => {
     });
   });
 
+  it("keeps the card of a site off a prompt with several links (#635)", () => {
+    const promptText = "Создать автоматизацию?\n\nПрочитай https://a.example/news и https://b.example/news";
+    expect(timedOutPromptEditBody({ ...CLAIM, promptText })).toMatchObject({ link_preview_options: { is_disabled: true } });
+    expect(timedOutPromptEditBody(CLAIM)).not.toHaveProperty("link_preview_options");
+  });
+
   it("builds a Telegram payload that removes the stale buttons", () => {
     const body = timedOutPromptEditBody(CLAIM);
     expect(body.reply_markup).toEqual({ inline_keyboard: [] });

@@ -9,6 +9,7 @@
  * - From a wake-up, a check comes no sooner than in five minutes, a new rhythm comes with the time it counts from,
  *   a one-time wake-up must turn into a repeating one to go on, and the run limit stays at most one hundred.
  * - The person's assignment and limits (`userRequest`) change only in a turn with the person.
+ * - The assignment a wake-up is checked against is the one the person gave, read by its own schedule (#637).
  * - A schedule released without its run's completion forgets the time its run set.
  */
 import { randomUUID } from "node:crypto";
@@ -22,6 +23,7 @@ import { parkLeasedSchedule } from "../conversation-wakeups/conversation-wakeup-
 import { conversationCanonicalRouteToken } from "../conversation-wakeups/conversation-wakeup-turn.js";
 import { formatLongTaskCards, longTaskCardsRepository } from "../conversation-wakeups/long-task-cards.js";
 import { closeDatabase, database } from "../database.js";
+import { wakeupAssignment } from "../wakeup-assignment.js";
 import { sessionRepository } from "../sessions/session-repository.js";
 import { telegramIngressRepository } from "../telegram-ingress-repository.js";
 import { NO_BURSTS } from "../telegram-ingress.test-fixtures.js";
@@ -127,6 +129,18 @@ describeWithDatabase("a wake-up that plans its own next check", () => {
 
   afterAll(async () => {
     await closeDatabase();
+  });
+
+  it("reads the person's assignment by its own schedule, and only in a wake-up", async () => {
+    const schedule = await createWakeup();
+    const session = (attributes: Record<string, string>) => ({
+      auth: { current: { attributes, authenticator: "telegram", principalId: auth.userId, principalType: "user" as const }, initiator: null },
+      turn: { id: "turn", sequence: 1 },
+    });
+    await expect(wakeupAssignment(session({ conversationScheduleId: schedule.id, conversationScheduleRunId: "run" }))).resolves.toEqual({
+      scheduleId: schedule.id, title: "Возврат за наушники", userRequest: "Вернуть деньги за наушники; на бонусы — спросить",
+    });
+    await expect(wakeupAssignment(session({}))).resolves.toBeNull();
   });
 
   it("runs next at the time its turn set, and the rhythm then counts from that time", async () => {

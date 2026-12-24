@@ -170,7 +170,11 @@ export function repositories() {
     conversationWakeups: {
       listPlanned: vi.fn().mockResolvedValue([]),
     },
+    reminderOffers: {
+      load: vi.fn().mockResolvedValue(null),
+    },
     timeline: {
+      findEntry: vi.fn().mockResolvedValue(null),
       recordInbound: vi.fn().mockResolvedValue({
         entryId: "00000000-0000-4000-8000-000000000011",
         replyTargetUnavailable: false,

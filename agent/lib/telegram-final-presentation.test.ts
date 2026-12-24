@@ -51,6 +51,10 @@ describe("Telegram final presentation", () => {
     ]);
   });
 
+  it.each(["[по тарифам](https://metro.example/t)", "[по ст. 5 [ред. 2026]](https://law.example/5)", "[курс](https://cbr.example \"Курсы\")"])("sends a plain answer with a source on its words as a link: %s (#635)", (link) => {
+    expect(formatTelegramFinalPresentation(`Поездка стоит 74 ₽, ${link}.`)).toMatchObject([{ format: "rich" }]);
+  });
+
   it("recognizes a GFM table without outer pipes", () => {
     const markdown = "Параметр | Значение\n--- | ---\nрежим | plain";
 

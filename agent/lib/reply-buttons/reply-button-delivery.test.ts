@@ -13,6 +13,8 @@
  *   its set records those delivered words: the later edit that removes the buttons rewrites them,
  *   not a text naming files the message does not have (#476).
  * - A reminder's buttons ride on a rich message that keeps its text literal.
+ * - An offered reminder (#636) goes out with its date and the person's zone; when it cannot, the answer goes out
+ *   without it and keeps its links, and nothing waits for a press.
  * - Link and copy buttons need no addressee and no set: alone they go out in any chat, and beside
  *   answers that cannot go out they go out by themselves.
  */
@@ -34,6 +36,9 @@ const repository = vi.hoisted(() => ({
   stageForTurn: vi.fn(),
 }));
 vi.mock("./reply-button-repository.js", () => ({ replyButtonRepository: repository }));
+
+const { timezoneOf } = vi.hoisted(() => ({ timezoneOf: vi.fn() }));
+vi.mock("../reminder-offers/reminder-offer-context.js", () => ({ reminderOfferContextRepository: { timezoneOf } }));
 
 const { reminderReplyButtons, reportUndeliveredReplyButtons, turnReplyButtons } = await import("./reply-button-delivery.js");
 
@@ -69,6 +74,48 @@ describe("reply buttons on a turn's final answer", () => {
   beforeEach(() => {
     for (const fn of Object.values(repository)) fn.mockReset();
     vi.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+
+  describe("an offered reminder", () => {
+    const REMIND = { remind: { about: "Продлить полис", at: "2099-12-28T10:00" }, text: "⏰ Напомнить" };
+    const OFFERING = { ...ATTRIBUTES, reminderOffersShown: "true" };
+    beforeEach(() => {
+      timezoneOf.mockReset().mockResolvedValue("Europe/Moscow");
+      vi.spyOn(console, "info").mockImplementation(() => undefined);
+      repository.stageForTurn.mockImplementation(async (input: { buttons: unknown }) => ({ ...SET, buttons: input.buttons }));
+    });
+
+    it("goes out dated for the person it is offered to", async () => {
+      const post = vi.fn().mockResolvedValue(SENT);
+      await turnReplyButtons({ ...TURN, attributes: OFFERING, found: { error: null, rows: [[REMIND]] } })!.sendLast(CHUNK, post);
+      expect(timezoneOf).toHaveBeenCalledWith("101");
+      expect(repository.stageForTurn).toHaveBeenCalledWith(expect.objectContaining({
+        buttons: [[{ remind: { ...REMIND.remind, timezone: "Europe/Moscow" }, text: "⏰ Напомнить 28 декабря 2099 в 10:00" }]],
+      }));
+      expect(post).toHaveBeenCalledWith(expect.stringContaining(`data="rb:${TOKEN}:0">⏰ Напомнить 28 декабря 2099 в 10:00</tg-button>`));
+    });
+
+    it("is left out without a zone: the answer goes as it is, its link stays, and nothing is staged", async () => {
+      timezoneOf.mockResolvedValue(null);
+      const post = vi.fn().mockResolvedValue(SENT);
+      await turnReplyButtons({ ...TURN, attributes: OFFERING, found: { error: null, rows: [[REMIND]] } })!.sendLast(CHUNK, post);
+      expect(post).toHaveBeenLastCalledWith(CHUNK.text);
+      await turnReplyButtons({ ...TURN, attributes: OFFERING, found: { error: null, rows: [[REMIND], [LINK]] } })!.sendLast(CHUNK, post);
+      expect(post).toHaveBeenLastCalledWith(`${CHUNK.text}\n\n<tg-button-row><tg-button type="url" url="https://example.com/menu">🌐 Меню</tg-button></tg-button-row>`);
+      expect(repository.stageForTurn).not.toHaveBeenCalled();
+    });
+
+    it("is left out in a turn that was not told what had been offered, such as a wake-up", async () => {
+      const post = vi.fn().mockResolvedValue(SENT);
+      await turnReplyButtons({ ...TURN, found: { error: null, rows: [[REMIND]] } })!.sendLast(CHUNK, post);
+      expect(post).toHaveBeenLastCalledWith(CHUNK.text);
+      expect(repository.stageForTurn).not.toHaveBeenCalled();
+    });
+
+    it("leaves the question its answers when both were written", async () => {
+      await turnReplyButtons({ ...TURN, attributes: OFFERING, found: { error: null, rows: [...ROWS, [REMIND]] } })!.sendLast(CHUNK, vi.fn().mockResolvedValue(SENT));
+      expect(repository.stageForTurn).toHaveBeenCalledWith(expect.objectContaining({ buttons: ROWS }));
+    });
   });
 
   it("records the last message, writes the buttons into it and activates them under it", async () => {

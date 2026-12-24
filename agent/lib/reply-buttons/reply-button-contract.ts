@@ -4,8 +4,10 @@
  *
  * Exports:
  * - `ReplyButton`, `ReplyButtonRows`, `ReplyButtonColor`: one stored set, row by row. A button is an
- *   answer, a link (`url`), a copy button (`copyText`) or a scenario's "read" button
- *   (`skipScheduleId`, #480).
+ *   answer, a link (`url`), a copy button (`copyText`), a scenario's "read" button
+ *   (`skipScheduleId`, #480) or an offered reminder (`remind`, #636, `reminder-offers/`).
+ * - `STAYING_BUTTONS_JSON_PATH`: the buttons a person's next message leaves on screen, as a JSON path
+ *   over a stored set.
  * - `skipScheduleIdOf`, `skipScheduleIds`, `validateSkipScheduleId`: the scenario a "read" button
  *   skips for the day; the backend presses it, never the model.
  * - `skippedReplyCaption`, `SKIP_REFUSED_CAPTIONS`: the line a "read" button leaves after its press.
@@ -62,10 +64,25 @@ const CALLBACK_PATTERN = /^rb:([A-Za-z0-9_-]{22}):([0-9])$/u;
 export const REPLY_BUTTON_STYLES = { blue: "primary", green: "success", red: "danger" } as const;
 export type ReplyButtonColor = keyof typeof REPLY_BUTTON_STYLES;
 
+/** A reminder one tap sets (#636). */
+export interface ReminderOffer {
+  /** The reminder's text, as it will be read when it comes. */
+  readonly about: string;
+  /** The person's clock time, `YYYY-MM-DDTHH:MM`. */
+  readonly at: string;
+  /** The person's zone when the button went out; absent while it is only written. */
+  readonly timezone?: string;
+}
+
+/** A "read" button waits for the day's tasks to be read, an offered reminder for its tap. */
+export const STAYING_BUTTONS_JSON_PATH = "$[*][*] ? (exists(@.skipScheduleId) || exists(@.remind))";
+
 export interface ReplyButton {
   readonly color?: ReplyButtonColor;
   /** A copy button: what goes to the clipboard. */
   readonly copyText?: string;
+  /** An offered reminder: its press reaches the model as a request to set it, whatever was said since. */
+  readonly remind?: ReminderOffer;
   /**
    * A "read" button: its press skips the rest of today's runs of this scenario and goes no further,
    * so it needs an addressee and a stored set like an answer, but never reaches the model.

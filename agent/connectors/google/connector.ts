@@ -27,7 +27,7 @@ export const GOOGLE_DECLARATION = defineConnector({
     volumes: ["google-workspace-credentials"],
   },
   name: "google",
-  noticeKinds: ["calendar_mirror_notice"],
+  noticeKinds: ["calendar_mirror_notice", "wakeup_recipient_notice"],
   promptLines: { family_group: PROMPT_LINE, guest: PROMPT_LINE, member: PROMPT_LINE, owner: PROMPT_LINE },
   routePaths: [{ method: "GET", path: "/v1/google-oauth/callback" }],
   secretPatterns: [],

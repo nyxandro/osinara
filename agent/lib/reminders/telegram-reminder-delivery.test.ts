@@ -123,6 +123,18 @@ describe("deliverTelegramReminder", () => {
     });
   });
 
+  it("sends a reminder with several links without the card of the first one (#635)", async () => {
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "telegram-bot-secret");
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ ok: true, result: { chat: { id: -1001, type: "supergroup" }, message_id: 55 } })));
+    vi.stubGlobal("fetch", fetchMock);
+    const bodyOf = async (content: string) => {
+      await deliverTelegramReminder({ ...delayedJob, content, delayed: false });
+      return JSON.parse(String((fetchMock.mock.calls.at(-1)![1] as RequestInit).body)) as unknown;
+    };
+    expect(await bodyOf("Оплатить: https://a.example, сверить: https://b.example")).toMatchObject({ link_preview_options: { is_disabled: true } });
+    expect(await bodyOf("Оплатить: https://a.example")).not.toHaveProperty("link_preview_options");
+  });
+
   it("sends a reminder with buttons as a rich message and activates them under it", async () => {
     vi.stubEnv("TELEGRAM_BOT_TOKEN", "telegram-bot-secret");
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({

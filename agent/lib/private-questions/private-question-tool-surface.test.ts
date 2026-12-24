@@ -74,6 +74,8 @@ describe("privateQuestionToolSurface", () => {
   it("never sets a reminder that would wait for a timezone and ask for it in a private chat", async () => {
     const execute = vi.fn(async () => ({ id: "r-1" }));
     const surface = privateQuestionToolSurface({ manage_reminder: tool("manage_reminder", execute) });
+    // The shared description offers the clock time first: here the tool must say that it is refused.
+    expect(surface.manage_reminder!.description).toContain("localFirstRun is refused here");
     await expect(surface.manage_reminder!.execute({ action: "create", localFirstRun: "2026-11-07T15:00", scope: "family" }, context("family_private")))
       .rejects.toMatchObject({ code: "AGENT_PRIVATE_REMINDER_EXACT_TIME_REQUIRED" });
     expect(execute).not.toHaveBeenCalled();

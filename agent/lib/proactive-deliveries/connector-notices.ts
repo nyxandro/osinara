@@ -7,6 +7,7 @@
  * - `connectorNotices`: the same over Telegram and PostgreSQL.
  * - `noticeRecipients`: who hears about a workspace — its owner in the private chat for a personal one,
  *   every family group for a family one, each with the person who may press its button.
+ * - `noticeTexts`: what was already said about one source.
  * - `deliverPrivateMessage`: one protected message to a private chat, outside the model's context.
  *
  * Each delivered message is recorded as a proactive delivery, so the model sees it in the chat's history and
@@ -49,6 +50,8 @@ export interface ConnectorNotice {
   readonly scope: "family" | "personal";
   readonly sourceId: string;
   readonly recipients: readonly NoticeRecipient[];
+  /** The topic of a family group the words belong to; absent for the group's common chat. */
+  readonly messageThreadId?: string | null;
   /** One button under the words, pressed by the recipient's addressee. */
   readonly button?: string;
   readonly now: Date;
@@ -113,13 +116,17 @@ async function stageButton(
 }
 
 async function deliverOne(dependencies: ConnectorNoticeDependencies, notice: ConnectorNotice, recipient: NoticeRecipient): Promise<string> {
-  const plain = async () => await dependencies.send("sendMessage", { chat_id: recipient.chatId, text: notice.text });
+  const target = {
+    chat_id: recipient.chatId,
+    ...(notice.messageThreadId == null ? {} : { message_thread_id: Number(notice.messageThreadId) }),
+  };
+  const plain = async () => await dependencies.send("sendMessage", { ...target, text: notice.text });
   const staged = notice.button === undefined ? null : await stageButton(dependencies, notice, recipient, notice.button);
   let answer: TelegramAnswer;
   if (staged === null) {
     answer = await plain();
   } else {
-    const rich = telegramRichMessageRequest({ chat_id: recipient.chatId }, staged.markdown, []);
+    const rich = telegramRichMessageRequest(target, staged.markdown, []);
     answer = await dependencies.send("sendRichMessage", (rich as { body: JsonObject }).body);
     if (!answer.ok) {
       // A refusal delivered nothing: the prepared button goes away, and words Telegram cannot take with it go alone.
@@ -148,7 +155,7 @@ export function createConnectorNotices(dependencies: ConnectorNoticeDependencies
             deliveredAt: notice.now,
             familyId: notice.familyId,
             groupId: recipient.groupId,
-            messageThreadId: null,
+            messageThreadId: notice.messageThreadId ?? null,
             ownerUserId: recipient.ownerUserId,
             scheduledFor: notice.now,
             scope: notice.scope,
@@ -201,6 +208,15 @@ export const connectorNotices = createConnectorNotices({
     return await callTelegramApi({ body, botToken: botToken(), fetch: fetchWithTimeout(), method });
   },
 });
+
+/** The words of every notice of this kind delivered about one source, so that a matter is not told of twice. */
+export async function noticeTexts(kind: ProactiveDeliverySourceKind, sourceId: string): Promise<string[]> {
+  const result = await database().query<{ content_text: string }>(
+    "SELECT content_text FROM proactive_deliveries WHERE source_kind = $1 AND source_id = $2 ORDER BY id",
+    [kind, sourceId],
+  );
+  return result.rows.map((row) => row.content_text);
+}
 
 export async function noticeRecipients(
   workspace: { readonly familyId: string; readonly ownerUserId: string | null; readonly scope: "family" | "personal" },

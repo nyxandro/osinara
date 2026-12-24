@@ -129,6 +129,19 @@ describe("sendTelegramMessage", () => {
     expect(posted).toMatchObject({ chatId: "-1001", id: "42" });
   });
 
+  it("sends a message with several links without the card of the first one (#635)", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ ok: true, result: { chat: { id: 1 }, message_id: 42 } })));
+    const bodyOf = async (body: Parameters<typeof sendTelegramMessage>[0]["body"]) => {
+      await sendTelegramMessage({ body, chatId: 1, credentials: { botToken: "bot-token" }, fetch: fetchMock });
+      return JSON.parse(String(fetchMock.mock.calls.at(-1)![1].body)) as unknown;
+    };
+    expect(await bodyOf({ text: "https://a.example и https://b.example" })).toMatchObject({ link_preview_options: { is_disabled: true } });
+    expect(await bodyOf({ text: "https://a.example" })).not.toHaveProperty("link_preview_options");
+    // What the caller asks for stands.
+    expect(await bodyOf({ link_preview_options: { url: "https://a.example" }, text: "https://a.example и https://b.example" }))
+      .toMatchObject({ link_preview_options: { url: "https://a.example" } });
+  });
+
   it("extracts recognized chat types from Telegram's response", async () => {
     for (const chatType of ["channel", "group", "private", "supergroup"] as const) {
       const fetchMock = vi.fn().mockResolvedValue(

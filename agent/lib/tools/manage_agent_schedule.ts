@@ -37,6 +37,7 @@ import { scheduleCheckRepository } from "../agent-schedules/agent-schedule-check
 import { runScheduleCheckIn } from "../agent-schedules/agent-schedule-check-runner.js";
 import { withCallExamples, type CallExamples } from "../tool-call-examples.js";
 import { requireOnlyFields as requireKnownFields } from "../tool-input-validation.js";
+import { requireScheduleChangeAllowed } from "../unattended-change.js";
 import { escapeUntrustedContextJson } from "../untrusted-context-json.js";
 import { AGENT_SCHEDULE_PAUSE_NOTE, agentScheduleMaxRunsField, requireAgentScheduleMaxRuns } from "../agent-schedules/agent-schedule-limits.js";
 
@@ -453,6 +454,10 @@ export default withCallExamples(defineTool({
     const parsed = requireManageAgentScheduleInput(input);
     const authorization = requireAgentScheduleAuthorization(ctx);
     if (parsed.action === "list") return await agentScheduleRepository.list(authorization, parsed.page);
+    requireScheduleChangeAllowed(ctx.session, {
+      action: parsed.action,
+      ...("id" in parsed ? { id: parsed.id } : {}),
+    });
     if (parsed.action === "create") {
       // Settings are refused before the script runs, so an invalid monitor never executes anything.
       resolveCreatedScheduleCheck(parsed.values, new Date());

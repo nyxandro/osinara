@@ -157,6 +157,21 @@ describe("parseTelegramUpdate", () => {
     expect(update?.kind === "message" ? update.message.attachments : null).toEqual([]);
   });
 
+  it("does not take the opening of a forum topic for a message someone replied to", () => {
+    // Telegram puts it into every ordinary message of a topic.
+    const inTopic = (target: object) => parseTelegramUpdate({
+      message: {
+        chat: { id: -1001, title: "Форум", type: "supergroup" }, date: 2, from: { first_name: "Анна", id: 101, is_bot: false }, is_topic_message: true, message_id: 9,
+        message_thread_id: 7, reply_to_message: { chat: { id: -1001, title: "Форум", type: "supergroup" }, date: 1, message_thread_id: 7, ...target }, text: "Привет",
+      },
+      update_id: 3,
+    });
+    const opening = inTopic({ forum_topic_created: { icon_color: 1, name: "Задачи" }, message_id: 7 });
+    expect(opening).toMatchObject({ kind: "message", message: { messageThreadId: 7, text: "Привет" } });
+    expect(opening?.kind === "message" ? opening.message.replyToMessage : null).toBeUndefined();
+    expect(inTopic({ message_id: 8, text: "Кто идёт?" })).toMatchObject({ message: { replyToMessage: { messageId: "8" } } });
+  });
+
   it("returns null for unsupported or incomplete updates", () => {
     expect(parseTelegramUpdate({ edited_message: {} })).toBeNull();
     expect(parseTelegramUpdate({ message: { message_id: 1 } })).toBeNull();

@@ -56,7 +56,9 @@ import manageAgentSchedule from "../tools/manage_agent_schedule.js";
 import { AGENT_SCHEDULE_LIST_DEFAULT_LIMIT } from "./agent-schedule-config.js";
 import { AGENT_SCHEDULE_LIST_VIEW } from "./agent-schedule-list-action.js";
 
-const context = { callId: "call-1" } as ToolContext;
+// An ordinary turn of a person: a turn without one changes no schedule (`unattended-change.test.ts`).
+const session = { auth: { current: null, initiator: null }, id: "session-1", turn: { id: "turn-1", sequence: 1 } };
+const context = { callId: "call-1", session } as unknown as ToolContext;
 const scheduleId = "00000000-0000-4000-8000-000000000001";
 const validDailyCreatePayload = {
   action: "create",
@@ -304,7 +306,7 @@ describe("manage_agent_schedule monitors", () => {
 
   function withSandbox(result: { exitCode: number; stderr: string; stdout: string }) {
     const run = vi.fn().mockResolvedValue(result);
-    return { context: { callId: "call-1", getSandbox: async () => ({ run }) } as unknown as ToolContext, run };
+    return { context: { callId: "call-1", getSandbox: async () => ({ run }), session } as unknown as ToolContext, run };
   }
 
   beforeEach(() => {

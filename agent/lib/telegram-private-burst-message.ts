@@ -12,6 +12,8 @@
  * - Only plain messages join. A voice note needs its own transcription, an album is already one
  *   message, a command acts alone, a reply to the bot may answer a pending confirmation, and a
  *   message a running turn already saw carries its own notice. Each of them stays a turn of its own.
+ * - A burst has one reply target, the head's, so a follower that answers a message does not join:
+ *   what it answers would be lost (#634).
  * - The followers stop at the first message that cannot join, so the chat's order is kept.
  */
 import {
@@ -69,7 +71,7 @@ export function selectTelegramBurstMembers(
   for (const follower of followers) {
     if (members.length + 1 >= limits.maxMessages) break;
     const message = burstMessage(follower);
-    if (!message) break;
+    if (!message || message.replyToMessage !== undefined) break;
     const nextTexts = [...texts, partText(message)];
     const nextAttachments = attachments + message.attachments.length;
     // Measured as the model receives it: escaped markup can take several times its raw length.
