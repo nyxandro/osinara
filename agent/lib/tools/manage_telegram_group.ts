@@ -14,8 +14,8 @@ import { defineTool } from "../../runtime/tool.js";
 import { z } from "zod";
 import { syncPrivateQuestionCommands } from "../private-questions/private-question-commands.js";
 
-import { isRestrictedChildTurn } from "../restricted-child-turn.js";
-import { isScheduledSession } from "../agent-schedules/scheduled-session.js";
+import { turnPresence } from "../turn-presence.js";
+import { requirePersonTurn } from "../unattended-change.js";
 import { AppError, isAppError } from "../app-error.js";
 import { requirePrivateTelegramOwner } from "../family-context.js";
 import type { RegisteredGroupType } from "../family-access.js";
@@ -264,11 +264,11 @@ export function requireManageTelegramGroupInput(input: unknown) {
 }
 
 // Disconnecting, reconnecting and deleting a group happen only at the owner's own request in their
-// private conversation: never from a schedule or a delegated task, which read untrusted pages (#465).
+// private conversation: never from a schedule, a wake-up or a delegated task, which read untrusted text (#465, #637).
 const CONNECTION_CHANGES: ReadonlySet<string> = new Set(["disconnect", "reconnect", "remove"]);
 
-function inOwnersConversation(ctx: Parameters<typeof isScheduledSession>[0] & { session: { parent?: unknown } }): boolean {
-  return !isRestrictedChildTurn(ctx.session) && !isScheduledSession(ctx);
+function inOwnersConversation(ctx: { session: Parameters<typeof turnPresence>[0] }): boolean {
+  return turnPresence(ctx.session) === "live";
 }
 
 function connectionChangeOutsideConversation(): AppError {
@@ -428,12 +428,11 @@ export default withCallExamples(defineTool({
       };
     }
     if (parsed.action === "update_skills") {
-      // Without a button only the owner's own conversation may change what outsiders get: a schedule
-      // or a delegated task (which reads untrusted pages) never does.
-      if (isRestrictedChildTurn(ctx.session) || isScheduledSession(ctx)) {
-        throw new AppError("AGENT_GROUP_SKILLS_CONVERSATION_REQUIRED",
-          "Скиллы группы владелец меняет сам в личном разговоре с агентом, а не расписание или вспомогательная задача");
-      }
+      // Without a button only the owner's own conversation may change what outsiders get.
+      requirePersonTurn(ctx.session, {
+        code: "AGENT_GROUP_SKILLS_CONVERSATION_REQUIRED",
+        message: "Скиллы группы владелец меняет сам в личном разговоре с агентом, а не расписание или вспомогательная задача",
+      });
       const { skillAllowlist, telegramChatId } = parsed;
       const result = await telegramGroupAdministrationRepository.updateSkills({
         familyId: owner.familyId,

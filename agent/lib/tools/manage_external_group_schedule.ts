@@ -27,6 +27,7 @@ import { AppError } from "../app-error.js";
 import { AGENT_SCHEDULE_PAUSE_NOTE, agentScheduleMaxRunsField } from "../agent-schedules/agent-schedule-limits.js";
 import { requirePrivateTelegramOwner } from "../family-context.js";
 import { withCallExamples, type CallExamples } from "../tool-call-examples.js";
+import { requirePersonTurn } from "../unattended-change.js";
 
 const ACTIONS = ["create", "delete", "pause", "resume", "run_now", "status", "update"] as const;
 const ISO_OFFSET_PATTERN = /(?:Z|[+-]\d{2}:\d{2})$/u;
@@ -337,6 +338,10 @@ export default withCallExamples(defineTool({
         telegramChatId: parsed.telegramChatId,
       });
     }
+    requirePersonTurn(ctx.session, {
+      code: "AGENT_GROUP_SCHEDULE_CHANGE_NEEDS_PERSON",
+      message: "Расписания групп меняются только по просьбе владельца в личном чате. Сообщите владельцу, что нужно поменять",
+    });
     if (parsed.action === "create") {
       const { action: _action, ...values } = parsed;
       return await externalAgentScheduleRepository.create(authorization, {

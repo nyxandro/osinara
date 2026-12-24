@@ -48,7 +48,7 @@ const caller = {
   principalType: "user" as const,
 };
 const context = {
-  session: { auth: { current: caller, initiator: caller }, id: "session-1" },
+  session: { auth: { current: caller, initiator: caller }, id: "session-1", turn: { id: "turn-1", sequence: 1 } },
 } as unknown as ToolContext;
 
 function approvalFor(input: Record<string, unknown>) {

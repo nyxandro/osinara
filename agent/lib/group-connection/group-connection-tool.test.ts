@@ -3,7 +3,7 @@
  *
  * Constructs covered:
  * - `disconnect` and `reconnect` reach the connection actions with the verified owner and their chat.
- * - Both ask the owner's button; a schedule or a delegated task gets neither them nor `remove`.
+ * - Both ask the owner's button; a schedule, a wake-up or a delegated task gets neither them nor `remove`.
  * - A malformed chat id is refused before anything changes.
  */
 import type { ToolContext } from "../../runtime/tool.js";
@@ -17,13 +17,14 @@ vi.mock("./group-connection-actions.js", () => ({ groupConnectionActions: { disc
 
 import manageTelegramGroup from "../tools/manage_telegram_group.js";
 
-function context(options: { parent?: boolean; scheduled?: boolean } = {}): ToolContext {
+function context(options: { parent?: boolean; scheduled?: boolean; wakeup?: boolean } = {}): ToolContext {
   const caller = {
     attributes: {
       familyId: "family-1",
       memoryScopes: ["personal", "family"],
       role: "owner",
       ...(options.scheduled ? { scheduledRunId: "7f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b" } : {}),
+      ...(options.wakeup ? { conversationScheduleRunId: "7f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c" } : {}),
       telegramChatId: "101",
       telegramChatType: "private",
     },
@@ -70,6 +71,7 @@ describe("manage_telegram_group disconnect and reconnect", () => {
 
   it.each([
     ["a schedule", { scheduled: true }],
+    ["a wake-up", { wakeup: true }],
     ["a delegated task", { parent: true }],
   ])("refuses %s to disconnect, reconnect or remove a group", async (_case, options) => {
     for (const action of ["disconnect", "reconnect", "remove"] as const) {
