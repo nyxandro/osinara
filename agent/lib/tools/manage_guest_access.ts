@@ -197,6 +197,6 @@ export default withCallExamples(defineTool({
       });
       await familyRepository.markInvitationDelivered(delivery);
     }
-    return { delivered: true, expiresAt: invitation.expiresAt };
+    return { deliveredTo: "the owner's private chat; the owner forwards the link to the person", expiresAt: invitation.expiresAt };
   },
 }), MANAGE_GUEST_ACCESS_CALL_EXAMPLES);

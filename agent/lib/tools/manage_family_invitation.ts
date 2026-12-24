@@ -154,6 +154,7 @@ export default withCallExamples(defineTool({
         operationKey: ctx.callId,
       });
     }
-    return { delivered: true, expiresAt: invitation.expiresAt };
+    // Said in words: the model took "delivered" for a link already with the invited person.
+    return { deliveredTo: "the owner's private chat; the owner forwards the link to the person", expiresAt: invitation.expiresAt };
   },
 }), MANAGE_FAMILY_INVITATION_CALL_EXAMPLES);

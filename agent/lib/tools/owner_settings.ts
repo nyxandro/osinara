@@ -62,8 +62,8 @@ const SECTION_TOOLS: Readonly<Record<OwnerSettingsSection, AnyToolDefinition>> =
 const SECTION_PURPOSES: Readonly<Record<OwnerSettingsSection, string>> = {
   groups: "Telegram groups of the family: status, permissions, skills, a new context, registration",
   group_schedules: "automations that post into an external group",
-  invitations: "family invitations and candidates waiting for confirmation",
-  members: "who is in the family; removing a member",
+  invitations: "family invitations, for a new person or to bring a removed one back, and candidates waiting for confirmation",
+  members: "who is in the family and who was removed from it; removing a member",
   guests: "guests outside the family: a guest link, their tools and skills, removing a guest",
   group_profiles: "facts of an external group in its participants' personal profiles",
   network: "network access of the sandbox to the owner's addresses",

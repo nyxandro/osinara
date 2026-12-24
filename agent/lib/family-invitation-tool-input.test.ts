@@ -154,7 +154,7 @@ describe("manage_family_invitation model input", () => {
 
     expect(approvalFor(input)).toBe("user-approval");
     await expect(manageFamilyInvitation.execute(input, context)).resolves.toMatchObject({
-      delivered: true,
+      deliveredTo: expect.stringContaining("owner's private chat"),
     });
     expect(createInvitation).toHaveBeenCalledWith("family-1", "owner-1", "call-1", "member");
     expect(approveInvitation).not.toHaveBeenCalled();

@@ -101,7 +101,7 @@ describe("manage_guest_access", () => {
     expect(family.createInvitation).toHaveBeenCalledWith("family-1", "owner-1", "call-1", "guest");
     expect(deliverFamilyInvitation).toHaveBeenCalledWith(expect.objectContaining({ audience: "guest", chatId: "101", code: "secret-guest-code" }));
     expect(JSON.stringify(result)).not.toContain("secret-guest-code");
-    expect(result).toEqual({ delivered: true, expiresAt: "2026-11-08T10:00:00.000Z" });
+    expect(result).toEqual({ deliveredTo: expect.stringContaining("owner's private chat"), expiresAt: "2026-11-08T10:00:00.000Z" });
   });
 
   it("refuses a tool the guest's chat cannot carry before any change", async () => {
