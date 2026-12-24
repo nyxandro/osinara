@@ -37,6 +37,7 @@ const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
           recurrence_kind text NOT NULL, recurrence_interval integer NOT NULL, recurrence_days_of_week smallint[],
           recurrence_anchor_at timestamptz NOT NULL, recurrence_anchor_local timestamp NOT NULL, occurrence_index integer NOT NULL,
           next_run_at timestamptz NOT NULL, max_runs integer, completed_runs integer NOT NULL,
+          created_at timestamptz NOT NULL DEFAULT '2026-12-10T07:00Z',
           check_command text, check_until timestamptz, check_failures integer NOT NULL DEFAULT 0, check_unavailable integer NOT NULL DEFAULT 0,
           last_checked_at timestamptz, last_check_error_code text,
           CONSTRAINT agent_schedule_once_limit_valid CHECK (recurrence_kind <> 'once' OR max_runs IS NULL OR max_runs = 1),
@@ -77,10 +78,10 @@ const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
       // The kind of the server's notice is the database's own and already there.
       await client.query(migration.slice(0, migration.indexOf("ALTER TYPE")));
 
-      expect((await client.query("SELECT schedule_id, kind, condition, interval_minutes, next_check_at, last_checked_at, position, trouble FROM agent_schedule_checks")).rows)
+      expect((await client.query("SELECT schedule_id, kind, condition, interval_minutes, next_check_at, last_checked_at, position, set_at, trouble FROM agent_schedule_checks")).rows)
         .toEqual([{
           condition: "echo готово", interval_minutes: 30, kind: "script", last_checked_at: new Date("2026-12-24T08:50Z"), next_check_at: new Date("2026-12-25T09:00Z"),
-          position: null, schedule_id: id(1), trouble: null,
+          position: null, schedule_id: id(1), set_at: new Date("2026-12-10T07:00Z"), trouble: null,
         }]);
       expect((await client.query(
         `SELECT id, recurrence_kind, recurrence_interval, next_run_at, recurrence_anchor_local::text AS anchor, occurrence_index, max_runs, completed_runs, status::text,

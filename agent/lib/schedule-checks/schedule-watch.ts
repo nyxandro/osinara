@@ -19,6 +19,8 @@ export interface ScheduleWatch {
   readonly lastCheckedAt: Date | null;
   readonly lastFoundAt: Date | null;
   readonly quietChecks: number;
+  /** Since when this very condition is looked for: what matched before that was shown when it was set. */
+  readonly since: Date;
   readonly trouble: Pick<ScheduleCheckTrouble, "errorCode" | "kind" | "since"> | null;
 }
 
@@ -31,6 +33,7 @@ export interface StoredScheduleCheck {
   readonly last_error_code: string | null;
   readonly last_found_at: string | null;
   readonly quiet_checks: number;
+  readonly set_at: string;
   readonly trouble: ScheduleCheckTrouble["kind"] | null;
   readonly trouble_since: string | null;
 }
@@ -38,7 +41,7 @@ export interface StoredScheduleCheck {
 /** `schedule` is the name the statement gives `agent_schedules`; the position stays behind, for it is the check's own. */
 export const SCHEDULE_CHECK_JSON = (schedule: string): string =>
   `(SELECT jsonb_build_object('kind', watched.kind, 'condition', watched.condition, 'interval_minutes', watched.interval_minutes,
-      'quiet_checks', watched.quiet_checks, 'last_checked_at', watched.last_checked_at, 'last_found_at', watched.last_found_at,
+      'quiet_checks', watched.quiet_checks, 'set_at', watched.set_at, 'last_checked_at', watched.last_checked_at, 'last_found_at', watched.last_found_at,
       'trouble', watched.trouble, 'trouble_since', watched.trouble_since, 'last_error_code', watched.last_error_code)
      FROM agent_schedule_checks AS watched WHERE watched.schedule_id = ${schedule}.id)`;
 
@@ -52,6 +55,7 @@ export function scheduleWatch(stored: StoredScheduleCheck | null): ScheduleWatch
     lastCheckedAt: date(stored.last_checked_at),
     lastFoundAt: date(stored.last_found_at),
     quietChecks: stored.quiet_checks,
+    since: new Date(stored.set_at),
     trouble: stored.trouble === null ? null : {
       errorCode: stored.last_error_code!, kind: stored.trouble, since: new Date(stored.trouble_since!),
     },
@@ -66,6 +70,7 @@ export interface DescribedScheduleWatch {
   readonly mail?: string;
   readonly notLookingSince?: { readonly errorCode: string; readonly reason: ScheduleCheckTrouble["kind"]; readonly sinceLocal: string };
   readonly script?: string;
+  readonly sinceLocal: string;
 }
 
 export function describeScheduleWatch(watch: ScheduleWatch, timezone: string): DescribedScheduleWatch {
@@ -76,6 +81,7 @@ export function describeScheduleWatch(watch: ScheduleWatch, timezone: string): D
     everyMinutes: watch.everyMinutes,
     lastCheckedLocal: local(watch.lastCheckedAt),
     lastFoundLocal: local(watch.lastFoundAt),
+    sinceLocal: local(watch.since)!,
     ...(watch.trouble === null ? {} : {
       notLookingSince: { errorCode: watch.trouble.errorCode, reason: watch.trouble.kind, sinceLocal: local(watch.trouble.since)! },
     }),

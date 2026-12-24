@@ -253,7 +253,7 @@ const FOUND: ScheduleCheckResult = { kind: "found", output: "new letters: 1\nid 
 
   it("takes the check away and leaves the plain schedule", async () => {
     const schedule = await create();
-    await expect(schedules.update(auth, schedule.id, { check: null, operationKey: "off" })).resolves.not.toHaveProperty("check");
+    await expect(schedules.update(auth, schedule.id, { check: null, operationKey: "off" })).resolves.toMatchObject({ check: null });
     expect(await due(inMinutes(60))).toEqual([]);
   });
 

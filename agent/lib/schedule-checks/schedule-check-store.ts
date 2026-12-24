@@ -37,11 +37,12 @@ export async function replaceScheduleCheck(
   );
   if (repaced.rowCount === 1) return;
   await client.query(
-    `INSERT INTO agent_schedule_checks (schedule_id, kind, condition, interval_minutes, next_check_at, position, last_checked_at)
-     VALUES ($1, $2, $3, $4, $5::timestamptz + make_interval(mins => $4), $6::jsonb, $5)
+    `INSERT INTO agent_schedule_checks (schedule_id, kind, condition, interval_minutes, next_check_at, position, last_checked_at, set_at)
+     VALUES ($1, $2, $3, $4, $5::timestamptz + make_interval(mins => $4), $6::jsonb, $5, $5)
      ON CONFLICT (schedule_id) DO UPDATE
        SET kind = EXCLUDED.kind, condition = EXCLUDED.condition, interval_minutes = EXCLUDED.interval_minutes,
            next_check_at = EXCLUDED.next_check_at, position = EXCLUDED.position, last_checked_at = EXCLUDED.last_checked_at,
+           set_at = EXCLUDED.set_at,
            revision = agent_schedule_checks.revision + 1, quiet_checks = 0, last_found_at = NULL, trouble = NULL,
            trouble_since = NULL, trouble_count = 0, trouble_told = false, last_error_code = NULL, retries = 0, updated_at = now()`,
     [scheduleId, spec.kind, spec.condition, spec.everyMinutes, firstLook.at, firstLook.position === null ? null : JSON.stringify(firstLook.position)],

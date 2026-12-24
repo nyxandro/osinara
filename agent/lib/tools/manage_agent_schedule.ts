@@ -64,6 +64,14 @@ export const MANAGE_AGENT_SCHEDULE_CALL_EXAMPLES: CallExamples = {
   delete: { action: "delete", id: "<id из списка action=list>" },
 };
 
+const NO_CHECK_NOTE =
+  "No check is set: the server looks for nothing, and you learn of a letter or an event only at your own runs. If this schedule waits for one, add `check` with action update now, before you tell the person it is being watched.";
+
+/** The model has promised to watch and left the check out: only a schedule that hardly runs, or waits in the chat, may mean that. */
+function maySitAndWait(schedule: { readonly executionContext: string; readonly recurrence: { readonly kind: string } }): boolean {
+  return schedule.executionContext === "conversation" || ["monthly", "yearly"].includes(schedule.recurrence.kind);
+}
+
 function changedFields(values: Readonly<Record<string, unknown>>): string[] {
   return Object.keys(values).filter((field) => field !== "id" && values[field] !== undefined);
 }
@@ -89,7 +97,7 @@ export default withCallExamples(defineTool({
       const schedule = await agentScheduleRepository.create(authorization, {
         ...values, ...(tried === null ? {} : { check: tried.check }), operationKey: ctx.callId,
       });
-      return { ...schedule, ...tried?.report };
+      return { ...schedule, ...tried?.report, ...(tried === null && maySitAndWait(values) ? { checkNote: NO_CHECK_NOTE } : {}) };
     }
     if (parsed.action === "update") {
       const { check, id, ...values } = parsed.values;

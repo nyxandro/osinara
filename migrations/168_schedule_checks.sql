@@ -6,6 +6,7 @@
 -- kind и condition — что проверяем: поисковый запрос к почте или Bash-скрипт.
 -- position — что уже показано агенту: у скрипта отпечаток последнего вывода, у почты виденные письма. Её содержимое знает
 -- только сама проверка. Новая отметка сначала лежит в запуске и переходит сюда, когда запуск закончился.
+-- set_at — с какого времени следим по этому условию: всё, что подходило раньше, агент уже видел.
 -- revision растёт при смене условия: проверка или запуск, начатые по старому условию, не портят отметку нового.
 -- trouble — почему проверка сейчас не смотрит: broken — ошибка в скрипте, access_lost — нет доступа к почте,
 -- unavailable — песочница или сервис не отвечают. trouble_told — агенту об этом уже сказано; снимает только успех.
@@ -16,6 +17,7 @@ CREATE TABLE agent_schedule_checks (
   condition text NOT NULL CHECK (char_length(condition) BETWEEN 1 AND 4000),
   interval_minutes integer NOT NULL CHECK (interval_minutes BETWEEN 5 AND 1440),
   revision integer NOT NULL DEFAULT 1 CHECK (revision > 0),
+  set_at timestamptz NOT NULL,
   next_check_at timestamptz NOT NULL,
   position jsonb,
   quiet_checks integer NOT NULL DEFAULT 0 CHECK (quiet_checks >= 0),
@@ -27,7 +29,6 @@ CREATE TABLE agent_schedule_checks (
   trouble_told boolean NOT NULL DEFAULT false,
   last_error_code text CHECK (char_length(last_error_code) BETWEEN 1 AND 100),
   retries integer NOT NULL DEFAULT 0 CHECK (retries >= 0),
-  created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT agent_schedule_checks_trouble_shape CHECK (
     (trouble IS NULL AND trouble_since IS NULL AND trouble_count = 0 AND NOT trouble_told AND last_error_code IS NULL)
@@ -37,8 +38,8 @@ CREATE TABLE agent_schedule_checks (
 CREATE INDEX agent_schedule_checks_due ON agent_schedule_checks (next_check_at);
 
 -- Прежний монитор: ритм его проверок переходит к проверке, а конец слежения становится собственным днём расписания.
-INSERT INTO agent_schedule_checks (schedule_id, kind, condition, interval_minutes, next_check_at, last_checked_at)
-SELECT id, 'script', check_command,
+INSERT INTO agent_schedule_checks (schedule_id, kind, condition, set_at, interval_minutes, next_check_at, last_checked_at)
+SELECT id, 'script', check_command, created_at,
        least(1440, recurrence_interval * CASE recurrence_kind WHEN 'minutely' THEN 1 WHEN 'hourly' THEN 60 ELSE 1440 END),
        least(next_run_at, check_until), last_checked_at
   FROM agent_schedules WHERE check_command IS NOT NULL;

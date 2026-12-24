@@ -69,7 +69,7 @@ function ownDayLines(watch: ScheduleWatch, input: ScheduleRunNotesInput): string
     "</event_check>",
     "- Nothing new was found: this is the schedule's own day. The server goes on checking without you. Do what the task has for this day, and look whether the watch can still catch the event: " +
       (watch.kind === "mail"
-        ? "search the mail yourself once, `in:spam` included, for a letter the search misses."
+        ? "search the mail yourself once, `in:spam` included, for a letter that came after sinceLocal and the search missed. A letter from before that was known when the watch was set, and one the watch found has been told: neither is news, so do not report it."
         : "whether the page, the file or the value the script reads is still there."),
   ];
 }

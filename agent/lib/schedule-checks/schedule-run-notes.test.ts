@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 import { scheduleRunNotes, type ScheduleRunNotesInput } from "./schedule-run-notes.js";
 
 const WATCH = {
-  condition: "from:shop.example", everyMinutes: 5, kind: "mail" as const, lastCheckedAt: new Date("2026-12-24T08:55:00Z"), lastFoundAt: null, quietChecks: 288, trouble: null,
+  condition: "from:shop.example", everyMinutes: 5, kind: "mail" as const, lastCheckedAt: new Date("2026-12-24T08:55:00Z"), lastFoundAt: null, quietChecks: 288, since: new Date("2026-12-01T06:00:00Z"), trouble: null,
 };
 const input = (overrides: Partial<ScheduleRunNotesInput> = {}): ScheduleRunNotesInput =>
   ({ executionContext: "isolated", found: null, idleReview: null, timezone: "Europe/Moscow", watch: null, ...overrides });
@@ -45,6 +45,7 @@ describe("scheduleRunNotes", () => {
     const own = text({ watch: { ...WATCH, trouble: { errorCode: "AGENT_GMAIL_UNAVAILABLE", kind: "unavailable", since: new Date("2026-12-24T08:00:00Z") } } });
     expect(own).toContain("\"checksWithoutFindInRow\":288");
     expect(own).toContain("\"sinceLocal\":\"2026-12-24 11:00:00 Europe/Moscow\"");
+    expect(own).toContain("\"sinceLocal\":\"2026-12-01 09:00:00 Europe/Moscow\"");
     expect(own).toContain("in:spam");
     expect(own).not.toContain("trigger");
   });

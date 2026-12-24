@@ -52,7 +52,6 @@ const TOP_LEVEL_FIELDS = [
 ] as const;
 
 export const manageAgentScheduleSchema = z.object({
-  check: scheduleCheckField.optional(),
   maxRuns: agentScheduleMaxRunsField.optional(),
   action: z.enum(TOOL_ACTIONS),
   ...AGENT_SCHEDULE_LIST_FIELDS,
@@ -61,6 +60,8 @@ export const manageAgentScheduleSchema = z.object({
   id: z.string().optional().describe("The id from the list; for every action except list and create."),
   nextRunAt: z.string().optional().describe("Only in update: the time of the next run with a UTC offset; the rhythm goes on from it. A wake-up sets its own next check with it, at least 5 minutes ahead."),
   recurrence: agentScheduleRecurrenceSchema.optional(),
+  // The model fills the fields in this order: at the head of the list it left the check out, starting with `action`.
+  check: scheduleCheckField.optional(),
   scenarioPrompt: z.string().max(AGENT_SCHEDULE_PROMPT_MAX_LENGTH).optional().describe("The task for the agent on every run. A run sends what a live answer in this chat sends, but saves no memory, changes no notes or skills and gets no answer back: the schedules skill lists what it cannot do and how a read button stops repeats."),
   scope: z.enum(SCOPES).optional().describe("Only in create."),
   timezone: z.string().max(AGENT_SCHEDULE_TIMEZONE_MAX_LENGTH).optional().describe("Only in create: IANA, for example Europe/Moscow."),

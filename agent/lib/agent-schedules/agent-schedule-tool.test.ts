@@ -306,6 +306,15 @@ describe("manage_agent_schedule checks", () => {
     expect(createSchedule).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ check: tried.check }));
   });
 
+  it("reminds of a check left out where the schedule may be waiting for something, and only there", async () => {
+    const waiting = { ...validDailyCreatePayload, executionContext: "conversation", maxRuns: 6 } as const;
+    await expect(manageAgentSchedule.execute(waiting, context)).resolves.toMatchObject({ checkNote: expect.stringContaining("No check is set") });
+    await expect(manageAgentSchedule.execute({ ...validDailyCreatePayload, recurrence: { interval: 1, kind: "monthly" } }, context))
+      .resolves.toHaveProperty("checkNote");
+    await expect(manageAgentSchedule.execute({ ...waiting, check }, context)).resolves.not.toHaveProperty("checkNote");
+    await expect(manageAgentSchedule.execute(validDailyCreatePayload, context)).resolves.not.toHaveProperty("checkNote");
+  });
+
   it("saves nothing when the check is refused", async () => {
     tryScheduleCheck.mockRejectedValue(new Error("refused"));
     await expect(manageAgentSchedule.execute({ ...validDailyCreatePayload, check }, context)).rejects.toThrow("refused");

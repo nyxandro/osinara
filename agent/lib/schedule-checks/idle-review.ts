@@ -57,6 +57,11 @@ export function idleReviewMustTell(silence: Pick<ScheduleSilence, "reviews">, ha
 
 export const NO_SILENCE: ScheduleSilence = { lastReviewAt: null, reviews: 0, runsAtLastReview: 0, silentRuns: 0, silentSince: null };
 
+function isDaytime(now: Date, timezone: string): boolean {
+  const { hour } = localParts(instantToLocal(now, timezone));
+  return hour >= REVIEW_HOURS.from && hour < REVIEW_HOURS.until;
+}
+
 /** `foundByCheck`: on such a run only too many useless finds raise the question; time belongs to the own day. */
 export function idleReviewDue(
   silence: ScheduleSilence,
@@ -68,11 +73,12 @@ export function idleReviewDue(
   const factor = 2 ** Math.min(silence.reviews, DOUBLINGS_MAX);
   const runs = silence.silentRuns - silence.runsAtLastReview;
   const quietDays = (now.getTime() - (silence.lastReviewAt ?? silence.silentSince).getTime()) / DAY;
-  const { hour } = localParts(instantToLocal(now, schedule.timezone));
-  const daytime = hour >= REVIEW_HOURS.from && hour < REVIEW_HOURS.until;
+  const due = (waited: { readonly bursts: number; readonly days: number }) =>
+    (!schedule.foundByCheck && runs >= limits.runs && quietDays >= Math.min(limits.days * factor, DAYS_MAX) + waited.days) ||
+    runs >= limits.burst * factor * waited.bursts;
+  if (!due({ bursts: 1, days: 0 })) return null;
   // At night the question waits: a day longer, or as many runs again, which only a schedule of nights ever reaches.
-  const long = !schedule.foundByCheck && runs >= limits.runs && quietDays >= Math.min(limits.days * factor, DAYS_MAX) + (daytime ? 0 : 1);
-  if (!long && runs < limits.burst * factor * (daytime ? 1 : 2)) return null;
+  if (!isDaytime(now, schedule.timezone) && !due({ bursts: 2, days: 1 })) return null;
   return { mustTellPerson: idleReviewMustTell(silence, schedule.hasCheck), silentRuns: silence.silentRuns, since: silence.silentSince };
 }
 

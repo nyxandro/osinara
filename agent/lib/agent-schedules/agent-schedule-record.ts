@@ -61,8 +61,8 @@ export interface AgentScheduleRow {
 }
 
 export interface AgentScheduleRecord {
-  /** What the server checks without the model; absent on a plain schedule. */
-  check?: DescribedScheduleWatch;
+  /** What the server checks without the model. Said even when nothing is: the model may have meant to set a check and not done so. */
+  check: DescribedScheduleWatch | null;
   completedRuns: number;
   executionContext: AgentScheduleExecutionContext;
   maxRuns: number | null;
@@ -125,7 +125,7 @@ export function rowToAgentSchedule(row: AgentScheduleRow): AgentScheduleRecord {
     ? null
     : { pressedAt: row.skipped_at.toISOString(), until: row.skipped_until.toISOString() };
   return {
-    ...(watch === null ? {} : { check: describeScheduleWatch(watch, row.timezone) }),
+    check: watch === null ? null : describeScheduleWatch(watch, row.timezone),
     completedRuns: row.completed_runs,
     executionContext: row.execution_context,
     maxRuns: row.max_runs,

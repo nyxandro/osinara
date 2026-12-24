@@ -178,7 +178,7 @@ describe("formatPlannedWakeupsContext", () => {
       pauseRequested: false, scheduleId: "s3", status: "active", timezone: "Europe/Moscow", title: "Запись к врачу",
       watch: {
         condition: "from:clinic.example", everyMinutes: 5, kind: "mail", lastCheckedAt: new Date("2026-09-25T09:50:00Z"), lastFoundAt: null,
-        quietChecks: 40, trouble: { errorCode: "AGENT_MAIL_ACCESS_LOST", kind: "access_lost", since: new Date("2026-09-25T09:55:00Z") },
+        quietChecks: 40, since: new Date("2026-09-20T06:00:00Z"), trouble: { errorCode: "AGENT_MAIL_ACCESS_LOST", kind: "access_lost", since: new Date("2026-09-25T09:55:00Z") },
       },
     }]);
 
@@ -188,6 +188,7 @@ describe("formatPlannedWakeupsContext", () => {
       lastCheckedLocal: "2026-09-25 12:50:00 Europe/Moscow",
       lastFoundLocal: null,
       mail: "from:clinic.example",
+      sinceLocal: "2026-09-20 09:00:00 Europe/Moscow",
       notLookingSince: { errorCode: "AGENT_MAIL_ACCESS_LOST", reason: "access_lost", sinceLocal: "2026-09-25 12:55:00 Europe/Moscow" },
     });
   });
