@@ -224,14 +224,44 @@ const FOUND: ScheduleCheckResult = { kind: "found", output: "new letters: 1\nid 
 
     // Not due by its own pace, yet looked at once more.
     expect((await look({ kind: "quiet", position: { seen: ["own"] } })).start).toBe("none");
-    await expect(ownDayRuns()).resolves.toMatchObject([{ found: null, id: schedule.id, ownDay: true }]);
+    await expect(ownDayRuns()).resolves.toMatchObject([{ found: null, id: schedule.id, ownDay: { laterDayKept: false } }]);
 
     await database().query("UPDATE agent_schedules SET status = 'active', lease_token = NULL, lease_expires_at = NULL");
     await database().query("DELETE FROM agent_schedule_runs");
     await ownDayComes(schedule.id);
     await due();
     await expect(ownDayRuns(inMinutes(5))).resolves.toEqual([]);
+    // Taken again by its own pace meanwhile, the look does not put the day off once more.
+    await due(inMinutes(6));
     await expect(ownDayRuns(inMinutes(11))).resolves.toHaveLength(1);
+  });
+
+  it("looks before an own day that is long past, as after a pause or a stop of the application", async () => {
+    const schedule = await create({ recurrence: { kind: "once" } });
+    await look({ kind: "quiet", position: { seen: [] } });
+    await schedules.update(auth, schedule.id, { enabled: false, operationKey: "off" });
+    await database().query("UPDATE agent_schedules SET next_run_at = now() + interval '1 minute'");
+    await schedules.update(auth, schedule.id, { enabled: true, operationKey: "on" });
+    const later = inMinutes(7 * 24 * 60);
+    await expect(ownDayRuns(later)).resolves.toEqual([]);
+
+    expect((await look(FOUND, later)).start).toBe(executionContext === "isolated" ? "isolated" : "queued");
+    await finish("silent");
+    expect(await state(schedule.id)).toMatchObject({ position: { seen: ["reply"] }, status: "completed" });
+  });
+
+  it("looks again before the own day whose run a crash cut, instead of losing what it had found", async () => {
+    if (executionContext === "conversation") return;
+    const schedule = await create({ recurrence: { kind: "once" } });
+    await ownDayComes(schedule.id);
+    const [check] = await due();
+    expect((await checks.startRun(check!, decideScheduleCheck(check!.state, FOUND, new Date()), new Date())).kind).toBe("isolated");
+
+    // The lease ran out: the find is not replaced by a run that says nothing came.
+    await expect(ownDayRuns(inMinutes(11))).resolves.toEqual([]);
+    expect((await look(FOUND, inMinutes(12))).start).toBe("isolated");
+    await finish("silent");
+    expect(await state(schedule.id)).toMatchObject({ position: { seen: ["reply"] }, status: "completed" });
   });
 
   it.each([[{ kind: "once" }, "completed"], [{ interval: 1, kind: "monthly" }, "active"]] as [AgentScheduleRecurrence, string][])(
@@ -338,6 +368,8 @@ const FOUND: ScheduleCheckResult = { kind: "found", output: "new letters: 1\nid 
     for (let n = 0; n < times; n += 1) await schedules.runNow(auth, schedule.id, `now-${n}`);
     if (hasCheck) await look({ kind: "quiet", position: { seen: [] } }, inMinutes(1));
     const [job] = await ownDayRuns(inMinutes(1));
+    // The watch does not end with a run that was only asked for: its day is still ahead.
+    expect(job!.ownDay).toMatchObject({ laterDayKept: true });
     await start(job!);
     await finish("silent");
 
@@ -350,6 +382,18 @@ const FOUND: ScheduleCheckResult = { kind: "found", output: "new letters: 1\nid 
     await schedules.runNow(auth, schedule.id, "now");
     await schedules.update(auth, schedule.id, { enabled: false, operationKey: "off" });
     await expect(schedules.update(auth, schedule.id, { enabled: true, operationKey: "on" })).resolves.toMatchObject({ nextRunAt: firstRunAt.toISOString() });
+
+    // Turning on what is on already leaves the run that was asked for.
+    await schedules.runNow(auth, schedule.id, "now-2");
+    await schedules.update(auth, schedule.id, { enabled: true, operationKey: "on-2" });
+    await expect(ownDayRuns(inMinutes(1))).resolves.toHaveLength(1);
+    await database().query("DELETE FROM agent_schedule_runs");
+    await database().query("UPDATE agent_schedules SET status = 'failed', lease_token = NULL, lease_expires_at = NULL, requested_next_run_at = now() - interval '1 hour'");
+    // Its start failed, and the day it stood in front of has passed: the next one comes, not that one once more.
+    const resumed = await schedules.update(auth, schedule.id, { enabled: true, operationKey: "on-3" });
+    expect(Date.parse(resumed.nextRunAt!)).toBeGreaterThan(Date.now());
+    expect((await database().query("SELECT requested_next_run_at FROM agent_schedules")).rows).toEqual([{ requested_next_run_at: null }]);
+    await database().query("UPDATE agent_schedules SET next_run_at = $1", [firstRunAt]);
 
     // Read for the day before the minute cycle came: that run passes, and the day after the skip stands.
     await schedules.runNow(auth, schedule.id, "again");

@@ -286,10 +286,11 @@ async function claimDueSchedules(options: ClaimOptions): Promise<ClaimedAgentSch
          JOIN users ON users.id = schedule.author_user_id
          LEFT JOIN agent_schedule_checks AS watched ON watched.schedule_id = schedule.id
          WHERE schedule.status = 'active' AND schedule.next_run_at <= $1
-           -- The server looks once more before the own day of a schedule it checks for (#638); a check that cannot finish
-           -- holds that day only for some minutes.
+           -- The server looks once more before the own day of a schedule it checks for (#638); a look that cannot finish holds
+           -- that day only for some minutes. They count from the look: the day itself may be long past, after a pause or a
+           -- stop of the application, and would then come without one.
            AND (watched.schedule_id IS NULL OR watched.looked_at >= schedule.next_run_at
-             OR schedule.next_run_at <= $1::timestamptz - make_interval(mins => $4))
+             OR (watched.taken_at >= schedule.next_run_at AND watched.taken_at <= $1::timestamptz - make_interval(mins => $4)))
            AND NOT schedule.pause_requested
            -- A skip that landed after the pass above, or a lease that expired back to active, still holds (#480).
            AND (schedule.skipped_until IS NULL OR schedule.next_run_at >= schedule.skipped_until)

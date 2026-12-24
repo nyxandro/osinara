@@ -40,7 +40,7 @@ const wakeup: PreparedConversationWakeup = {
   idleReview: null,
   maxRuns: 6,
   messageThreadId: null,
-  ownDay: true,
+  ownDay: { at: new Date("2026-09-25T09:59:00.000Z"), laterDayKept: false },
   recurrenceKind: "daily",
   role: "owner",
   runId: "00000000-0000-4000-8000-0000000000r1",
@@ -151,8 +151,18 @@ describe("conversationWakeupMessage", () => {
     expect(message).toContain("this is the last run");
   });
 
+  it("offers no silence where the run has to end with a message", () => {
+    const watch = { condition: "true", everyMinutes: 5, kind: "script" as const, lastCheckedAt: null, lastFoundAt: null, lookedAt: NOW, quietChecks: 3, since: NOW, trouble: null };
+    const lastDay = conversationWakeupMessage({ ...wakeup, recurrenceKind: "once", watch }, NOW).message;
+    expect(lastDay).toContain("last day of the watch");
+    expect(lastDay).not.toContain(EMPTY_DELIVERY_MARKER);
+    const asked = conversationWakeupMessage({ ...wakeup, idleReview: { mustTellPerson: true, silentRuns: 3, since: NOW }, watch }, NOW).message;
+    expect(asked).not.toContain(EMPTY_DELIVERY_MARKER);
+    expect(conversationWakeupMessage({ ...wakeup, watch }, NOW).message).toContain(EMPTY_DELIVERY_MARKER);
+  });
+
   it("does not call a run the last one when it only says the server cannot look", () => {
-    const { message } = conversationWakeupMessage({ ...wakeup, completedRuns: 5, found: { kind: "mail", output: null, trigger: "access_lost" }, ownDay: false }, NOW);
+    const { message } = conversationWakeupMessage({ ...wakeup, completedRuns: 5, found: { kind: "mail", output: null, trigger: "access_lost" }, ownDay: null }, NOW);
 
     expect(message).not.toContain("this is the last run");
   });
@@ -187,7 +197,7 @@ describe("formatPlannedWakeupsContext", () => {
       pauseRequested: false, scheduleId: "s3", status: "active", timezone: "Europe/Moscow", title: "Запись к врачу",
       watch: {
         condition: "from:clinic.example", everyMinutes: 5, kind: "mail", lastCheckedAt: new Date("2026-09-25T09:50:00Z"), lastFoundAt: null,
-        quietChecks: 40, since: new Date("2026-09-20T06:00:00Z"), trouble: { errorCode: "AGENT_MAIL_ACCESS_LOST", kind: "access_lost", since: new Date("2026-09-25T09:55:00Z") },
+        lookedAt: null, quietChecks: 40, since: new Date("2026-09-20T06:00:00Z"), trouble: { errorCode: "AGENT_MAIL_ACCESS_LOST", kind: "access_lost", since: new Date("2026-09-25T09:55:00Z"), told: true },
       },
     }]);
 

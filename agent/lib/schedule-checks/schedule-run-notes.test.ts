@@ -13,10 +13,11 @@ import { describe, expect, it } from "vitest";
 import { scheduleRunNotes, type ScheduleRunNotesInput } from "./schedule-run-notes.js";
 
 const WATCH = {
-  condition: "from:shop.example", everyMinutes: 5, kind: "mail" as const, lastCheckedAt: new Date("2026-12-24T08:55:00Z"), lastFoundAt: null, quietChecks: 288, since: new Date("2026-12-01T06:00:00Z"), trouble: null,
+  condition: "from:shop.example", everyMinutes: 5, kind: "mail" as const, lastCheckedAt: new Date("2026-12-24T08:55:00Z"), lastFoundAt: null, lookedAt: new Date("2026-12-24T09:00:01Z"), quietChecks: 288, since: new Date("2026-12-01T06:00:00Z"), trouble: null,
 };
+const OWN_DAY = { at: new Date("2026-12-24T09:00:00Z"), laterDayKept: false };
 const input = (overrides: Partial<ScheduleRunNotesInput> = {}): ScheduleRunNotesInput =>
-  ({ executionContext: "isolated", found: null, idleReview: null, ownDay: false, recurrenceKind: "monthly", timezone: "Europe/Moscow", watch: null, ...overrides });
+  ({ executionContext: "isolated", found: null, idleReview: null, ownDay: null, recurrenceKind: "monthly", timezone: "Europe/Moscow", watch: null, ...overrides });
 const text = (overrides: Partial<ScheduleRunNotesInput>) => scheduleRunNotes(input(overrides)).join("\n");
 
 describe("scheduleRunNotes", () => {
@@ -42,27 +43,40 @@ describe("scheduleRunNotes", () => {
   });
 
   it("tells a run on the own day how the watch has gone, and never calls a blind server a quiet one", () => {
-    const own = text({ ownDay: true, watch: WATCH });
+    const own = text({ ownDay: OWN_DAY, watch: WATCH });
     expect(own).toContain("\"checksWithoutFindInRow\":288");
     expect(own).toContain("nothing new");
-    const blind = text({ ownDay: true, watch: { ...WATCH, trouble: { errorCode: "AGENT_MAIL_UNAVAILABLE", kind: "unavailable", since: new Date("2026-12-24T08:00:00Z") } } });
+    const blind = text({ ownDay: OWN_DAY, watch: { ...WATCH, trouble: { errorCode: "AGENT_MAIL_UNAVAILABLE", kind: "unavailable", since: new Date("2026-12-24T08:00:00Z"), told: true } } });
     expect(blind).toContain("\"sinceLocal\":\"2026-12-24 11:00:00 Europe/Moscow\"");
-    expect(blind).toContain("proves nothing");
+    expect(blind).toContain("prove nothing");
     expect(blind).not.toContain("nothing new");
+    // One failed look is no broken watch, and a day the server did not look for in time is no quiet one.
+    const once = text({ ownDay: OWN_DAY, watch: { ...WATCH, trouble: { errorCode: "AGENT_MAIL_UNAVAILABLE", kind: "unavailable", since: new Date("2026-12-24T09:00:00Z"), told: false } } });
+    expect(once).toContain("need not hear of one failed look");
+    expect(text({ ownDay: OWN_DAY, watch: { ...WATCH, lookedAt: new Date("2026-12-17T09:00:00Z") } })).toContain("has not looked for this day");
     expect(own).toContain("\"sinceLocal\":\"2026-12-01 09:00:00 Europe/Moscow\"");
     expect(own).toContain("in:spam");
     expect(own).not.toContain("trigger");
   });
 
   it("says that a one-time day ends the watch, with a find or without, and how to go on", () => {
-    const last = { ownDay: true, recurrenceKind: "once" as const, watch: WATCH };
+    const last = { ownDay: OWN_DAY, recurrenceKind: "once" as const, watch: WATCH };
     expect(text(last)).toContain("last day of the watch");
     expect(text(last)).toContain("«Следить ещё»");
     expect(text({ ...last, executionContext: "conversation" })).toContain("update `nextRunAt`");
     expect(text({ ...last, found: { kind: "mail", output: "new letters: 1", trigger: "fired" } })).toContain("last day of the watch");
     // A letter that came before that day ends nothing.
-    expect(text({ ...last, found: { kind: "mail", output: "new letters: 1", trigger: "fired" }, ownDay: false })).not.toContain("last day");
-    expect(text({ ownDay: true, watch: WATCH })).not.toContain("last day");
+    expect(text({ ...last, found: { kind: "mail", output: "new letters: 1", trigger: "fired" }, ownDay: null })).not.toContain("last day");
+    expect(text({ ownDay: OWN_DAY, watch: WATCH })).not.toContain("last day");
+    // Asked for now, ahead of that day.
+    const asked = text({ ...last, ownDay: { ...OWN_DAY, laterDayKept: true } });
+    expect(asked).not.toContain("last day");
+    expect(asked).toContain("which still comes");
+    // Nothing on the last day promises that the watch goes on, or asks whether it is needed.
+    const blindLast = text({ ...last, found: { kind: "mail", output: null, trigger: "access_lost" }, idleReview: { mustTellPerson: true, silentRuns: 2, since: new Date("2026-12-10T09:00:00Z") } });
+    expect(blindLast).not.toContain("goes on by itself");
+    expect(blindLast).not.toContain("idle_review");
+    expect(text({ found: { kind: "mail", output: null, trigger: "access_lost" }, watch: WATCH })).toContain("goes on by itself");
   });
 
   it("asks about a silence within what the run may change, and says when the person must hear", () => {

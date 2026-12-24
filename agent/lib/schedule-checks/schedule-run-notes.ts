@@ -1,7 +1,8 @@
 /**
  * What a run is told about its schedule's check and about a long silence (#638).
  *
- * Export:
+ * Exports:
+ * - `mustEndWithMessage`: whether this run may not stay silent, whatever its other rules say.
  * - `scheduleRunNotes`: the lines added to the message of a wake-up in the conversation or of a separate scenario run;
  *   none for a schedule without either.
  *
@@ -14,7 +15,7 @@
  *   separate run may only make itself rarer, change what its mail check looks for, or pause.
  */
 import type { AgentScheduleRecurrenceKind } from "../agent-schedules/agent-schedule-record.js";
-import type { ScheduleRunCheck } from "../agent-schedules/claimed-agent-schedule.js";
+import type { OwnDayRun, ScheduleRunCheck } from "../agent-schedules/claimed-agent-schedule.js";
 import { withForeignTextNote } from "../foreign-text.js";
 import { localScheduledTime } from "../scheduling/local-time.js";
 import { escapeUntrustedContextJson } from "../untrusted-context-json.js";
@@ -27,16 +28,24 @@ export interface ScheduleRunNotesInput {
   readonly found: ScheduleRunCheck | null;
   readonly idleReview: IdleReview | null;
   /** The schedule's own day came, whether or not the check found something just before it. */
-  readonly ownDay: boolean;
+  readonly ownDay: OwnDayRun | null;
   readonly recurrenceKind: AgentScheduleRecurrenceKind;
   readonly timezone: string;
   readonly watch: ScheduleWatch | null;
 }
 
-type Context = ScheduleRunNotesInput["executionContext"];
+/** A one-time day ends the watch together with this run, unless the run was asked for before that day. */
+function isLastDay(input: ScheduleRunNotesInput): boolean {
+  return input.watch !== null && input.recurrenceKind === "once" && input.ownDay !== null && !input.ownDay.laterDayKept;
+}
 
-function foundRule(check: ScheduleRunCheck, context: Context): string {
-  const inChat = context === "conversation";
+export function mustEndWithMessage(input: ScheduleRunNotesInput): boolean {
+  return isLastDay(input) || input.idleReview?.mustTellPerson === true;
+}
+
+function foundRule(check: ScheduleRunCheck, input: ScheduleRunNotesInput): string {
+  const inChat = input.executionContext === "conversation";
+  const goesOn = (words: string) => isLastDay(input) ? "" : ` ${words}`;
   switch (check.trigger) {
     case "fired":
       return check.kind === "mail"
@@ -49,10 +58,11 @@ function foundRule(check: ScheduleRunCheck, context: Context): string {
         : "- trigger failed: the script broke several times in a row; output is its error. Tell the person in a sentence that this watch does not work and why; you can fix it in the chat when they ask.";
     case "access_lost":
       return check.kind === "script"
-        ? "- trigger access_lost: the owner turned Bash off here, so the script may not run. Tell the person in a sentence that this watch has stopped and that the owner can turn Bash on again; it then goes on by itself."
-        : "- trigger access_lost: the mail cannot be read: the account was disconnected, its access ended, it has no mailbox (watch.notLookingSince names the reason), or the owner turned the mail tool off here. Tell the person in a sentence what this stops and what has to be done: connect the account again, or one that has mail; the application may have told them about the account itself already, so do not repeat that part. The watch goes on by itself once access is back, letters that came meanwhile included: set up nothing anew.";
+        ? "- trigger access_lost: the owner turned Bash off here, so the script may not run. Tell the person in a sentence that this watch has stopped and that the owner can turn Bash on again." + goesOn("It then goes on by itself.")
+        : "- trigger access_lost: the mail cannot be read: the account was disconnected, its access ended, it has no mailbox (watch.notLookingSince names the reason), or the owner turned the mail tool off here. Tell the person in a sentence what this stops and what has to be done: connect the account again, or one that has mail; the application may have told them about the account itself already, so do not repeat that part." +
+          goesOn("The watch goes on by itself once access is back, letters that came meanwhile included: set up nothing anew.");
     case "unavailable":
-      return "- trigger unavailable: for a day nobody could look, because the service or the sandbox does not answer. Tell the person in a sentence that this watch sees nothing for now and since when. It goes on by itself: set up nothing anew.";
+      return "- trigger unavailable: for a day nobody could look, because the service or the sandbox does not answer. Tell the person in a sentence that this watch sees nothing for now and since when." + goesOn("It goes on by itself: set up nothing anew.");
   }
 }
 
@@ -65,16 +75,21 @@ function foundLines(check: ScheduleRunCheck, watch: ScheduleWatch | null, input:
     ...(watch === null ? [] : [`watch: ${escapeUntrustedContextJson(describeScheduleWatch(watch, input.timezone))}`]),
     ...(check.output === null ? [] : [escapeUntrustedContextJson(check.kind === "mail" ? withForeignTextNote(LETTERS_BY_SENDERS, found) : found)]),
     "</event_check>",
-    foundRule(check, input.executionContext),
-    ...(input.ownDay ? ["- This is the schedule's own day as well: do what the task has for it too.", ...lastDayLines(input)] : []),
+    foundRule(check, input),
+    ...(input.ownDay === null ? [] : [`- ${ownDayName(input.ownDay)} Do what the task has for it too.`, ...lastDayLines(input)]),
   ];
 }
 
-/** With a one-time day the watch ends together with this run. */
+function ownDayName(ownDay: OwnDayRun): string {
+  return ownDay.laterDayKept
+    ? "This run was asked for now, ahead of the schedule's own day, which still comes."
+    : "This is the schedule's own day.";
+}
+
 function lastDayLines(input: ScheduleRunNotesInput): string[] {
-  if (input.recurrenceKind !== "once") return [];
+  if (!isLastDay(input)) return [];
   return [
-    "- This is the last day of the watch: after this run the server stops looking. Tell the person how it went, also when nothing came, whatever is said above about staying silent. " +
+    "- This is the last day of the watch: after this run the server stops looking. Tell the person how it went, also when nothing came, whatever this message or the task says about staying silent. " +
       (input.executionContext === "conversation"
         ? "If it still makes sense to wait, set the next own day in this run (update `nextRunAt`, and `maxRuns` when the runs are used up): the server then goes on looking."
         : "You cannot go on by yourself here: offer it with the buttons «Следить ещё» and «Хватит»."),
@@ -86,15 +101,24 @@ const OWN_SEARCH = {
   script: "see yourself whether the page, the file or the value the script reads is still there.",
 } as const;
 
-function ownDayLines(watch: ScheduleWatch, input: ScheduleRunNotesInput): string[] {
-  const looked = watch.trouble === null
-    ? "- This is the schedule's own day, and the server has just looked: nothing new."
-    : "- This is the schedule's own day. The server cannot look now (watch.notLookingSince says why and since when), so the absence of finds proves nothing: check yourself what came since then, and tell the person that the watch does not work and why.";
+/** What the absence of a find means now: a server that has not looked, or could not, has not found "nothing". */
+function lookedRule(watch: ScheduleWatch, ownDay: OwnDayRun): string {
+  if (watch.trouble !== null) {
+    return watch.trouble.told
+      ? "The server cannot look (watch.notLookingSince says why and since when), so no finds prove nothing: check yourself what came since then. The person was told of it once; if you write to them now, say that it is still so."
+      : "The last look has just failed, so no finds prove nothing: check yourself. The server will look again by itself, and the person need not hear of one failed look.";
+  }
+  return watch.lookedAt !== null && watch.lookedAt.getTime() >= ownDay.at.getTime()
+    ? "The server has just looked: nothing new."
+    : "The server has not looked for this day in time (watch.lastCheckedLocal is the last look), so no finds prove nothing: check yourself what came since then.";
+}
+
+function ownDayLines(watch: ScheduleWatch, ownDay: OwnDayRun, input: ScheduleRunNotesInput): string[] {
   return [
     "<event_check>",
     `watch: ${escapeUntrustedContextJson(describeScheduleWatch(watch, input.timezone))}`,
     "</event_check>",
-    `${looked} Do what the task has for this day, and look whether the watch can still catch the event: ${OWN_SEARCH[watch.kind]}`,
+    `- ${ownDayName(ownDay)} ${lookedRule(watch, ownDay)} Do what the task has for this day, and look whether the watch can still catch the event: ${OWN_SEARCH[watch.kind]}`,
     ...lastDayLines(input),
   ];
 }
@@ -118,7 +142,7 @@ function idleLines(review: IdleReview, input: ScheduleRunNotesInput): string[] {
     "- idle_review: this schedule has long brought the person nothing. That may be just what they asked for; or the awaited event cannot happen any more, or the condition cannot catch it. Find out now: whether what it reads still exists and can still match, whether the date has passed. " +
       `Then do what fits: ${choices}.`,
     review.mustTellPerson
-      ? "- personMustHear is true: end this run with a message, whatever the task says about staying silent. In one or two sentences: what you watch, since when nothing has come, what you have changed or suggest; and the buttons " + (input.watch === null ? "«Оставить», «Проверять реже» and «Выключить»." : "«Следить дальше» and «Выключить».")
+      ? "- personMustHear is true: end this run with a message, whatever this message or the task says about staying silent. In one or two sentences: what you watch, since when nothing has come, what you have changed or suggest; and the buttons " + (input.watch === null ? "«Оставить», «Проверять реже» and «Выключить»." : "«Следить дальше» and «Выключить».")
       : "- personMustHear is false: a decision to leave it as it is needs no message; tell the person when you pause it.",
   ];
 }
@@ -127,7 +151,8 @@ export function scheduleRunNotes(input: ScheduleRunNotesInput): string[] {
   return [
     ...(input.found !== null
       ? foundLines(input.found, input.watch, input)
-      : input.watch !== null ? ownDayLines(input.watch, input) : []),
-    ...(input.idleReview === null ? [] : idleLines(input.idleReview, input)),
+      : input.watch !== null && input.ownDay !== null ? ownDayLines(input.watch, input.ownDay, input) : []),
+    // Whether it is still needed is no question on its last day.
+    ...(input.idleReview === null || isLastDay(input) ? [] : idleLines(input.idleReview, input)),
   ];
 }

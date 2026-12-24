@@ -15,8 +15,7 @@
 import type { PoolClient } from "pg";
 
 import { AGENT_SCHEDULE_CONVERSATION_DEFER_MILLISECONDS } from "../agent-schedules/agent-schedule-config.js";
-import type { ScheduleRunCheck } from "../agent-schedules/claimed-agent-schedule.js";
-import { RUN_OF_OWN_DAY } from "../agent-schedules/claimed-agent-schedule.js";
+import { type OwnDayRun, RUN_OF_OWN_DAY, type ScheduleRunCheck } from "../agent-schedules/claimed-agent-schedule.js";
 import type { AgentScheduleRecurrenceKind } from "../agent-schedules/agent-schedule-record.js";
 import type { IdleReview } from "../schedule-checks/idle-review.js";
 import type { ScheduleCheckTrigger } from "../schedule-checks/schedule-check-contract.js";
@@ -47,7 +46,7 @@ export interface PreparedConversationWakeup {
   maxRuns: number;
   messageThreadId: string | null;
   /** The schedule's own day came, with a find or without. */
-  ownDay: boolean;
+  ownDay: OwnDayRun | null;
   recurrenceKind: AgentScheduleRecurrenceKind;
   role: "member" | "owner" | "recovery_owner";
   runId: string;
@@ -98,6 +97,7 @@ interface LoadedWakeup {
   group_id: string | null;
   group_valid: boolean;
   idle_review: boolean;
+  later_day_kept: boolean;
   max_runs: number;
   message_thread_id: string | null;
   own_day: boolean;
@@ -129,6 +129,7 @@ async function loadClaimed(client: PoolClient, claim: { id: string; leaseToken: 
     `SELECT schedule.id::text AS schedule_id, schedule.status::text AS schedule_status,
             run.id::text AS run_id, run.status::text AS run_status, run.scheduled_for,
             run.check_trigger, run.check_output, run.idle_review, run.person_must_hear, ${RUN_OF_OWN_DAY} AS own_day,
+            schedule.requested_next_run_at IS NOT NULL AS later_day_kept,
             schedule.silent_runs, schedule.silent_since, schedule.recurrence_kind,
             ${SCHEDULE_CHECK_JSON("schedule")} AS watch,
             schedule.family_id::text, schedule.author_user_id::text, schedule.scope,
@@ -249,7 +250,7 @@ export async function prepareConversationWakeup(
           : null,
         maxRuns: row.max_runs,
         messageThreadId: row.message_thread_id,
-        ownDay: row.own_day,
+        ownDay: row.own_day ? { at: row.scheduled_for, laterDayKept: row.later_day_kept } : null,
         recurrenceKind: row.recurrence_kind,
         role: row.role,
         runId: row.run_id,

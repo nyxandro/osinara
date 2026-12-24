@@ -28,6 +28,7 @@ describe("idleNoticeText", () => {
     [notice({ watch: { ...LOOKS, foundUseless: true } }), "«Погода»: с 3 января находки были, но не по делу. Следить дальше?"],
     [notice({ watch: { ...LOOKS, blindSince: new Date("2027-01-10T10:00:00Z") } }), "«Погода»: с 10 января я не вижу, за чем слежу, и могу что-то пропустить. Следить дальше?"],
     [notice({ kind: "paused", watch: LOOKS }), "Выключила «Погода»: с 3 января ничего полезного не было. Включить снова?"],
+    [notice({ kind: "paused", watch: { ...LOOKS, blindSince: new Date("2027-01-10T10:00:00Z") } }), "Выключила «Погода»: с 10 января я не видела, за чем слежу. Включить снова?"],
   ])("%#", (input, text) => {
     expect(idleNoticeText(input, NOW)).toBe(text);
   });

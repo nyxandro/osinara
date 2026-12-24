@@ -4,6 +4,7 @@
  * Exports:
  * - `ClaimedAgentSchedule`: the leased schedule, its author and the run it is leased for.
  * - `ScheduleRunCheck`: what the schedule's check found, on a run a check started.
+ * - `OwnDayRun`: on a run of the schedule's own day, when it is and whether another one is set already.
  * - `RUN_OF_OWN_DAY`: whether a run is the one of its schedule's own day, by the time it is for.
  * - `CLAIMABLE_SCHEDULE_COLUMNS`, `ClaimableScheduleRow`: the projection both claims read — a schedule whose own day
  *   came and one whose check found something. It needs `schedule`, `membership` and `users`.
@@ -21,6 +22,12 @@ export interface ScheduleRunCheck {
   readonly kind: ScheduleCheckKind;
   readonly output: string | null;
   readonly trigger: ScheduleCheckTrigger;
+}
+
+export interface OwnDayRun {
+  readonly at: Date;
+  /** The run was asked for now, and the day that had been set still comes after it. */
+  readonly laterDayKept: boolean;
 }
 
 export interface ClaimedAgentSchedule {
@@ -42,7 +49,7 @@ export interface ClaimedAgentSchedule {
   messageThreadId: string | null;
   nextRunAt: string;
   /** The schedule's own day came, whether or not its check found something at that moment. */
-  ownDay: boolean;
+  ownDay: OwnDayRun | null;
   recurrenceKind: AgentScheduleRecurrenceKind;
   role: "member" | "owner" | "recovery_owner";
   runId: string;
@@ -71,6 +78,7 @@ export interface ClaimableScheduleRow {
   message_thread_id: string | null;
   next_run_at: Date;
   recurrence_kind: AgentScheduleRecurrenceKind;
+  requested_next_run_at: Date | null;
   role: "member" | "owner" | "recovery_owner";
   scenario_prompt: string;
   scope: AgentScheduleScope;
@@ -91,14 +99,14 @@ export const RUN_OF_OWN_DAY = "run.scheduled_for = date_trunc('milliseconds', sc
 
 export const CLAIMABLE_SCHEDULE_COLUMNS = `schedule.id::text, schedule.family_id::text, schedule.author_user_id::text,
   schedule.group_id::text, schedule.scope, schedule.title, schedule.user_request, schedule.scenario_prompt,
-  schedule.timezone, schedule.recurrence_kind, schedule.next_run_at, schedule.telegram_chat_id,
+  schedule.timezone, schedule.recurrence_kind, schedule.next_run_at, schedule.requested_next_run_at, schedule.telegram_chat_id,
   schedule.telegram_chat_type, schedule.message_thread_id::text, schedule.forum_topic_id::text,
   schedule.history_window_days, schedule.tool_allowlist, membership.role, users.telegram_user_id,
   schedule.max_runs, schedule.completed_runs, schedule.execution_context`;
 
 export function claimedAgentSchedule(
   row: ClaimableScheduleRow,
-  run: Pick<ClaimedAgentSchedule, "found" | "idleReview" | "leaseToken" | "ownDay" | "runId" | "watch"> & { readonly scheduledFor: Date },
+  run: Pick<ClaimedAgentSchedule, "found" | "idleReview" | "leaseToken" | "runId" | "watch"> & { readonly ownDay: boolean; readonly scheduledFor: Date },
 ): ClaimedAgentSchedule {
   return {
     authorUserId: row.author_user_id,
@@ -116,7 +124,7 @@ export function claimedAgentSchedule(
     maxRuns: row.max_runs,
     messageThreadId: row.message_thread_id,
     nextRunAt: run.scheduledFor.toISOString(),
-    ownDay: run.ownDay,
+    ownDay: run.ownDay ? { at: run.scheduledFor, laterDayKept: row.requested_next_run_at !== null } : null,
     recurrenceKind: row.recurrence_kind,
     role: row.role,
     runId: run.runId,

@@ -69,15 +69,24 @@ export async function passAgentScheduleOccurrence(
   );
 }
 
-/** A finished limited schedule still points at its last occurrence; never dispatch it twice. */
+/**
+ * The next day of a schedule started again after a pause, a failure or its end. A finished one still points at its last
+ * occurrence, which is never dispatched twice; one stopped after "run it now" goes back to the day it stood in front of.
+ */
 export async function advanceReactivatedSchedule(client: PoolClient, scheduleId: string, kind: AgentScheduleRecurrenceKind): Promise<void> {
-  // The day "run it now" stood in front of, when that run came to nothing.
-  const kept = await client.query(
+  const kept = (await client.query<{ ahead: boolean }>(
     `UPDATE agent_schedules SET next_run_at = requested_next_run_at, requested_next_run_at = NULL
-      WHERE id = $1 AND requested_next_run_at > now()`,
+      WHERE id = $1 AND requested_next_run_at IS NOT NULL RETURNING next_run_at > now() AS ahead`,
     [scheduleId],
-  );
-  if (kept.rowCount === 1) return;
+  )).rows[0];
+  if (kept !== undefined) {
+    // That day passed meanwhile: a repeating schedule goes on from the next one, a one-time one still has it to come.
+    const following = kept.ahead ? null : await nextAgentScheduleOccurrence(client, scheduleId, kind, new Date());
+    if (following !== null) {
+      await client.query("UPDATE agent_schedules SET next_run_at=$2,occurrence_index=$3 WHERE id=$1", [scheduleId, following.next_run_at, following.next_index]);
+    }
+    return;
+  }
   // Run timestamps pass through pg's JavaScript Date parser; compare at that same precision.
   const terminal = await client.query<{ after: Date }>(`SELECT greatest(now(),run.scheduled_for,run.completed_at) AS after
     FROM agent_schedule_runs run JOIN agent_schedules schedule ON schedule.id=run.schedule_id

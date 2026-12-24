@@ -55,11 +55,14 @@ function dayOf(at: Date, timezone: string, now: Date): string {
 
 export function idleNoticeText(notice: Pick<IdleNotice, "groupTitle" | "kind" | "silentRuns" | "silentSince" | "timezone" | "title" | "watch">, now: Date): string {
   const from = dayOf(notice.silentSince, notice.timezone, now);
-  if (notice.kind === "paused") return `Выключила «${notice.title}»: с ${from} ничего полезного не было. Включить снова?`;
+  const blindFrom = notice.watch?.blindSince == null ? null : dayOf(notice.watch.blindSince, notice.timezone, now);
+  if (notice.kind === "paused") {
+    return blindFrom === null
+      ? `Выключила «${notice.title}»: с ${from} ничего полезного не было. Включить снова?`
+      : `Выключила «${notice.title}»: с ${blindFrom} я не видела, за чем слежу. Включить снова?`;
+  }
   if (notice.watch !== null) {
-    if (notice.watch.blindSince !== null) {
-      return `«${notice.title}»: с ${dayOf(notice.watch.blindSince, notice.timezone, now)} я не вижу, за чем слежу, и могу что-то пропустить. Следить дальше?`;
-    }
+    if (blindFrom !== null) return `«${notice.title}»: с ${blindFrom} я не вижу, за чем слежу, и могу что-то пропустить. Следить дальше?`;
     return notice.watch.foundUseless
       ? `«${notice.title}»: с ${from} находки были, но не по делу. Следить дальше?`
       : `«${notice.title}»: с ${from} ничего нового не было. Следить дальше?`;
@@ -114,7 +117,10 @@ export async function claimIdleNotices(now: Date): Promise<IdleNotice[]> {
                schedule.silent_since, schedule.telegram_chat_id, schedule.telegram_chat_type, schedule.message_thread_id::text,
                schedule.group_id::text, schedule.author_user_id::text, due.author_telegram_user_id, due.group_title,
                due.owner_user_id::text, due.owner_telegram_user_id,
-               (SELECT jsonb_build_object('trouble_since', watched.trouble_since, 'found', coalesce(watched.last_found_at >= schedule.silent_since, false))
+               -- One failed look is no blindness; and the finds are read from the runs, for a corrected search forgets its own.
+               (SELECT jsonb_build_object('trouble_since', CASE WHEN watched.trouble_told THEN watched.trouble_since END, 'found', EXISTS (
+                         SELECT 1 FROM agent_schedule_runs AS run WHERE run.schedule_id = schedule.id AND run.check_trigger = 'fired'
+                            AND run.scheduled_for >= schedule.silent_since))
                   FROM agent_schedule_checks AS watched WHERE watched.schedule_id = schedule.id) AS watch`,
     [now, REVIEW_HOURS.from, REVIEW_HOURS.until - 1, NOTICES_PER_CYCLE],
   );

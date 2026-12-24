@@ -225,6 +225,7 @@ const NOON = new Date(`${new Date(Date.now() + 2 * DAY).toISOString().slice(0, 1
     await database().query("UPDATE agent_schedule_checks SET looked_at = $2 WHERE schedule_id = $1", [schedule.id, NOON]);
     const asked = await run();
     expect(asked.job.idleReview).not.toBeNull();
+    expect(asked.job.ownDay).toMatchObject({ laterDayKept: false });
     const inRun = { ...auth, scheduledRun: { runId: asked.job.runId, scheduleId: schedule.id } };
     await expect(schedules.update(inRun, schedule.id, { check: check("from:shop.example"), nextRunAt: new Date(NOON.getTime() + DAY), operationKey: "often", recurrence: { interval: 1, kind: "daily" } }))
       .rejects.toThrow("AGENT_SCHEDULE_IDLE_REVIEW_NOT_RARER");

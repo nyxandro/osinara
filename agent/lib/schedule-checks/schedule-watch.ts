@@ -18,10 +18,12 @@ export interface ScheduleWatch {
   readonly kind: ScheduleCheckKind;
   readonly lastCheckedAt: Date | null;
   readonly lastFoundAt: Date | null;
+  /** When the last look that came to an end was begun, whether it could see anything or not. */
+  readonly lookedAt: Date | null;
   readonly quietChecks: number;
   /** Since when this very condition is looked for: what matched before that was shown when it was set. */
   readonly since: Date;
-  readonly trouble: Pick<ScheduleCheckTrouble, "errorCode" | "kind" | "since"> | null;
+  readonly trouble: Pick<ScheduleCheckTrouble, "errorCode" | "kind" | "since" | "told"> | null;
 }
 
 /** Dates arrive as text: the value was built inside PostgreSQL. */
@@ -32,17 +34,20 @@ export interface StoredScheduleCheck {
   readonly last_checked_at: string | null;
   readonly last_error_code: string | null;
   readonly last_found_at: string | null;
+  readonly looked_at: string | null;
   readonly quiet_checks: number;
   readonly set_at: string;
   readonly trouble: ScheduleCheckTrouble["kind"] | null;
   readonly trouble_since: string | null;
+  readonly trouble_told: boolean;
 }
 
 /** `schedule` is the name the statement gives `agent_schedules`; the position stays behind, for it is the check's own. */
 export const SCHEDULE_CHECK_JSON = (schedule: string): string =>
   `(SELECT jsonb_build_object('kind', watched.kind, 'condition', watched.condition, 'interval_minutes', watched.interval_minutes,
       'quiet_checks', watched.quiet_checks, 'set_at', watched.set_at, 'last_checked_at', watched.last_checked_at, 'last_found_at', watched.last_found_at,
-      'trouble', watched.trouble, 'trouble_since', watched.trouble_since, 'last_error_code', watched.last_error_code)
+      'trouble', watched.trouble, 'trouble_since', watched.trouble_since, 'trouble_told', watched.trouble_told, 'last_error_code', watched.last_error_code,
+      'looked_at', watched.looked_at)
      FROM agent_schedule_checks AS watched WHERE watched.schedule_id = ${schedule}.id)`;
 
 export function scheduleWatch(stored: StoredScheduleCheck | null): ScheduleWatch | null {
@@ -54,10 +59,11 @@ export function scheduleWatch(stored: StoredScheduleCheck | null): ScheduleWatch
     kind: stored.kind,
     lastCheckedAt: date(stored.last_checked_at),
     lastFoundAt: date(stored.last_found_at),
+    lookedAt: date(stored.looked_at),
     quietChecks: stored.quiet_checks,
     since: new Date(stored.set_at),
     trouble: stored.trouble === null ? null : {
-      errorCode: stored.last_error_code!, kind: stored.trouble, since: new Date(stored.trouble_since!),
+      errorCode: stored.last_error_code!, kind: stored.trouble, since: new Date(stored.trouble_since!), told: stored.trouble_told,
     },
   };
 }

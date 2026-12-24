@@ -112,7 +112,7 @@ async function lookAgainSoon(client: PoolClient, check: Pick<DueScheduleCheck, "
   );
 }
 
-type StartableRow = ClaimableScheduleRow & SilenceRow & { ingress_queue_id: string | null; watch: StoredScheduleCheck };
+type StartableRow = ClaimableScheduleRow & SilenceRow & { ingress_queue_id: string | null };
 
 export type ScheduleCheckStart =
   | { readonly kind: "busy" | "parked" | "queued" }
@@ -125,7 +125,7 @@ export const scheduleCheckRepository = {
       const due = await client.query<DueRow>(
         `WITH due AS (
            SELECT watched.schedule_id, schedule.author_user_id, schedule.conversation_session_id, schedule.execution_context,
-                  schedule.family_id, schedule.forum_topic_id, schedule.group_id, schedule.message_thread_id, membership.role,
+                  schedule.family_id, schedule.forum_topic_id, schedule.group_id, schedule.message_thread_id, schedule.next_run_at, membership.role,
                   schedule.scope, schedule.telegram_chat_id, schedule.telegram_chat_type
              FROM agent_schedule_checks AS watched
              JOIN agent_schedules AS schedule ON schedule.id = watched.schedule_id
@@ -142,7 +142,9 @@ export const scheduleCheckRepository = {
          )
          UPDATE agent_schedule_checks AS watched
             -- Until the look is over: a crash leaves the next one to its usual time.
-            SET next_check_at = $1::timestamptz + make_interval(mins => watched.interval_minutes), taken_at = $1
+            SET next_check_at = $1::timestamptz + make_interval(mins => watched.interval_minutes),
+                -- The own day counts its wait from the first look taken for it, or a check that never ends would hold it forever.
+                taken_at = CASE WHEN due.next_run_at <= $1 AND watched.taken_at >= due.next_run_at THEN watched.taken_at ELSE $1 END
            FROM due
           WHERE watched.schedule_id = due.schedule_id
           RETURNING watched.schedule_id::text, watched.kind, watched.condition, watched.interval_minutes, watched.revision,
@@ -181,8 +183,7 @@ export const scheduleCheckRepository = {
     if (wake === null) throw new Error("AGENT_SCHEDULE_CHECK_NOTHING_FOUND: a run needs a find");
     return await inTransaction(async (client) => {
       const row = (await client.query<StartableRow>(
-        `SELECT ${CLAIMABLE_SCHEDULE_COLUMNS}, ${SILENCE_COLUMNS("schedule")}, schedule.ingress_queue_id::text,
-                ${SCHEDULE_CHECK_JSON("schedule")} AS watch
+        `SELECT ${CLAIMABLE_SCHEDULE_COLUMNS}, ${SILENCE_COLUMNS("schedule")}, schedule.ingress_queue_id::text
            FROM agent_schedules AS schedule
            JOIN family_memberships AS membership
              ON membership.family_id = schedule.family_id AND membership.user_id = schedule.author_user_id
@@ -204,7 +205,7 @@ export const scheduleCheckRepository = {
         return { kind: "busy" };
       }
       await saveScheduleCheckLook(client, check, decision, now);
-      const idleReview = idleReviewDue(silenceOf(row), { foundByCheck: !ownDay, hasCheck: true, timezone: row.timezone }, now);
+      const idleReview = idleReviewDue(silenceOf(row), { foundByCheck: !ownDay || wake.trigger === "fired", hasCheck: true, timezone: row.timezone }, now);
       const run = await client.query<{ id: string; scheduled_for: Date }>(
         `INSERT INTO agent_schedule_runs
            (schedule_id, family_id, scheduled_for, status, lease_token, check_trigger, check_output, check_position, check_revision,
@@ -219,9 +220,13 @@ export const scheduleCheckRepository = {
         ],
       );
       const { id: runId, scheduled_for: scheduledFor } = run.rows[0]!;
+      // As the look has just left it: with this trouble, or without the one it ended.
+      const watched = (await client.query<{ watch: StoredScheduleCheck }>(
+        `SELECT ${SCHEDULE_CHECK_JSON("schedule")} AS watch FROM agent_schedules AS schedule WHERE schedule.id = $1`, [check.scheduleId],
+      )).rows[0]!;
       const job = claimedAgentSchedule(row, {
         found: { kind: check.kind, output: wake.output, trigger: wake.trigger },
-        idleReview, leaseToken, ownDay, runId, scheduledFor, watch: scheduleWatch(row.watch),
+        idleReview, leaseToken, ownDay, runId, scheduledFor, watch: scheduleWatch(watched.watch),
       });
       if (row.execution_context === "isolated") return { job, kind: "isolated" };
       return { kind: await enqueueConversationWakeup(client, job) };

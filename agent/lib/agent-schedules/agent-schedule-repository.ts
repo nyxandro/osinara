@@ -427,7 +427,8 @@ export const agentScheduleRepository = {
           deferNextRun,
         ],
       );
-      if (input.enabled === true && nextRunAt === undefined) await advanceReactivatedSchedule(client, id, nextRecurrence.kind);
+      // One that is active already may be about to run because it was asked to run now: that stays.
+      if (input.enabled === true && nextRunAt === undefined && schedule.status !== "active") await advanceReactivatedSchedule(client, id, nextRecurrence.kind);
       if (input.check === null) await removeScheduleCheck(client, id);
       else if (input.check !== undefined) await replaceScheduleCheck(client, id, input.check.spec, input.check.firstLook);
       // The person has just seen to the schedule: its silence so far says nothing about what they want now.
