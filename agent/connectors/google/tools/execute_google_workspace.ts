@@ -5,10 +5,11 @@
  * - `execute_google_workspace`: reviewed argv execution; reads and ordinary changes run at once in a
  *   live turn and in a wake-up in the conversation, a command that opens the user's data to other people waits for
  *   the owner's button, and a delegated task or a separate scenario run only reads. A letter may attach files of the
- *   workspace, and a letter's own file is saved into the workspace with `saveTo` (#618).
+ *   workspace, and a letter's own file is saved into the workspace with `saveTo` (#618). Letters, events and documents
+ *   come back with a note of who wrote them, and the person hears of a wake-up's letter to a new address (#637).
  */
 import { noteWakeupExternalChange } from "../../host/caller.js";
-import { AppError, defineTool, groupApprovalDenial, type SessionContext } from "../../host/tools.js";
+import { AppError, defineTool, groupApprovalDenial, type SessionContext, withForeignTextNote } from "../../host/tools.js";
 import { z } from "zod";
 
 import {
@@ -17,11 +18,13 @@ import {
   isGoogleWorkspaceAccessGrant,
 } from "../google-workspace/google-workspace-command-check.js";
 import { gmailAttachmentSaveRefusal, saveGmailAttachment } from "../google-workspace/gmail-attachment-save.js";
+import { googleForeignText } from "../google-workspace/google-foreign-text.js";
 import { GOOGLE_CONNECTOR_NAME } from "../google-workspace/google-integration-contract.js";
 import { googleWorkspaceChangeRefusal } from "../google-workspace/google-workspace-live-turn.js";
 import {
   executeGoogleWorkspace,
 } from "../google-workspace/google-workspace-executor.js";
+import { wakeupRecipientNotice } from "../google-workspace/wakeup-recipient-notice.js";
 
 export { createGoogleWorkspaceExecutor } from "../google-workspace/google-workspace-executor.js";
 
@@ -76,7 +79,12 @@ export default defineTool({
     // A letter's file goes into the workspace, past the model (#618).
     if (input.saveTo !== undefined) return await saveGmailAttachment(input.argv, input.saveTo, ctx);
     const result = await executeGoogleWorkspace({ argv: input.argv }, ctx);
-    if (result.kind === "mutation") noteWakeupExternalChange(ctx.session, { action: commandRoute(input.argv), connector: GOOGLE_CONNECTOR_NAME });
-    return result;
+    if (result.kind === "mutation") {
+      noteWakeupExternalChange(ctx.session, { action: commandRoute(input.argv), connector: GOOGLE_CONNECTOR_NAME });
+      const told = await wakeupRecipientNotice({ argv: input.argv, stdout: result.stdout }, ctx);
+      return told === null ? result : { ...result, applicationNotice: told };
+    }
+    const foreignText = googleForeignText(input.argv);
+    return foreignText === null ? result : withForeignTextNote(foreignText, result);
   },
 });

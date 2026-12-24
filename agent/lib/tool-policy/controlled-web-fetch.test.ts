@@ -180,9 +180,10 @@ describe("controlled external-group web fetch", () => {
     );
     expect(result.content).not.toContain("�");
     expect(result.truncated).toBe(true);
-    expect(await controlledWebFetchTool.toModelOutput?.(result)).toEqual({
+    expect(await controlledWebFetchTool.toModelOutput?.({ untrusted_content: "The site wrote it.", ...result })).toEqual({
       type: "json",
       value: {
+        untrusted_content: "The site wrote it.",
         content: result.content,
         contentType: "text/plain",
         finalUrl: "https://example.com/text",

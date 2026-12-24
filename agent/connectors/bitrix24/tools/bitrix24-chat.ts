@@ -16,7 +16,7 @@
  */
 import type { DynamicConnectorTool } from "../../host/contract.js";
 import { callerNames, type CallerNames, type ConnectorCaller, connectorCaller, noteWakeupExternalChange } from "../../host/caller.js";
-import { defineTool, type ToolContext } from "../../host/tools.js";
+import { defineTool, type ForeignText, type ToolContext, withForeignTextNote } from "../../host/tools.js";
 import { chatAccess, isGroupCaller, isOwnerCaller, mayWrite, requireRight, requireWriter, signature } from "../bitrix24-chat-access.js";
 import { chatActions } from "../bitrix24-chat-actions.js";
 import { bitrix24LinkRepository } from "../bitrix24-link-repository.js";
@@ -27,6 +27,7 @@ import { type Bitrix24ChatAction, type Bitrix24ChatCall, chatInputSchema } from 
 const BITRIX24_CONNECTOR_NAME = "bitrix24";
 
 const NAME = "bitrix24_chat";
+const CHAT_MEMBERS: ForeignText = { author: "The members of that Bitrix24 chat", correspondence: true, mayBePersonsOwn: true };
 const READING: readonly Bitrix24ChatAction[] = ["status", "read"];
 
 interface Dependencies {
@@ -73,7 +74,7 @@ export function createBitrix24Chat(dependencies: Dependencies) {
         return actions.status(target);
       case "read":
         requireRight(target, "read");
-        return await actions.read(target, input);
+        return withForeignTextNote(CHAT_MEMBERS, await actions.read(target, input));
       case "send": {
         requireRight(target, "write");
         requireWriter(caller);

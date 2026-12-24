@@ -5,6 +5,7 @@
  * - Resource-limit and proxy constants used by policy tests and runtime wiring.
  * - `CONTROLLED_WEB_FETCH_INPUT_SCHEMA`: validated input contract, the same as the native `web_fetch`.
  * - `createControlledWebFetch`: injectable secure HTTP executor for isolated tests.
+ * - `WEB_PAGE_TEXT`: whose text a page is, for the note above it.
  * - `controlledWebFetchTool`: custom `web_fetch` definition, compatible with the native one.
  *
  * A page is read in portions of at most `CONTROLLED_WEB_FETCH_MAX_MODEL_BYTES` and
@@ -30,6 +31,7 @@ import { defineTool } from "../../runtime/tool.js";
 import { z } from "zod";
 
 import { AppError, isAppError } from "../app-error.js";
+import { type ForeignText, withForeignTextNote } from "../foreign-text.js";
 
 export const CONTROLLED_WEB_FETCH_PROXY_URL = "http://sandbox-egress-proxy:3128";
 export const CONTROLLED_WEB_FETCH_MAX_REDIRECTS = 5;
@@ -436,6 +438,9 @@ export function createControlledWebFetch(dependencies: ControlledWebFetchDepende
   };
 }
 
+/** The author named above a page's text (#637). */
+export const WEB_PAGE_TEXT: ForeignText = { author: "The site", correspondence: false };
+
 export const executeControlledWebFetch = createControlledWebFetch({
   dispatcher: controlledWebFetchDispatcher,
   fetch: undiciFetch,
@@ -450,7 +455,7 @@ export const controlledWebFetchTool = defineTool({
   ].join(" "),
   inputSchema: CONTROLLED_WEB_FETCH_INPUT_SCHEMA,
   async execute(input, ctx) {
-    return await executeControlledWebFetch(input, { abortSignal: ctx.abortSignal });
+    return withForeignTextNote(WEB_PAGE_TEXT, await executeControlledWebFetch(input, { abortSignal: ctx.abortSignal }));
   },
   // Preserve bounded content metadata so the model can assess redirects, representation, and truncation.
   toModelOutput(output) {

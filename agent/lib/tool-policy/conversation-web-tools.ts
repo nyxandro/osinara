@@ -3,10 +3,11 @@ import { defineTool, type ToolContext } from "../../runtime/tool.js";
 import { z } from "zod";
 import { fetch as fetchViaProxy, ProxyAgent } from "undici";
 import { AppError } from "../app-error.js";
+import { withForeignTextNote } from "../foreign-text.js";
 import { resolveConversationEnvironment } from "../conversation-environment.js";
 import { resolveExternalGroupPolicyIdentity } from "./external-group-policy.js";
 import { loadCurrentExternalGroupCapabilities } from "./external-group-live-policy.js";
-import { controlledWebFetchTool, executeControlledWebFetch, CONTROLLED_WEB_FETCH_PROXY_URL } from "./controlled-web-fetch.js";
+import { controlledWebFetchTool, executeControlledWebFetch, CONTROLLED_WEB_FETCH_PROXY_URL, WEB_PAGE_TEXT } from "./controlled-web-fetch.js";
 import { isExaQuotaNotice, normalizeSearchFailure, searchError } from "./web-search-errors.js";
 
 const SEARCH_ENDPOINT = "https://mcp.exa.ai/mcp";
@@ -100,7 +101,7 @@ export const conversationWebSearch = defineTool({
   inputSchema: searchInput,
   async execute(input, ctx) {
     await authorizeWebAccess(ctx);
-    return searchPublicWeb(input);
+    return withForeignTextNote({ author: "The sites found", correspondence: false }, await searchPublicWeb(input));
   },
 });
 
@@ -110,6 +111,6 @@ export const conversationWebFetch = defineTool({
   ...controlledWebFetchTool,
   async execute(input, ctx) {
     await authorizeWebAccess(ctx);
-    return executeControlledWebFetch(input, { abortSignal: ctx.abortSignal });
+    return withForeignTextNote(WEB_PAGE_TEXT, await executeControlledWebFetch(input, { abortSignal: ctx.abortSignal }));
   },
 });
