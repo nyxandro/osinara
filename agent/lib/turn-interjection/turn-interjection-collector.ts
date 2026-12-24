@@ -30,10 +30,13 @@ import {
   isTelegramSlashCommand,
 } from "../telegram-message-policy.js";
 import { telegramBaseContinuationToken } from "../telegram-reply-routing.js";
+import { replyTargetForTurn } from "../telegram-reply-target.js";
+import { shortenedReplyTarget } from "../telegram-reply-target-snapshot.js";
 import {
   formatTurnInterjectionBlock,
   type TurnInterjectionAttachment,
   type TurnInterjectionEntry,
+  type TurnInterjectionReplyTarget,
 } from "./turn-interjection-block.js";
 import {
   TURN_INTERJECTION_CANDIDATE_LIMIT,
@@ -77,6 +80,7 @@ type Plan =
   | { contentKind: "notice" | "text"; entry: TurnInterjectionEntry; updateId: string }
   | {
       contentKind: "voice";
+      replyTo: TurnInterjectionReplyTarget | undefined;
       sentAt: string | null;
       transcript: string | null;
       updateId: string;
@@ -91,6 +95,9 @@ interface Collection {
   signal: AbortSignal | undefined;
   transcriptions: number;
 }
+
+/** The person's own words matter more than the message they answer. */
+const REPLY_TARGET_MAX_CHARACTERS = 1_000;
 
 function sentAt(message: TelegramMessage): string | null {
   const date = message.raw.date;
@@ -146,6 +153,26 @@ async function landsInThisConversation(message: TelegramMessage, collection: Col
   return await route === scope.applicationSessionId;
 }
 
+/**
+ * The reply target by the rules of an ordinary turn. The journal is not asked: a person's own message then comes from
+ * Telegram and is withheld when it looks like a key or another secret.
+ */
+async function replyTo(message: TelegramMessage, collection: Collection): Promise<TurnInterjectionReplyTarget | undefined> {
+  if (message.replyToMessage === undefined) return undefined;
+  const { quotedText, snapshot } = await replyTargetForTurn({
+    botUsername: requireBotUsername(collection.dependencies.botUsername),
+    conversationId: collection.scope.groupId === null ? collection.scope.applicationSessionId : null,
+    message, replyToSequenceId: null,
+  }, { findEntry: async () => null });
+  if (snapshot === null && quotedText === null) return undefined;
+  const target = snapshot === null ? null : shortenedReplyTarget(snapshot, REPLY_TARGET_MAX_CHARACTERS);
+  return {
+    ...(quotedText === null ? {} : { highlighted: quotedText }),
+    sender: target?.senderDisplayName ?? target?.senderUsername ?? null,
+    text: target?.contentText ?? null,
+  };
+}
+
 async function plan(candidate: TurnInterjectionCandidate, collection: Collection): Promise<Plan | null> {
   const update = parseTelegramUpdate(candidate.payload);
   if (update?.kind !== "message") return null;
@@ -175,6 +202,7 @@ async function plan(candidate: TurnInterjectionCandidate, collection: Collection
     }
     return {
       contentKind: "voice",
+      replyTo: await replyTo(message, collection),
       sentAt: sentAt(message),
       transcript: candidate.voiceTranscript,
       updateId: candidate.updateId,
@@ -198,7 +226,12 @@ async function plan(candidate: TurnInterjectionCandidate, collection: Collection
   // A place, a contact or a poll has no words of its own: the model reads its description.
   const shown = telegramDisplayText(message);
   if (!shown) return null;
-  return { contentKind: "text", entry: { kind: "text", sentAt: sentAt(message), ...bounded(shown) }, updateId: candidate.updateId };
+  const target = await replyTo(message, collection);
+  return {
+    contentKind: "text",
+    entry: { kind: "text", ...(target === undefined ? {} : { replyTo: target }), sentAt: sentAt(message), ...bounded(shown) },
+    updateId: candidate.updateId,
+  };
 }
 
 async function unavailableVoice(
@@ -216,7 +249,7 @@ async function voiceEntry(
 ): Promise<TurnInterjectionEntry> {
   const voice = (transcript: string): TurnInterjectionEntry => {
     const { text, truncated } = bounded(transcript);
-    return { kind: "voice", sentAt: planned.sentAt, transcript: text, truncated };
+    return { kind: "voice", ...(planned.replyTo === undefined ? {} : { replyTo: planned.replyTo }), sentAt: planned.sentAt, transcript: text, truncated };
   };
   if (planned.transcript !== null) return voice(planned.transcript);
   const { repository } = collection.dependencies;

@@ -9,7 +9,7 @@
  * - A wake-up sends letters without a button, and the letter it answers may ask to write elsewhere. The letter goes at
  *   once, as the owner decided; the application, not the model, then tells the person of a new address.
  * - The recipients are read from the sent letter itself: a draft sent by its id, a reply and a raw message name them
- *   nowhere in the command. An invitation's are the guests the command names, as the event it returned holds them.
+ *   nowhere in the command. An invitation's are the guests the command names, less those the event had before.
  * - An address is known when the assignment names it, when it is the account's own, when a letter went to it before this
  *   run, or when this matter has told of it already. Checks run one after another, so two letters of one step do not
  *   vouch for each other. A check that could not be made leaves the address new.
@@ -75,12 +75,19 @@ function addressesIn(text: string): string[] {
   return [...new Set((text.match(ADDRESS) ?? []).map(normalized))];
 }
 
-/** Whether a person's text names the address; a sentence may go on right after its period. */
+/**
+ * Whether a person's text names the address. A sentence may go on right after its period («shop.ru.Если»), while a
+ * period that goes on as a domain makes it another address: help@shop.co is not named by help@shop.co.uk.
+ */
 function names(text: string, address: string): boolean {
   const [name, domain] = address.split("@") as [string, string];
-  return [domain, domainToUnicode(domain)].some((spelling) => {
+  const spellings: ReadonlyArray<readonly [domain: string, goesOn: string]> = [
+    [domain, "\\.[a-zA-Z0-9]"],
+    [domainToUnicode(domain), "\\.[\\p{L}\\p{N}]"],
+  ];
+  return spellings.some(([spelling, goesOn]) => {
     const escaped = `${name}@${spelling}`.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-    return new RegExp(`(?<![\\p{L}\\p{N}._%+-])${escaped}(?![\\p{L}\\p{N}-])`, "iu").test(text);
+    return new RegExp(`(?<![\\p{L}\\p{N}._%+-])${escaped}(?![\\p{L}\\p{N}-]|${goesOn})`, "iu").test(text);
   });
 }
 
@@ -92,15 +99,32 @@ function kindOf(argv: readonly string[]): Kind | null {
   return matches(argv, EVENT_ROUTES) && argv.some((word) => word.includes("attendee")) ? "event" : null;
 }
 
-/** The guests the command itself names, as the event holds them: not the person, not the organizer who invited them. */
+interface Attendee {
+  readonly email?: unknown;
+  readonly organizer?: unknown;
+  readonly responseStatus?: unknown;
+  readonly self?: unknown;
+}
+
+function valueOf(argv: readonly string[], flag: string): string[] {
+  return argv.flatMap((word, index) => word === flag ? argv.slice(index + 1, index + 2) : word.startsWith(`${flag}=`) ? [word.slice(flag.length + 1)] : []);
+}
+
+/**
+ * The guests the command names. The event it returned only takes some of them back: the person, the organizer who
+ * invited them, and whoever has answered already, since changing one guest repeats the whole list. A guest the answer
+ * leaves out stays: a command may ask for a short answer.
+ */
 function invitedGuests(argv: readonly string[], stdout: string): string[] {
-  const named = new Set(argv.flatMap(addressesIn));
-  const { attendees = [] } = JSON.parse(stdout) as {
-    attendees?: ReadonlyArray<{ email?: unknown; organizer?: unknown; self?: unknown }>;
-  };
-  return attendees.flatMap(({ email, organizer, self }) => typeof email === "string" && organizer !== true && self !== true
-    ? [normalized(email)]
-    : []).filter((address) => named.has(address));
+  const body = valueOf(argv, "--json").flatMap((json) => (JSON.parse(json) as { attendees?: readonly Attendee[] }).attendees ?? []);
+  const named = [
+    ...valueOf(argv, "--attendee").flatMap(addressesIn),
+    ...body.flatMap(({ email }) => typeof email === "string" ? [normalized(email)] : []),
+  ];
+  const { attendees = [] } = JSON.parse(stdout) as { attendees?: readonly Attendee[] };
+  const known = new Set(attendees.flatMap(({ email, organizer, responseStatus, self }) => typeof email === "string" &&
+    (organizer === true || self === true || (responseStatus !== undefined && responseStatus !== "needsAction")) ? [normalized(email)] : []));
+  return [...new Set(named)].filter((address) => !known.has(address));
 }
 
 function noticeText(title: string, kind: Kind, addresses: readonly string[]): string {
@@ -119,8 +143,8 @@ function noticeText(title: string, kind: Kind, addresses: readonly string[]): st
 
 export function createWakeupRecipientNotice(dependencies: Dependencies) {
   const { read } = dependencies;
-  // One process sends for every chat, so a queue here is enough to keep the checks apart.
-  let queue: Promise<unknown> = Promise.resolve();
+  // One process sends for every chat, so a queue of the matter here is enough to keep its checks apart.
+  const queues = new Map<string, Promise<unknown>>();
 
   async function letterRecipients(letterId: string, ctx: ToolContext): Promise<string[]> {
     const params = { format: "metadata", id: letterId, metadataHeaders: ["From", "To", "Cc", "Bcc"], userId: "me" };
@@ -163,10 +187,8 @@ export function createWakeupRecipientNotice(dependencies: Dependencies) {
   }
 
   async function check(
-    kind: Kind, input: { readonly argv: readonly string[]; readonly stdout: string }, ctx: ToolContext,
+    kind: Kind, input: { readonly argv: readonly string[]; readonly stdout: string }, assignment: WakeupAssignment, ctx: ToolContext,
   ): Promise<string | null> {
-    const assignment = await dependencies.assignment(ctx);
-    if (assignment === null) return null;
     let recipients: string[] | null = null;
     let letterId: string | null = null;
     try {
@@ -200,12 +222,21 @@ export function createWakeupRecipientNotice(dependencies: Dependencies) {
   return async (input: { readonly argv: readonly string[]; readonly stdout: string }, ctx: ToolContext): Promise<string | null> => {
     const kind = kindOf(input.argv);
     if (kind === null) return null;
-    const checked = queue.then(async () => await check(kind, input, ctx)).catch((error: unknown) => {
+    try {
+      const assignment = await dependencies.assignment(ctx);
+      if (assignment === null) return null;
+      const before = queues.get(assignment.scheduleId) ?? Promise.resolve();
+      const checked = before.then(async () => await check(kind, input, assignment, ctx));
+      // The next check of the matter waits for this one, however it ends.
+      const settled = checked.catch(() => null).finally(() => {
+        if (queues.get(assignment.scheduleId) === settled) queues.delete(assignment.scheduleId);
+      });
+      queues.set(assignment.scheduleId, settled);
+      return await checked;
+    } catch (error) {
       console.error(JSON.stringify({ code: "AGENT_WAKEUP_RECIPIENT_NOTICE_FAILED", error: message(error) }));
       return "This went out, but the application could not tell the person to whom. If an address is not in their assignment, name it to them yourself in this turn's message.";
-    });
-    queue = checked;
-    return await checked;
+    }
   };
 }
 

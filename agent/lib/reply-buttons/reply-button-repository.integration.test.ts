@@ -233,6 +233,15 @@ describeWithDatabase("reply button repository", () => {
     expect((await reminderOfferContextRepository.load(facts))!.offers).toHaveLength(2);
     const later = { ...facts, now: new Date("2100-01-01T00:00:00Z") };
     await expect(reminderOfferContextRepository.load(later)).resolves.toMatchObject({ offers: [] });
+    // A guest whose reminders the owner turned off is offered none.
+    const host = await database().query<{ id: string }>("INSERT INTO families (name) VALUES ('Хозяин') RETURNING id");
+    await database().query(
+      "INSERT INTO guest_accounts (user_id, host_family_id, guest_family_id, disabled_tools, status) VALUES ($1, $2, $3, $4, 'active')",
+      [userId, host.rows[0]!.id, familyId, ["web_search"]]);
+    await expect(reminderOfferContextRepository.load(facts)).resolves.not.toBeNull();
+    await database().query("UPDATE guest_accounts SET disabled_tools = ARRAY['manage_reminder']");
+    await expect(reminderOfferContextRepository.load(facts)).resolves.toBeNull();
+    await database().query("DELETE FROM guest_accounts");
     // Another person's offers are never seen.
     expect((await reminderOfferContextRepository.load({ ...facts, telegramUserId: "202" }))!.offers).toEqual([]);
   });

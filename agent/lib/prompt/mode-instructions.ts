@@ -295,7 +295,7 @@ function privateInstructions(
     // A child answers its parent, never the person, so it offers no buttons.
     subagentTurn ? null : REPLY_BUTTON_RULES,
     // Also in a wake-up's instructions, which stay a live turn's; without the block nothing is offered there.
-    scheduledRun || subagentTurn ? null : REMINDER_OFFER_RULES,
+    scheduledRun || subagentTurn || guest?.disabledTools.includes("manage_reminder") === true ? null : REMINDER_OFFER_RULES,
     subagentTurn ? null : LINK_AND_COPY_BUTTON_RULES,
   ]);
 }

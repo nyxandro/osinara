@@ -19,6 +19,8 @@ const RECIPIENT = { addresseeTelegramUserId: "42", chatId: "42", chatType: "priv
 const STARTED_AT = new Date("2026-12-24T09:00:00Z");
 const REPLY = ["gmail", "+reply", "--message-id", "m2", "--body", "b"];
 const ctx = {} as never;
+/** A turn with the person, in which nothing is checked. */
+const LIVE = { live: true } as never;
 const sent = (id = "sent-1") => JSON.stringify({ id, labelIds: ["SENT"], threadId: "thread" });
 
 interface Options {
@@ -49,7 +51,7 @@ function setup(options: Options = {}) {
   });
   const chat = vi.fn(async () => ({ familyId: "family", messageThreadId: null as string | null, recipients: [RECIPIENT], scope: "personal" as const }));
   const notice = createWakeupRecipientNotice({
-    assignment: async () => options.assignment === null ? null : {
+    assignment: async (turn) => options.assignment === null || turn === LIVE ? null : {
       scheduleId: "schedule", title: "Возврат за наушники", userRequest: options.assignment ?? "Верни деньги, пиши на support@shop.example",
     },
     chatOf: chat,
@@ -93,6 +95,14 @@ describe("wakeupRecipientNotice", () => {
     const { deliver, notice } = setup(options);
     await expect(notice({ argv: REPLY, stdout: sent() }, ctx)).resolves.toBeNull();
     expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["help@shop.co.uk", "help@shop.co"], ["help@shop.com.ua", "help@shop.com"], ["почта@пример.рф.ком", "почта@xn--e1afmkfd.xn--p1ai"],
+  ])("tells of a look-alike that only begins the address of the assignment: %s", async (named, to) => {
+    const { notice, texts } = setup({ assignment: `Пиши на ${named}`, headers: { From: "me@example.com", To: to } });
+    await notice({ argv: REPLY, stdout: sent() }, ctx);
+    expect(texts()).toHaveLength(1);
   });
 
   it("does not take a longer address of the assignment for this one", async () => {
@@ -145,6 +155,34 @@ describe("wakeupRecipientNotice", () => {
     expect(texts()).toEqual(["По делу «Возврат за наушники» в календаре создано или изменено событие, в нём участник plan@third.example. В поручении этого адреса нет. Если звать туда не нужно, скажите об этом здесь."]);
   });
 
+  it("tells of an invited guest the short answer of the command leaves out", async () => {
+    const { notice, texts } = setup();
+    const argv = ["calendar", "events", "insert", "--params", '{"fields":"id"}', "--json", '{"attendees":[{"email":"plan@third.example"}]}'];
+    await notice({ argv, stdout: '{"id":"event"}' }, ctx);
+    expect(texts()[0]).toContain("участник plan@third.example");
+  });
+
+  it("does not name a guest who had already answered when another is added", async () => {
+    const { notice, texts } = setup();
+    await notice({
+      argv: ["calendar", "events", "patch", "--json", '{"attendees":[{"email":"colleague@z.example"},{"email":"doctor@c.example"}]}'],
+      stdout: '{"attendees":[{"email":"colleague@z.example","responseStatus":"accepted"},{"email":"doctor@c.example","responseStatus":"needsAction"}]}',
+    }, ctx);
+    expect(texts()[0]).toContain("в нём участник doctor@c.example.");
+  });
+
+  it("does not hold a letter of another chat while a matter is being checked", async () => {
+    const { notice, read } = setup();
+    const answers = read.getMockImplementation()!;
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    read.mockImplementation(async (argv) => { await held; return await answers(argv); });
+    const matter = notice({ argv: REPLY, stdout: sent() }, ctx);
+    await expect(notice({ argv: REPLY, stdout: sent("sent-2") }, LIVE)).resolves.toBeNull();
+    release();
+    await expect(matter).resolves.toContain("The application told");
+  });
+
   it("says nothing when the person's invitation is accepted for them", async () => {
     const { deliver, notice } = setup();
     await expect(notice({
@@ -175,7 +213,7 @@ describe("wakeupRecipientNotice", () => {
 
   it.each([
     ["a letter", REPLY, "«Отправленные»"],
-    ["an event", ["calendar", "+insert", "--attendee", "plan@third.example"], "Посмотрите его в календаре"],
+    ["an event", ["calendar", "events", "insert", "--json", '{"attendees":[{"email":"plan@third.example"}]}'], "Посмотрите его в календаре"],
   ])("tells that the recipients of %s could not be read, and where to look", async (_name, argv, where) => {
     const { notice, texts } = setup();
     await expect(notice({ argv, stdout: "not json" }, ctx)).resolves.toContain("could not be checked");

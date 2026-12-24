@@ -105,6 +105,7 @@ async function markReminderForAsker(ctx: ToolContext, result: unknown): Promise<
 function ownRemindersOnly(definition: AnyTool): AnyTool {
   return defineTool({
     ...definition,
+    description: `${definition.description} In a private question name the first run only with firstRunAt and timezone, or with firstRunInMinutes: localFirstRun is refused here.`,
     async execute(input: unknown, ctx: ToolContext) {
       const call = (typeof input === "object" && input !== null ? input : {}) as {
         action?: unknown; id?: unknown; localFirstRun?: unknown; scope?: unknown;

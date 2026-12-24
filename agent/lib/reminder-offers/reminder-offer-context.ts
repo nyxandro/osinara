@@ -11,16 +11,18 @@
  * - The database, not the model, remembers an offer and its outcome: an untapped button is the person's no, and it
  *   must hold after the conversation was compacted or begun anew.
  * - The block is the sign that an offer may be made at all. A family group, a run by schedule and a wake-up get none,
- *   and without a timezone there is no exact time to put on the button.
+ *   and without a timezone there is no exact time to put on the button. Neither does a guest without reminders.
  */
 import { currentTimeRepository } from "../current-time-repository.js";
 import { database } from "../database.js";
+import { loadGuestAccessPolicy } from "../guests/guest-repository.js";
 import { REMINDER_LIVE_STATUSES } from "../reminders/reminder-repository-helpers.js";
 import type { ReplyButtonRows } from "../reply-buttons/reply-button-contract.js";
 import { instantToLocal, localWeekday } from "../scheduling/wall-clock.js";
 import { cutToCodeUnits } from "../unicode-text.js";
 import { escapeUntrustedContextJson } from "../untrusted-context-json.js";
 
+const REMINDER_TOOL_NAME = "manage_reminder";
 const REMINDERS_LIMIT = 10;
 const OFFERS_LIMIT = 15;
 /** An offer is remembered this long, and longer while its own time is ahead. */
@@ -58,6 +60,8 @@ export const reminderOfferContextRepository = {
   }): Promise<ReminderOfferFacts | null> {
     const timezone = await currentTimeRepository.findUserTimezone(input.userId, input.familyId);
     if (timezone === null) return null;
+    // A guest whose reminders the owner turned off could not get what the button promises.
+    if ((await loadGuestAccessPolicy(input.familyId))?.disabledTools.has(REMINDER_TOOL_NAME) === true) return null;
     const reminders = await database().query<{ content: string; due_at: Date }>(
       `SELECT content, due_at FROM reminders
         WHERE family_id = $1 AND scope = 'personal' AND owner_user_id = $2 AND status IN ${REMINDER_LIVE_STATUSES}
