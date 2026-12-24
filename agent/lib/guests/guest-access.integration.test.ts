@@ -216,7 +216,7 @@ describeWithDatabase("guest access", () => {
       guestUserId: identity.userId,
       hostFamilyId: owner.familyId,
       ownerUserId: owner.ownerId,
-    })).resolves.toEqual({ revoked: true });
+    })).resolves.toEqual({ familyId: identity.familyId, telegramUserId: "guest-1", userId: identity.userId });
     await expect(telegramRepository.findIdentity("guest-1")).resolves.toBeNull();
     expect((await loadGuestAccessPolicy(identity.familyId))?.active).toBe(false);
     const paused = await database().query<{ status: string }>(
@@ -230,7 +230,7 @@ describeWithDatabase("guest access", () => {
       guestUserId: identity.userId,
       hostFamilyId: owner.familyId,
       ownerUserId: owner.ownerId,
-    })).resolves.toEqual({ revoked: true });
+    })).resolves.toEqual({ familyId: identity.familyId, telegramUserId: "guest-1", userId: identity.userId });
 
     await expect(familyRepository.claimInvitation(await guestLink(owner, "guest-call-b"), PETR)).resolves.toEqual({
       guest: "returned",

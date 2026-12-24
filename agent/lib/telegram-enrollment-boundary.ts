@@ -7,6 +7,7 @@
  * Key constructs:
  * - Bootstrap claims accept only the exact one-time `/start <43-character-code>` command.
  * - Invitation claims and existing-member deep links never become ordinary model turns.
+ * - A person whose access the owner closed reads that, not the invitation offered to a stranger (#642).
  * - A guest link admits its claimant at once (#471): the guest is welcomed and the inviting owner told.
  * - A returning guest's API keys go back to the sandbox proxy (#474). The return is already committed: a failed
  *   publication is logged, and the next one (any key change, a repeated grant, a restart) puts them back.
@@ -66,7 +67,7 @@ export async function handleTelegramEnrollmentBoundary(input: {
   identity: TelegramIdentity;
   invitationCode: string | null;
   message: TelegramMessage;
-  repositories: Pick<TelegramMessageRepositories, "apiKeys" | "family" | "telegram">;
+  repositories: Pick<TelegramMessageRepositories, "apiKeys" | "family" | "formerPeople" | "telegram">;
 }): Promise<boolean> {
   // A replay after owner creation must never forward the one-time bootstrap secret to the model.
   if (input.identity && OWNER_BOOTSTRAP_COMMAND_PATTERN.test(input.message.text.trim())) return true;
@@ -130,6 +131,12 @@ export async function handleTelegramEnrollmentBoundary(input: {
       );
       return true;
     }
+    if (claim === "former_member") {
+      await input.ctx.telegram.sendMessage(
+        "AGENT_INVITATION_FORMER_MEMBER: Вы были участником семьи, поэтому гостем подключиться нельзя. Попросите владельца прислать приглашение в семью.",
+      );
+      return true;
+    }
     if (claim !== "invalid") {
       // The owner's line goes out first and whatever happens to the welcome: it is how a wrong claimant is noticed.
       await tellOwnerAboutGuest(input.ctx, claim, input.message);
@@ -140,8 +147,8 @@ export async function handleTelegramEnrollmentBoundary(input: {
     }
   }
 
-  await input.ctx.telegram.sendMessage(
-    "AGENT_ACCESS_DENIED: У вас нет доступа. Попросите владельца отправить приглашение.",
-  );
+  await input.ctx.telegram.sendMessage(await input.repositories.formerPeople.accessWasClosed(sender.id)
+    ? "AGENT_ACCESS_CLOSED: Владелец закрыл вам доступ. Вернуть его может только он — новым приглашением."
+    : "AGENT_ACCESS_DENIED: У вас нет доступа. Попросите владельца отправить приглашение.");
   return true;
 }

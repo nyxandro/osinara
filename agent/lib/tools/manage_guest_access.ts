@@ -11,17 +11,18 @@
  * - Changing or removing a guest names them by `guestUserId` and `guestDisplayName` from the list, so the
  *   confirmation card shows a name and the database rechecks it.
  * - Configure replaces only the lists it is given, so turning a tool off never drops the skills granted to the guest.
- * - Removing a guest republishes the API key grants the sandbox proxy reads, so the guest's keys stop at once.
+ * - Removing a guest ends what had begun as a member's removal does (`members/access-closing.ts`): answers, tasks,
+ *   sandbox programs, API keys, their connected services.
  * - The guest tool catalog is loaded on call: the tool surface module that defines it imports the owner's door,
  *   which imports this tool.
  */
 import { z } from "zod";
 
 import { defineTool } from "../../runtime/tool.js";
-import { apiKeyPublisher } from "../api-keys/api-key-projection.js";
 import { AppError, isAppError } from "../app-error.js";
 import { requirePrivateTelegramOwner } from "../family-context.js";
 import { familyRepository } from "../family-repository.js";
+import { closePersonAccess } from "../members/access-closing.js";
 import { GROUP_SAFE_SKILL_NAMES } from "../group-skills/group-skill-catalog.js";
 import { guestRepository } from "../guests/guest-repository.js";
 import { deliverFamilyInvitation } from "../telegram-delivery.js";
@@ -102,14 +103,6 @@ function parseInput(raw: unknown) {
   return { action, lists, target } as const;
 }
 
-function keysNotClosed(cause: unknown): AppError {
-  return new AppError(
-    "AGENT_GUEST_KEYS_NOT_CLOSED",
-    "Гость убран, но его ключи API на сервере ещё не закрыты. Повторите удаление гостя — повтор их закроет",
-    { cause },
-  );
-}
-
 async function guestToolCatalog(): Promise<readonly string[]> {
   return (await import("../guests/guest-tool-surface.js")).guestToolCatalog();
 }
@@ -122,7 +115,7 @@ const TOOL_DESCRIPTION = [
   "Configure: {\"action\":\"configure\",\"guestUserId\":\"<from list>\",\"guestDisplayName\":\"<from list>\"} with any of disabledTools, disabledSkills, grantedSkills; each list given replaces the current one, so carry its current names over and add or remove only what was asked; a list not given stays as it is.",
   "Before giving a library skill, tell the owner that the guest will see the skill's text and files and could copy them, so a skill holding the owner's personal data should not be given, and that the guest gets only the skill's files and the API keys granted to them: a skill that needs the owner's logins, tokens, installed programs or home network will not work for the guest.",
   "When skillsNeedingKeys names an API key the guest lacks, offer to grant it through the api_keys section with target=guest.",
-  "Revoke: {\"action\":\"revoke\",\"guestUserId\":\"<from list>\",\"guestDisplayName\":\"<from list>\"} closes the guest's access at once, stops their API keys and pauses their reminders and scenarios; their records stay sealed and a new link to the same person brings them back with what the owner had given and turned off.",
+  "Revoke: {\"action\":\"revoke\",\"guestUserId\":\"<from list>\",\"guestDisplayName\":\"<from list>\"} closes the guest's access at once, stops their running answers, tasks and API keys, disconnects their connected services and pauses their reminders and scenarios; tell the owner every sentence of ownerMustDo; their records stay sealed and a new link to the same person brings them back with what the owner had given and turned off, and they connect their services anew.",
   "Invite, configure and revoke ask for confirmation; the list does not. A guest, current or former, cannot become a family member.",
 ].join(" ");
 
@@ -156,14 +149,16 @@ export default withCallExamples(defineTool({
       return { ...listed, builtInSkills: GROUP_SAFE_SKILL_NAMES, toolCatalog: await guestToolCatalog() };
     }
     if (parsed.action === "revoke") {
-      const revoked = await guestRepository.revokeGuest({ ...scope, ...parsed.target });
-      // After the commit: the proxy file drops a removed guest's grants. A repeated removal publishes again.
-      try {
-        await apiKeyPublisher.publish();
-      } catch (error) {
-        throw keysNotClosed(error);
-      }
-      return revoked;
+      const guest = await guestRepository.revokeGuest({ ...scope, ...parsed.target });
+      // After the commit, as for a removed member: what had begun stops, their keys and services close (#642).
+      const { leftovers, unfinished } = await closePersonAccess(guest);
+      return {
+        revoked: true,
+        ownerMustDo: [
+          ...leftovers,
+          ...(unfinished.length === 0 ? [] : [`Доступ гостя закрыт, но не удалось: ${unfinished.join(", ")}. Попросите меня повторить удаление гостя — повтор это доделает.`]),
+        ],
+      };
     }
     if (parsed.action === "configure") {
       const catalog = new Set(await guestToolCatalog());

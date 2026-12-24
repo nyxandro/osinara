@@ -80,6 +80,7 @@ import { memoryReviewDispatchSchedule } from "./schedules/memory-review-dispatch
 import { reminderDispatchSchedule } from "./schedules/reminder-dispatch.js";
 import { answerResendNoticesSchedule } from "./schedules/answer-resend-notices.js";
 import { softwareUpdateCheckSchedule } from "./schedules/software-update-check.js";
+import { registerRunningTurns } from "./lib/running-turns.js";
 import { turnResumeAccess } from "./lib/turn-resume-access.js";
 
 export const TELEGRAM_WEBHOOK_ROUTE = "/v1/telegram";
@@ -175,6 +176,8 @@ export async function startApplication(options: ApplicationOptions): Promise<Run
     runtime,
     waitMilliseconds: TURN_WAIT_MILLISECONDS,
   });
+  // An access the owner closes cuts the answers already under way (#642).
+  registerRunningTurns(dispatcher);
   // Background tasks (#519) run their turns on their own signal and outside the deploy admission.
   const sandboxRunner = new SandboxRunnerClient(SANDBOX_RUNNER_BASE_URL);
   const backgroundTasks = createBackgroundTaskDispatcher({

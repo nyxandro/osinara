@@ -218,7 +218,7 @@ describe("trusted mode tool surfaces", () => {
       return (door.inputSchema as { properties: { section: { enum: string[] } } }).properties.section.enum;
     };
     expect(sections(buildModeToolSurface({ environment: "private", owner: true }))).toEqual(
-      ["groups", "group_schedules", "invitations", "guests", "group_profiles", "network", "api_keys"],
+      ["groups", "group_schedules", "invitations", "members", "guests", "group_profiles", "network", "api_keys"],
     );
     expect(sections(buildModeToolSurface({ environment: "private", owner: true, scheduledRun: true }))).toEqual(
       ["groups", "group_schedules", "invitations", "guests", "group_profiles"],

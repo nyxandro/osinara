@@ -43,6 +43,7 @@ import {
 import { telegramRepository, type TelegramRepository } from "./telegram-repository.js";
 import { workspaceBinaryRepository } from "./workspaces/workspace-binary-repository.js";
 import { apiKeyPublisher } from "./api-keys/api-key-projection.js";
+import { accessWasClosed, isFormerMember } from "./members/former-members.js";
 import type { ProjectionPublisher } from "./network-access/projection-file.js";
 import type {
   WorkspaceAuthorization,
@@ -76,6 +77,11 @@ export interface TelegramMessageRepositories {
   /** The sandbox proxy's file of API key grants, rewritten when a removed guest comes back (#474). */
   apiKeys: Pick<ProjectionPublisher, "publish">;
   family: Pick<FamilyRepository, "claimInvitation">;
+  /** Who the owner removed (#642): refused by name, and no longer recorded in the family's group. */
+  formerPeople: {
+    accessWasClosed(telegramUserId: string): Promise<boolean>;
+    isFormerMember(telegramUserId: string, familyId: string): Promise<boolean>;
+  };
   groupContext: { prepare: TelegramGroupTurnContextPreparer };
   hitl: Pick<TelegramHitlApprovalRepository, "authorizeReply">;
   journal: Pick<TelegramGroupJournalRepository, "record">;
@@ -102,6 +108,7 @@ export const productionTelegramMessageRepositories = {
   profilePolicies: profileProjectionPolicyRepository,
   apiKeys: apiKeyPublisher,
   family: familyRepository,
+  formerPeople: { accessWasClosed, isFormerMember: (telegramUserId, familyId) => isFormerMember(telegramUserId, familyId) },
   groupContext: { prepare: telegramGroupTurnContextPreparer },
   hitl: telegramHitlApprovalRepository,
   journal: telegramGroupJournalRepository,

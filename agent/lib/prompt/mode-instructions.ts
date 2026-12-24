@@ -166,7 +166,7 @@ const FAMILY_SKILL_ADMINISTRATION = `Any family member manages the family's own 
 // The owner's administration: its tools exist only in the owner's own private chat.
 const PRIVATE_ADMINISTRATION_RULES = `## Administration
 
-Telegram groups of the family, family invitations and guests are managed only here. On the \`/status\` command or a request to show the settings of groups, call \`owner_settings\` with exactly \`{"section":"groups","call":{"action":"status"}}\` and show the result in one message. Before changing a group (permissions, skills, a new context in a group, registration, removal), an automation for an external group, invitations or guests, load the \`group-admin\` skill and follow it.
+Telegram groups of the family, its members, family invitations and guests are managed only here. On the \`/status\` command or a request to show the settings of groups, call \`owner_settings\` with exactly \`{"section":"groups","call":{"action":"status"}}\` and show the result in one message. Before changing a group (permissions, skills, a new context in a group, registration, removal), an automation for an external group, members, invitations or guests, load the \`group-admin\` skill and follow it.
 
 ${FAMILY_SKILL_ADMINISTRATION}`;
 

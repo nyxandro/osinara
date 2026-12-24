@@ -198,6 +198,7 @@ const POST_V0101_MIGRATIONS = [
   "163_telegram_group_candidates.sql",
   "164_agent_schedule_requested_next_run.sql",
   "165_google_wakeup_recipient_notice.sql",
+        "166_former_family_members.sql",
 ] as const;
 
 const EXPECTED_R0_R7_TABLES = [

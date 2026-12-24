@@ -121,6 +121,7 @@ describe("Google Workspace card in the core's confirmation", () => {
     findExternalSchedule: unused,
     findGroupTitle: unused,
     findGuest: unused,
+    findMember: unused,
     findProfileProjectionGroup: unused,
   });
   const context = { session: { auth: { current: null, initiator: null } } } as never;

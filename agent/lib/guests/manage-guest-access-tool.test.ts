@@ -7,7 +7,7 @@
  * - A guest link is a `guest` invitation delivered once to the owner's chat, never returned to the model.
  * - Configure refuses a tool the guest's chat cannot carry, before any change; it changes only the lists it is
  *   given (#474), so a change of what is off never drops the owner's skills granted to the guest.
- * - Removing a guest republishes the API key grants the proxy reads; a failed publication says the keys are open.
+ * - Removing a guest runs the steps shared with a member's removal and passes on what the owner has to finish.
  * - The confirmation card names the guest and the lists given, and says what a link does.
  */
 import type { ToolContext } from "../../runtime/tool.js";
@@ -24,7 +24,7 @@ const family = vi.hoisted(() => ({
   markInvitationDeliveryStarted: vi.fn(),
 }));
 const deliverFamilyInvitation = vi.hoisted(() => vi.fn());
-const apiKeyPublisher = vi.hoisted(() => ({ publish: vi.fn() }));
+const closePersonAccess = vi.hoisted(() => vi.fn());
 
 vi.mock("../family-context.js", () => ({
   requirePrivateTelegramOwner: vi.fn(() => ({ familyId: "family-1", role: "owner", telegramChatId: "101", userId: "owner-1" })),
@@ -32,7 +32,7 @@ vi.mock("../family-context.js", () => ({
 vi.mock("./guest-repository.js", () => ({ guestRepository: repository, loadGuestAccessPolicy: vi.fn() }));
 vi.mock("../family-repository.js", () => ({ familyRepository: family }));
 vi.mock("../telegram-delivery.js", () => ({ deliverFamilyInvitation }));
-vi.mock("../api-keys/api-key-projection.js", () => ({ apiKeyPublisher }));
+vi.mock("../members/access-closing.js", () => ({ closePersonAccess, connectedServices: vi.fn() }));
 
 import manageGuestAccess from "../tools/manage_guest_access.js";
 import { localizeTelegramInputRequest, type TelegramInputRequest } from "../telegram-interface.js";
@@ -56,7 +56,7 @@ describe("manage_guest_access", () => {
   }, 60_000);
 
   beforeEach(() => {
-    for (const fn of [...Object.values(repository), ...Object.values(family), deliverFamilyInvitation, apiKeyPublisher.publish]) {
+    for (const fn of [...Object.values(repository), ...Object.values(family), deliverFamilyInvitation, closePersonAccess]) {
       fn.mockReset();
     }
   });
@@ -148,16 +148,18 @@ describe("manage_guest_access", () => {
     expect(call).not.toHaveProperty("disabledSkills");
   });
 
-  it("closes a removed guest's API keys in the proxy, and says so when it could not", async () => {
-    repository.revokeGuest.mockResolvedValue({ revoked: true });
-    apiKeyPublisher.publish.mockResolvedValue(undefined);
+  it("ends what a removed guest had begun, and names to the owner what is left", async () => {
+    const guest = { familyId: "guest-family", telegramUserId: "777", userId: GUEST.guestUserId };
+    repository.revokeGuest.mockResolvedValue(guest);
+    closePersonAccess.mockResolvedValueOnce({ leftovers: [], unfinished: [] });
 
-    await expect(manageGuestAccess.execute({ action: "revoke", ...GUEST } as never, context)).resolves.toEqual({ revoked: true });
-    expect(apiKeyPublisher.publish).toHaveBeenCalledOnce();
+    await expect(manageGuestAccess.execute({ action: "revoke", ...GUEST } as never, context)).resolves.toEqual({ ownerMustDo: [], revoked: true });
+    expect(closePersonAccess).toHaveBeenCalledWith(guest);
 
-    apiKeyPublisher.publish.mockRejectedValue(new Error("disk full"));
-    await expect(manageGuestAccess.execute({ action: "revoke", ...GUEST } as never, context))
-      .rejects.toMatchObject({ code: "AGENT_GUEST_KEYS_NOT_CLOSED" });
+    closePersonAccess.mockResolvedValueOnce({ leftovers: ["Календарь остался."], unfinished: ["закрыть ключи API"] });
+    await expect(manageGuestAccess.execute({ action: "revoke", ...GUEST } as never, context)).resolves.toMatchObject({
+      ownerMustDo: ["Календарь остался.", expect.stringContaining("не удалось: закрыть ключи API")],
+    });
   });
 
   it("shows the owner whom a change concerns and what a link does", () => {
