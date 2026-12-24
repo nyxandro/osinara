@@ -206,6 +206,90 @@ function gate() {
     expect(await loadTurn(database(), kept.id)).toMatchObject({ finalText: "готово", status: "completed" });
   });
 
+  it("cancels the running and the waiting turn of whoever lost access, and leaves the others alone (#642)", async () => {
+    const removed = await newTestSession();
+    const running = await startMessageTurn(removed, "что у нас в планах?");
+    const waiting = await startMessageTurn(removed, "и ещё");
+    const other = await startMessageTurn(await newTestSession(), "привет");
+    await database().query(
+      `UPDATE agent_turns SET auth = jsonb_set(auth::jsonb, '{current,attributes,testMark}', '"removed"')::json WHERE session_id = $1`, [removed],
+    );
+    const answered = gate();
+    let access: "allowed" | "revoked" = "allowed";
+    // The model's whole answer arrives after the access was taken away: it must still not go out.
+    const model = scriptedModel(
+      async () => { await answered.opened; return reply("семейные планы"); }, async () => { await answered.opened; return reply("привет!"); },
+    );
+    const { events, observer } = recordingObserver();
+    const dispatcher = createTurnDispatcher({
+      resumeAccess: async (auth) => auth.current?.attributes.testMark === "removed" ? access : "allowed",
+      admit: ADMIT_ALWAYS, runnerLock: HELD_RUNNER_LOCK, runtime: testRuntime({ agent: testAgent({}), callModel: model.callModel, observer }), waitMilliseconds: 50,
+    });
+    const outcomes = Promise.all([dispatcher.run(running.id), dispatcher.run(waiting.id)]);
+    await until(async () => model.requests.length === 1);
+    const otherOutcome = dispatcher.run(other.id);
+    await until(async () => model.requests.length === 2);
+
+    expect(await dispatcher.stopRevoked()).toBe(0);
+    access = "revoked";
+    expect(await dispatcher.stopRevoked()).toBe(2);
+    expect(await dispatcher.stopRevoked()).toBe(0);
+    answered.open();
+
+    expect(await outcomes).toEqual([{ status: "cancelled" }, { status: "cancelled" }]);
+    expect(await otherOutcome).toEqual({ status: "completed", text: "привет!" });
+    expect(model.requests).toHaveLength(2);
+    expect(events.filter((event) => event.kind === "stepText").map((event) => event.turnId)).toEqual([other.id]);
+    expect(events.filter((event) => event.kind === "turnFinished" && event.outcome === "cancelled").map((event) => event.turnId)).toEqual([running.id, waiting.id]);
+    expect(await loadTurn(database(), running.id)).toMatchObject({ status: "cancelled" });
+  });
+
+  it("does not start a turn whose person lost access before it began (#642)", async () => {
+    const turn = await startMessageTurn(await newTestSession(), "привет");
+    const model = scriptedModel(reply("не должно уйти"));
+    const { events, observer } = recordingObserver();
+    const dispatcher = createTurnDispatcher({
+      resumeAccess: async () => "revoked",
+      admit: ADMIT_ALWAYS, runnerLock: HELD_RUNNER_LOCK, runtime: testRuntime({ agent: testAgent({}), callModel: model.callModel, observer }), waitMilliseconds: 50,
+    });
+
+    expect(await dispatcher.run(turn.id)).toEqual({ status: "cancelled" });
+
+    expect(model.requests).toHaveLength(0);
+    // The channel only cleans up: the turn was never announced as started.
+    expect(events).toEqual([{ kind: "turnFinished", outcome: "cancelled", turnId: turn.id }]);
+  });
+
+  it("cuts a tool short when access is taken away, and nothing follows it (#642)", async () => {
+    const turn = await startMessageTurn(await newTestSession(), "поищи");
+    let access: "allowed" | "revoked" = "allowed";
+    const entered = gate();
+    const tools = {
+      search: defineTool({
+        description: "Искать", inputSchema: z.object({}),
+        execute: async (_input, ctx) => {
+          entered.open();
+          return await new Promise((_resolve, reject) => { ctx.abortSignal.addEventListener("abort", () => reject(new Error("aborted"))); });
+        },
+      }),
+    };
+    const model = scriptedModel(toolCalls([{ id: "call-1", input: {}, name: "search" }]), reply("не должно уйти"));
+    const { events, observer } = recordingObserver();
+    const dispatcher = createTurnDispatcher({
+      resumeAccess: async () => access,
+      admit: ADMIT_ALWAYS, runnerLock: HELD_RUNNER_LOCK, runtime: testRuntime({ agent: testAgent(tools), callModel: model.callModel, observer }), waitMilliseconds: 50,
+    });
+    const outcome = dispatcher.run(turn.id);
+    await entered.opened;
+    access = "revoked";
+
+    expect(await dispatcher.stopRevoked()).toBe(1);
+
+    expect(await outcome).toEqual({ status: "cancelled" });
+    expect(model.requests).toHaveLength(1);
+    expect(events.at(-1)).toEqual({ kind: "turnFinished", outcome: "cancelled", turnId: turn.id });
+  });
+
   it("leaves an interrupted turn for the next pass when its access cannot be read (#542)", async () => {
     const sessionId = await newTestSession();
     const turn = await startMessageTurn(sessionId, "продолжи");

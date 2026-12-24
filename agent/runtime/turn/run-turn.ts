@@ -54,7 +54,7 @@ import {
   type PromptMeasurement,
 } from "./compaction.js";
 import { assistantStepText, MODEL_INACTIVITY_TIMEOUT, type StepModelCall, type StepModelResponse } from "./model-call.js";
-import { isRequestRefusal, modelCallFailure, normalizeModelCallError } from "./model-errors.js";
+import { isRequestRefusal, modelCallFailure, normalizeModelCallError, TurnCancelledError } from "./model-errors.js";
 import type { ModelOutagePatience } from "./model-outage.js";
 import { orderStepTools, toModelToolSet } from "./model-tools.js";
 import { executeStepCalls, planStepCalls, type CallJournal } from "./step-calls.js";
@@ -468,6 +468,8 @@ async function runStep(
     };
   }
   const { step } = recorded;
+  // A cancellation that landed after the model's answer still keeps it from going out.
+  if (signal.aborted) throw new TurnCancelledError();
   if (!step.textEmitted) {
     for (const event of stepTextEvents(step.response, step.finishReason)) {
       await runtime.observer.stepText({ ...event, stepIndex, turn });
@@ -551,6 +553,8 @@ async function runStep(
 }
 
 async function driveTurn(runtime: TurnRuntime, claimed: TurnRecord, signal: AbortSignal): Promise<TurnOutcome> {
+  // Cancelled before it began: nothing is prepared, called or shown.
+  if (signal.aborted) throw new TurnCancelledError();
   const parent = await sessionParent(runtime, claimed);
   let turn = await prepareTurn(runtime, claimed);
   if (turn.resumesTurnId !== null && !turn.historyStarted) turn = await settleParkedStep(runtime, turn, parent, signal);
