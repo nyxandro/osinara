@@ -250,6 +250,40 @@ const FOUND: ScheduleCheckResult = { kind: "found", output: "new letters: 1\nid 
     expect(await state(schedule.id)).toMatchObject({ position: { seen: ["reply"] }, status: "completed" });
   });
 
+  it("looks anew after a pause that came between the look and the run", async () => {
+    const schedule = await create();
+    await ownDayComes(schedule.id);
+    await look({ kind: "quiet", position: { seen: [] } });
+    await schedules.update(auth, schedule.id, { enabled: false, operationKey: "off" });
+    await schedules.update(auth, schedule.id, { enabled: true, operationKey: "on" });
+
+    await expect(ownDayRuns(inMinutes(1))).resolves.toEqual([]);
+    await look({ kind: "quiet", position: { seen: [] } }, inMinutes(1));
+    await expect(ownDayRuns(inMinutes(2))).resolves.toHaveLength(1);
+  });
+
+  it("calls the run asked for now the last one when it uses up the limit", async () => {
+    const schedule = await create({ maxRuns: 1, recurrence: { kind: "once" } });
+    await schedules.runNow(auth, schedule.id, "now");
+    await look({ kind: "quiet", position: { seen: [] } }, inMinutes(1));
+    await expect(ownDayRuns(inMinutes(1))).resolves.toMatchObject([{ ownDay: { laterDayKept: false } }]);
+  });
+
+  it("keeps the day behind a run asked for now that was paused while it waited in the chat", async () => {
+    if (executionContext === "isolated") return;
+    const firstRunAt = new Date(Date.now() + 6 * 60 * 60_000);
+    const schedule = await create({ firstRunAt, recurrence: { kind: "once" } });
+    await schedules.runNow(auth, schedule.id, "now");
+    await look({ kind: "quiet", position: { seen: [] } }, inMinutes(1));
+    const [job] = await ownDayRuns(inMinutes(1));
+    await conversationWakeupRepository.enqueue(job!);
+    await schedules.update(auth, schedule.id, { enabled: false, operationKey: "off" });
+    const claim = await conversationWakeupRepository.claimNext(LEASE);
+    await expect(conversationWakeupRepository.prepare(claim!, conversationCanonicalRouteToken)).resolves.toEqual({ kind: "withdrawn" });
+
+    await expect(schedules.update(auth, schedule.id, { enabled: true, operationKey: "on" })).resolves.toMatchObject({ nextRunAt: firstRunAt.toISOString(), status: "active" });
+  });
+
   it("looks again before the own day whose run a crash cut, instead of losing what it had found", async () => {
     if (executionContext === "conversation") return;
     const schedule = await create({ recurrence: { kind: "once" } });

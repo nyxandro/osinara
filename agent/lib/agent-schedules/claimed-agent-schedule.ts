@@ -26,7 +26,7 @@ export interface ScheduleRunCheck {
 
 export interface OwnDayRun {
   readonly at: Date;
-  /** The run was asked for now, and the day that had been set still comes after it. */
+  /** The run was asked for now, and the day that had been set still comes after it: a run of the limit is left for it. */
   readonly laterDayKept: boolean;
 }
 
@@ -124,7 +124,7 @@ export function claimedAgentSchedule(
     maxRuns: row.max_runs,
     messageThreadId: row.message_thread_id,
     nextRunAt: run.scheduledFor.toISOString(),
-    ownDay: run.ownDay ? { at: run.scheduledFor, laterDayKept: row.requested_next_run_at !== null } : null,
+    ownDay: run.ownDay ? { at: run.scheduledFor, laterDayKept: row.requested_next_run_at !== null && (row.max_runs === null || row.completed_runs + 1 < row.max_runs) } : null,
     recurrenceKind: row.recurrence_kind,
     role: row.role,
     runId: run.runId,

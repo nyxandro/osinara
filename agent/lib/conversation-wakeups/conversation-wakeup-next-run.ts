@@ -26,12 +26,12 @@ interface LeasedScheduleRow {
   requested_next_run_at: Date | null;
 }
 
+/** Its run never started, so a time set apart is the day "run it now" stood in front of: it stays for the resumption. */
 async function park(client: PoolClient, scheduleId: string, code: string | null): Promise<void> {
   await client.query(
     `UPDATE agent_schedules
         SET status = 'paused', pause_requested = false, lease_token = NULL, lease_expires_at = NULL,
-            dispatch_started_at = NULL, attempts = 0, last_error_code = $2, updated_at = now(),
-            requested_next_run_at = NULL
+            dispatch_started_at = NULL, attempts = 0, last_error_code = $2, updated_at = now()
       WHERE id = $1 AND status = 'leased'`,
     [scheduleId, code],
   );

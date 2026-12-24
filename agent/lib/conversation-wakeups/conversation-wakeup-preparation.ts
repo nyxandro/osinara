@@ -129,7 +129,7 @@ async function loadClaimed(client: PoolClient, claim: { id: string; leaseToken: 
     `SELECT schedule.id::text AS schedule_id, schedule.status::text AS schedule_status,
             run.id::text AS run_id, run.status::text AS run_status, run.scheduled_for,
             run.check_trigger, run.check_output, run.idle_review, run.person_must_hear, ${RUN_OF_OWN_DAY} AS own_day,
-            schedule.requested_next_run_at IS NOT NULL AS later_day_kept,
+            (schedule.requested_next_run_at IS NOT NULL AND schedule.completed_runs + 1 < schedule.max_runs) AS later_day_kept,
             schedule.silent_runs, schedule.silent_since, schedule.recurrence_kind,
             ${SCHEDULE_CHECK_JSON("schedule")} AS watch,
             schedule.family_id::text, schedule.author_user_id::text, schedule.scope,

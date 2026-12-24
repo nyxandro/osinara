@@ -113,19 +113,24 @@ export async function withdrawUnstartedRun(
   const keepsOwnDay = await releaseCheck(client, scheduleId, removed);
   if (code === WAKEUP_NOT_STARTED_CODE) await moveLeasedScheduleToNextRun(client, scheduleId, code, { keepsOwnDay, routine: false });
   else if (code === CONVERSATION_ROTATING_CODE) await moveLeasedScheduleToNextRun(client, scheduleId, code, { keepsOwnDay, routine: true });
-  else await parkLeasedSchedule(client, scheduleId, code);
+  else await parkLeasedSchedule(client, scheduleId, code, { runNeverStarted: true });
   return true;
 }
 
-/** Releases a leased schedule as paused; with a code, the agent sees it paused by itself. */
-export async function parkLeasedSchedule(client: PoolClient, scheduleId: string, code: string | null): Promise<void> {
+/**
+ * Releases a leased schedule as paused; with a code, the agent sees it paused by itself. A time set apart is dropped with the
+ * run that set it; before a run that never started, it is the day "run it now" stood in front of, and it stays.
+ */
+export async function parkLeasedSchedule(
+  client: PoolClient, scheduleId: string, code: string | null, options: { readonly runNeverStarted: boolean } = { runNeverStarted: false },
+): Promise<void> {
   await client.query(
     `UPDATE agent_schedules
         SET status = 'paused', pause_requested = false, lease_token = NULL, lease_expires_at = NULL,
             dispatch_started_at = NULL, attempts = 0, last_error_code = $2, updated_at = now(),
-            requested_next_run_at = NULL
+            requested_next_run_at = CASE WHEN $3::boolean THEN requested_next_run_at END
       WHERE id = $1 AND status = 'leased'`,
-    [scheduleId, code],
+    [scheduleId, code, options.runNeverStarted],
   );
   if (code !== null) {
     await client.query(

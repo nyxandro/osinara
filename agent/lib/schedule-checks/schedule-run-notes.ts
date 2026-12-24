@@ -102,11 +102,12 @@ const OWN_SEARCH = {
 } as const;
 
 /** What the absence of a find means now: a server that has not looked, or could not, has not found "nothing". */
-function lookedRule(watch: ScheduleWatch, ownDay: OwnDayRun): string {
+function lookedRule(watch: ScheduleWatch, ownDay: OwnDayRun, lastDay: boolean): string {
   if (watch.trouble !== null) {
+    if (lastDay) return "The server could not look (watch.notLookingSince says why and since when), so no finds prove nothing: check yourself what came since then, and say in the message that the server did not see it.";
     return watch.trouble.told
       ? "The server cannot look (watch.notLookingSince says why and since when), so no finds prove nothing: check yourself what came since then. The person was told of it once; if you write to them now, say that it is still so."
-      : "The last look has just failed, so no finds prove nothing: check yourself. The server will look again by itself, and the person need not hear of one failed look.";
+      : "The last look has failed, so no finds prove nothing: check yourself. The server looks again by itself, and the person need not hear of it yet.";
   }
   return watch.lookedAt !== null && watch.lookedAt.getTime() >= ownDay.at.getTime()
     ? "The server has just looked: nothing new."
@@ -118,7 +119,7 @@ function ownDayLines(watch: ScheduleWatch, ownDay: OwnDayRun, input: ScheduleRun
     "<event_check>",
     `watch: ${escapeUntrustedContextJson(describeScheduleWatch(watch, input.timezone))}`,
     "</event_check>",
-    `- ${ownDayName(ownDay)} ${lookedRule(watch, ownDay)} Do what the task has for this day, and look whether the watch can still catch the event: ${OWN_SEARCH[watch.kind]}`,
+    `- ${ownDayName(ownDay)} ${lookedRule(watch, ownDay, isLastDay(input))} Do what the task has for this day, and look whether the watch can still catch the event: ${OWN_SEARCH[watch.kind]}`,
     ...lastDayLines(input),
   ];
 }

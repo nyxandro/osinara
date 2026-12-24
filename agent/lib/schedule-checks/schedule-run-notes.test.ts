@@ -52,7 +52,7 @@ describe("scheduleRunNotes", () => {
     expect(blind).not.toContain("nothing new");
     // One failed look is no broken watch, and a day the server did not look for in time is no quiet one.
     const once = text({ ownDay: OWN_DAY, watch: { ...WATCH, trouble: { errorCode: "AGENT_MAIL_UNAVAILABLE", kind: "unavailable", since: new Date("2026-12-24T09:00:00Z"), told: false } } });
-    expect(once).toContain("need not hear of one failed look");
+    expect(once).toContain("need not hear of it yet");
     expect(text({ ownDay: OWN_DAY, watch: { ...WATCH, lookedAt: new Date("2026-12-17T09:00:00Z") } })).toContain("has not looked for this day");
     expect(own).toContain("\"sinceLocal\":\"2026-12-01 09:00:00 Europe/Moscow\"");
     expect(own).toContain("in:spam");
@@ -72,6 +72,9 @@ describe("scheduleRunNotes", () => {
     const asked = text({ ...last, ownDay: { ...OWN_DAY, laterDayKept: true } });
     expect(asked).not.toContain("last day");
     expect(asked).toContain("which still comes");
+    const failedLast = text({ ...last, watch: { ...WATCH, trouble: { errorCode: "AGENT_MAIL_UNAVAILABLE", kind: "unavailable", since: new Date("2026-12-24T05:00:00Z"), told: false } } });
+    expect(failedLast).toContain("the server did not see it");
+    expect(failedLast).not.toContain("looks again by itself");
     // Nothing on the last day promises that the watch goes on, or asks whether it is needed.
     const blindLast = text({ ...last, found: { kind: "mail", output: null, trigger: "access_lost" }, idleReview: { mustTellPerson: true, silentRuns: 2, since: new Date("2026-12-10T09:00:00Z") } });
     expect(blindLast).not.toContain("goes on by itself");
