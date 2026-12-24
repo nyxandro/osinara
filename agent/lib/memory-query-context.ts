@@ -103,7 +103,8 @@ export async function memoryQueryConversationContext(
     if (input.replyText === null && input.replyToSequenceId === null) return null;
     const replied = input.replyText ??
       await source.replyTarget({ conversationId: input.conversationId, sequenceId: input.replyToSequenceId! });
-    const text = replied === null ? "" : bounded(replied);
+    // «[GIF 0:03]» or a bare greeting names no topic: searched with, it only brings unrelated records.
+    const text = replied === null || asksMemoryNothing(replied) ? "" : bounded(replied);
     return text ? { kind: "reply", text } : null;
   }
   if (input.sourceSequence === null) return null;

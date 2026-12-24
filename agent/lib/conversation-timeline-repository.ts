@@ -187,6 +187,16 @@ async function list(input: {
 }
 
 export const conversationTimelineRepository = {
+  /** One entry of this conversation by its number, or null. */
+  async findEntry(input: { conversationId: string; sequenceId: string }): Promise<TelegramGroupJournalEntry | null> {
+    const result = await database().query<TimelineRow>(
+      `SELECT ${TIMELINE_COLUMNS} FROM telegram_group_messages AS message
+       WHERE message.conversation_id = $1 AND message.sequence_id = $2::bigint`,
+      [input.conversationId, input.sequenceId],
+    );
+    return result.rows[0] === undefined ? null : project(result.rows[0]);
+  },
+
   async listIncremental(input: {
     afterSequence: string;
     applicationSessionId: string;
@@ -228,19 +238,28 @@ export const conversationTimelineRepository = {
           "Сообщение не принадлежит проверенному разговору",
         );
       }
-      const duplicate = await client.query<{ entry_id: string; sequence_id: string }>(
-        `SELECT alias.entry_id, entry.sequence_id::text FROM telegram_group_message_ids AS alias
+      const duplicate = await client.query<{
+        entry_id: string;
+        reply_to_entry_id: string | null;
+        reply_to_message_id: string | null;
+        reply_to_sequence_id: string | null;
+        sequence_id: string;
+      }>(
+        `SELECT alias.entry_id, entry.sequence_id::text, entry.reply_to_entry_id::text,
+                entry.reply_to_message_id::text, entry.reply_to_sequence_id::text
+         FROM telegram_group_message_ids AS alias
          JOIN telegram_group_messages AS entry ON entry.id = alias.entry_id
          WHERE alias.conversation_id = $1 AND alias.telegram_message_id = $2`,
         [conversationId, messageId],
       );
-      if (duplicate.rows[0]) {
+      const known = duplicate.rows[0];
+      if (known) {
         await client.query("COMMIT");
         return {
-          entryId: duplicate.rows[0].entry_id,
-          replyTargetUnavailable: false,
-          replyToSequenceId: null,
-          sequenceId: duplicate.rows[0].sequence_id,
+          entryId: known.entry_id,
+          replyTargetUnavailable: known.reply_to_message_id !== null && known.reply_to_entry_id === null,
+          replyToSequenceId: known.reply_to_entry_id === null ? null : known.reply_to_sequence_id,
+          sequenceId: known.sequence_id,
           status: "duplicate",
         };
       }

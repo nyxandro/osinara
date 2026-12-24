@@ -64,6 +64,10 @@ describe("memoryQueryConversationContext", () => {
     expect(journal.replyTarget).not.toHaveBeenCalled();
   });
 
+  it.each(["[GIF 0:03]", "[стикер 😂]", "привет"])("borrows nothing from a replied message that names no topic: %s", async (replyText) => {
+    await expect(memoryQueryConversationContext(source(), { ...CONVERSATION, replyText, replyToSequenceId: null, text: "кто это?" })).resolves.toBeNull();
+  });
+
   it("borrows the messages before a short message that answers nothing, oldest first", async () => {
     const journal = source({ previous: ["третье", "второе", "первое"] });
 

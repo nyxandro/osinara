@@ -82,7 +82,7 @@ export interface TelegramMessageRepositories {
   proactiveDeliveries: Pick<typeof proactiveDeliveryRepository, "listPendingContext">;
   session: Pick<typeof sessionRepository, "hasRoute" | "prepareTurn">;
   telegram: TelegramRepository;
-  timeline: Pick<typeof conversationTimelineRepository, "recordInbound">;
+  timeline: Pick<typeof conversationTimelineRepository, "findEntry" | "recordInbound">;
   turnInterjections: Pick<typeof turnInterjectionRepository, "findDeliveredContentKind">;
   backgroundTasks: Pick<typeof backgroundTaskContextRepository, "listForContext">;
   conversationWakeups: Pick<typeof conversationWakeupContextRepository, "listPlanned">;

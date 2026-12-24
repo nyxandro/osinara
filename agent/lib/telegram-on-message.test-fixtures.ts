@@ -171,6 +171,7 @@ export function repositories() {
       listPlanned: vi.fn().mockResolvedValue([]),
     },
     timeline: {
+      findEntry: vi.fn().mockResolvedValue(null),
       recordInbound: vi.fn().mockResolvedValue({
         entryId: "00000000-0000-4000-8000-000000000011",
         replyTargetUnavailable: false,

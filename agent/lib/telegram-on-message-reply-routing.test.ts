@@ -7,6 +7,7 @@
  * - Timeline-proven replies without an agent route start a fresh application continuation.
  * - Ordinary replies remain messages when a previously live route rotates before turn dispatch.
  * - Only authorized HITL replies retain the runtime's synthetic reply handling.
+ * - A private reply to a known message carries the words Telegram sent beside it.
  * - Private non-HITL replies also bypass synthetic input-response delivery.
  * - Sender-less Telegram reply references continue only when their exact persisted route exists.
  * - Replies to user messages never wake the agent merely because their route is still live.
@@ -38,6 +39,28 @@ function familyGroupRepository() {
 }
 
 describe("createTelegramMessageHandler reply routing", () => {
+  it("hands the turn the words Telegram sent beside a private reply to a known message (#634)", async () => {
+    const repository = repositories();
+    repository.telegram.findIdentity.mockResolvedValue({ familyId: "family-1", role: "member", userId: "user-1" });
+    repository.timeline.recordInbound.mockResolvedValue({
+      entryId: "00000000-0000-4000-8000-000000000011", replyTargetUnavailable: false, replyToSequenceId: "40", sequenceId: "41", status: "inserted",
+    });
+    const target = { chat: { id: "telegram-101", type: "private" as const }, from: { firstName: "Осинара", id: "900", isBot: true }, messageId: "7" };
+
+    await createTelegramMessageHandler(repository)(telegramContext().context, {
+      ...privateMessage("Сделай короче"),
+      raw: {
+        date: 1_700_000_000,
+        reply_to_message: { chat: { id: "telegram-101", type: "private" }, from: { first_name: "Осинара", id: 900, is_bot: true }, message_id: 7, text: "Запеки курицу 45 минут" },
+      },
+      replyToMessage: target,
+    });
+
+    expect(repository.groupContext.prepare).toHaveBeenCalledWith(expect.objectContaining({
+      replyTargetSnapshot: { contentText: "Запеки курицу 45 минут", senderDisplayName: "Осинара", senderUsername: null }, replyToSequenceId: "40",
+    }));
+  });
+
   it("starts a normal continuation for an exact Osinara reply missing from the timeline", async () => {
     const repository = familyGroupRepository();
     repository.telegram.findIdentity.mockResolvedValue({
