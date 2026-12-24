@@ -17,8 +17,11 @@ import { callTelegramApi } from "../../runtime/telegram/api.js";
 import { TELEGRAM_API_REQUEST_TIMEOUT_MS } from "../../config.js";
 import { database } from "../database.js";
 
-/** `absent`: not in the group any more; `administrator`: only the owner can remove an administrator. */
-export type GroupRemovalOutcome = "absent" | "administrator" | "failed" | "no_rights" | "removed";
+/**
+ * `absent`: not in the group any more; `administrator`: a person has to remove an administrator; `creator`: the group is
+ * this person's own, and Telegram lets nobody remove them.
+ */
+export type GroupRemovalOutcome = "absent" | "administrator" | "creator" | "failed" | "no_rights" | "removed";
 
 export interface GroupRemoval {
   readonly outcome: GroupRemovalOutcome;
@@ -33,7 +36,8 @@ interface FamilyGroupRow { readonly telegram_chat_id: string; readonly title: st
 type TelegramCall = (method: string, body: Record<string, boolean | number | string>) => Promise<{ readonly body: unknown; readonly ok: boolean; readonly status: number }>;
 
 export interface FamilyGroupAccess {
-  readmit(input: { readonly familyId: string; readonly telegramUserId: string }): Promise<void>;
+  /** Returns the titles of the groups that still keep the person out: the owner has to lift that by hand. */
+  readmit(input: { readonly familyId: string; readonly telegramUserId: string }): Promise<readonly string[]>;
   remove(input: { readonly familyId: string; readonly telegramUserId: string }): Promise<readonly GroupRemoval[]>;
 }
 
@@ -77,7 +81,8 @@ export function createFamilyGroupAccess(dependencies: {
     if (bot.status !== "administrator" || bot.can_restrict_members !== true) return "no_rights";
     const member = result(await call("getChatMember", { chat_id, user_id: Number(telegramUserId) }), "getChatMember");
     if (member.status === "left" || member.status === "kicked") return "absent";
-    if (member.status === "administrator" || member.status === "creator") return "administrator";
+    if (member.status === "creator") return "creator";
+    if (member.status === "administrator") return "administrator";
     const banned = await call("banChatMember", { chat_id, user_id: Number(telegramUserId) });
     if (!banned.ok) throw new Error(`banChatMember answered HTTP ${banned.status}`);
     return "removed";
@@ -97,15 +102,18 @@ export function createFamilyGroupAccess(dependencies: {
 
     async readmit({ familyId, telegramUserId }) {
       const supergroups = (await dependencies.groups(familyId)).filter((group) => group.telegram_chat_id.startsWith(SUPERGROUP_CHAT_ID_PREFIX));
-      await Promise.all(supergroups.map(async (group) => {
+      const closed = await Promise.all(supergroups.map(async (group) => {
         try {
           // `only_if_banned`: without it Telegram would throw out a person who is already back in the group.
           const answer = await call("unbanChatMember", { chat_id: group.telegram_chat_id, only_if_banned: true, user_id: Number(telegramUserId) });
           if (!answer.ok) throw new Error(`unbanChatMember answered HTTP ${answer.status}`);
+          return [];
         } catch (error) {
           logged("AGENT_FAMILY_GROUP_READMISSION_FAILED", error, group);
+          return [group.title];
         }
       }));
+      return closed.flat();
     },
   };
 }

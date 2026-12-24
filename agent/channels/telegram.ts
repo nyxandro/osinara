@@ -288,6 +288,7 @@ export const telegramTurnEvents: TelegramTurnEvents = {
     // running for stops with it, and nobody is told of a failure.
     await finishConversationWakeupTurn(ctx, { kind: "withdrawn" });
     if (isScheduledSession(ctx)) await agentScheduleDispatchRepository.withdrawRun(sessionId, ctx.session.id, new Date());
+    await sessionRepository.retireCancelledSession(sessionId);
     await telegramHitlApprovalRepository.clearForAgentSession(sessionId, ctx.session.id);
   },
   async "turn.started"(data, channel, ctx) {

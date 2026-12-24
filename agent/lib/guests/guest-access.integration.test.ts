@@ -243,6 +243,19 @@ describeWithDatabase("guest access", () => {
     expect([...policy!.disabledTools]).toEqual(["bash"]);
   });
 
+  it("does not bring a removed guest back by a second link sent before the removal (#642)", async () => {
+    const owner = await createOwner();
+    const first = await guestLink(owner, "guest-call-first");
+    const second = await guestLink(owner, "guest-call-second");
+    await familyRepository.claimInvitation(first, PETR);
+    const identity = (await telegramRepository.findIdentity("guest-1"))!;
+    await guestRepository.revokeGuest({ guestDisplayName: "Пётр", guestUserId: identity.userId, hostFamilyId: owner.familyId, ownerUserId: owner.ownerId });
+
+    await expect(familyRepository.claimInvitation(second, PETR)).resolves.toBe("invalid");
+    await expect(telegramRepository.findIdentity("guest-1")).resolves.toBeNull();
+    await expect(familyRepository.claimInvitation(await guestLink(owner, "guest-call-later"), PETR)).resolves.toMatchObject({ guest: "returned" });
+  });
+
   it("gives the guest skills of the owner's library and changes only the lists given", async () => {
     const owner = await createOwner();
     await familyRepository.claimInvitation(await guestLink(owner, "guest-call-skills"), PETR);

@@ -51,6 +51,12 @@ function listFact(label: string, items: readonly string[]): string[] {
   return items.length === 0 ? [] : approvalFact(label, items.join(", "));
 }
 
+function familyRemindersFact({ familyReminders, familyRemindersPaused }: MemberHoldings): string {
+  return familyRemindersPaused === 0
+    ? `Общие напоминания: ${familyReminders}, перейдут к вам и продолжат приходить`
+    : `Общие напоминания: ${familyReminders}, перейдут к вам; из них на паузе: ${familyRemindersPaused}, они на ней и останутся`;
+}
+
 export function memberRemovalPrompt(member: MemberApprovalSubject | null, calledName: unknown): string {
   if (member === null || member.displayName !== calledName) throw memberNotFound();
   const { holdings } = member;
@@ -59,13 +65,13 @@ export function memberRemovalPrompt(member: MemberApprovalSubject | null, called
     consequence: MEMBER_REMOVAL_CONSEQUENCE,
     facts: [
       ...approvalFact("Кого", `${member.displayName} (${member.username ? `@${member.username}` : `Telegram ID ${member.telegramUserId}`})`),
-      ...(holdings.familyReminders > 0 ? [`Общие напоминания: ${holdings.familyReminders}, перейдут к вам и продолжат приходить`] : []),
+      ...(holdings.familyReminders > 0 ? [familyRemindersFact(holdings)] : []),
       ...(holdings.personalReminders > 0 ? [`Личные напоминания: ${holdings.personalReminders}, встанут на паузу`] : []),
       ...listFact("Общие сценарии, встанут на паузу", holdings.sharedScenarios.map((title) => `«${title}»`)),
       ...(holdings.personalScenarios > 0 ? [`Личные сценарии: ${holdings.personalScenarios}, встанут на паузу`] : []),
       ...listFact("Будет отключено", member.services),
       ...(holdings.familyGroups.length > 0 ? approvalFact("Семейная группа", `${quoted(holdings.familyGroups)}, бот удалит человека оттуда, если у него есть такое право`) : []),
-      ...(holdings.externalGroups.length > 0 ? approvalFact("Останется во внешних группах", quoted(holdings.externalGroups)) : []),
+      ...(holdings.externalGroups.length > 0 ? approvalFact("Останется во внешних группах и сможет писать там агенту, как любой участник", quoted(holdings.externalGroups)) : []),
     ],
   });
 }

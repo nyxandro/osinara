@@ -14,6 +14,7 @@ const dependencies = vi.hoisted(() => ({
   clearApprovals: vi.fn(),
   hasPendingOperation: vi.fn(async () => false),
   recordTurnCompleted: vi.fn(),
+  retireCancelledSession: vi.fn(),
   releaseMemoryTurnSources: vi.fn(),
   releaseResumedMemoryTurnSources: vi.fn(),
 }));
@@ -30,6 +31,7 @@ vi.mock("./sessions/session-repository.js", () => ({
   sessionRepository: {
     hasPendingOperation: dependencies.hasPendingOperation,
     recordTurnCompleted: dependencies.recordTurnCompleted,
+    retireCancelledSession: dependencies.retireCancelledSession,
   },
 }));
 vi.mock("./telegram-hitl/approval-repository.js", () => ({
@@ -106,5 +108,7 @@ describe("telegram turn session bookkeeping", () => {
 
     expect(dependencies.releaseMemoryTurnSources).toHaveBeenCalledOnce();
     expect(dependencies.releaseResumedMemoryTurnSources).toHaveBeenCalledOnce();
+    // A one-off session left open would read as work under way and hold back every deployment (#642).
+    expect(dependencies.retireCancelledSession).toHaveBeenCalledWith("application-session-1");
   });
 });

@@ -6,7 +6,9 @@
  *   background task and the sandboxes, and removes them from the family's group.
  * - Nothing of another member's changes, and the dispatchers raise no incident about the owner's decision.
  * - A confirmation that waited for the person in the family's group ends, and its card loses the buttons.
- * - A repeat finishes what follows the removal and moves nothing again.
+ * - A reminder that calls the person by name stays theirs; shared ones that quiet hours now hold back or that never got a
+ *   time are named to the owner. A reminder the owner resumes becomes the owner's.
+ * - A repeat finishes what follows the removal and moves nothing again; until then the list shows it as unfinished.
  * - The owner, a stranger, a wrong name and a caller who is no longer the owner are refused before any change.
  * - The person comes back by an ordinary invitation to what they had; a guest link does not take them.
  */
@@ -225,6 +227,46 @@ describeWithDatabase("removing a family member", () => {
     expect(await rows("SELECT status::text FROM agent_schedules WHERE author_user_id = $1", [family.masha])).toEqual([{ status: "paused" }, { status: "paused" }]);
   });
 
+  it("keeps a reminder that calls the person by name as theirs, and tells what became of the shared ones", async () => {
+    const family = await createFamily();
+    const night = await remind(family, "masha", "family", "Закрыть ворота");
+    const pills = await remind(family, "masha", "family", "Выпить таблетку");
+    await database().query("UPDATE reminders SET mention_telegram_user_id = $1, mention_name = 'Маша' WHERE id = $2", [MASHA, pills]);
+    // 09:00 UTC is noon in Moscow: inside these quiet hours of the owner's.
+    await database().query(
+      `INSERT INTO user_notification_settings (user_id, timezone, timezone_source, timezone_set_at, quiet_start, quiet_end)
+       VALUES ($1, 'Europe/Moscow', 'person', now(), '11:00', '13:00')`, [family.owner],
+    );
+    for (const [scope, owner, group, content] of [["family", null, family.groupId, "Врач в субботу"], ["personal", family.masha, null, "Стрижка"]] as const) {
+      await database().query(
+        `INSERT INTO reminder_timezone_waits (family_id, author_user_id, owner_user_id, group_id, scope, content, telegram_chat_id, local_first_run,
+                                              operation_key, input_hash, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, 'chat', '2099-01-03T10:00', $6, repeat('a', 64), '2099-01-04')`,
+        [family.familyId, family.masha, owner, group, scope, content],
+      );
+    }
+
+    const result = await removeFamilyMember({ familyId: family.familyId, memberDisplayName: "Маша", memberUserId: family.masha, ownerUserId: family.owner });
+
+    expect(result).toMatchObject({ familyRemindersNowYours: 1, pausedPersonalReminders: 1 });
+    expect(result.ownerMustDo).toEqual([
+      expect.stringContaining("«Закрыть ворота» теперь ваше и попадает в ваши тихие часы"),
+      expect.stringContaining("«Врач в субботу» (03.01.2099 10:00) так и не было поставлено"),
+    ]);
+    expect(await rows("SELECT id, author_user_id, status::text FROM reminders ORDER BY content")).toEqual([
+      { author_user_id: family.masha, id: pills, status: "paused" },
+      { author_user_id: family.owner, id: night, status: "active" },
+    ]);
+    expect(await rows("SELECT content, status FROM reminder_timezone_waits ORDER BY content")).toEqual([
+      { content: "Врач в субботу", status: "deleted" }, { content: "Стрижка", status: "waiting" },
+    ]);
+
+    // The owner may still take the marked one over: resumed, it is theirs and calls nobody.
+    await reminderRepository.update(authOf(family, "owner", "group") as never, pills, { enabled: true, operationKey: "owner-resumes" } as never);
+    expect(await rows("SELECT author_user_id, mention_name, status::text FROM reminders WHERE id = $1", [pills]))
+      .toEqual([{ author_user_id: family.owner, mention_name: null, status: "active" }]);
+  });
+
   it("ends a confirmation that waited for the person in the family's group", async () => {
     const family = await createFamily();
     const parked = await parkedInGroup(family);
@@ -254,9 +296,12 @@ describeWithDatabase("removing a family member", () => {
       "Если человек состоит в группе «Дом», удалите его оттуда сами: у бота там нет права удалять участников.",
       expect.stringContaining("не удалось: остановить программы в песочнице"),
     ]);
+    const listed = async () => (await memberRepository.list({ familyId: family.familyId, ownerUserId: family.owner })).formerMembers;
+    expect(await listed()).toEqual([expect.objectContaining({ cleanupFinished: false, displayName: "Маша", memberUserId: family.masha })]);
     telegramAnswers();
     const second = await removeFamilyMember(target);
     logged.mockRestore();
+    expect(await listed()).toEqual([expect.objectContaining({ cleanupFinished: true })]);
 
     expect(second).toMatchObject({ alreadyRemoved: true, familyRemindersNowYours: 0, ownerMustDo: [] });
     expect(calls("banChatMember")).toHaveLength(1);
@@ -289,10 +334,13 @@ describeWithDatabase("removing a family member", () => {
     await expect(familyRepository.claimInvitation(link.code, profile)).resolves.toBe("pending");
     const [candidate] = await familyRepository.listPendingInvitations(family.familyId, family.owner);
     expect(candidate).toMatchObject({ displayName: "Маша", wasMember: true });
-    await expect(familyRepository.approveInvitation({
-      approvedBy: family.owner, candidateDisplayName: "Маша", candidateTelegramUserId: MASHA, familyId: family.familyId,
-      invitationId: candidate!.invitationId, operationKey: "approve-1",
-    })).resolves.toEqual({ approved: true, returned: true });
+    // Repeated after a crash, the approval still says they are back: the ban in the group may not be lifted yet.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await expect(familyRepository.approveInvitation({
+        approvedBy: family.owner, candidateDisplayName: "Маша", candidateTelegramUserId: MASHA, familyId: family.familyId,
+        invitationId: candidate!.invitationId, operationKey: "approve-1",
+      })).resolves.toEqual({ approved: true, returned: true });
+    }
 
     await expect(telegramRepository.findIdentity(MASHA)).resolves.toMatchObject({ role: "member", userId: family.masha });
     await expect(accessWasClosed(MASHA)).resolves.toBe(false);

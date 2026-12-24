@@ -111,6 +111,19 @@ describeWithDatabase("questions about a missing timezone", () => {
     expect(sent).toHaveLength(0);
   });
 
+  it("asks nothing of a person whose access was closed, and goes on when they are back (#642)", async () => {
+    const auth = await createPerson();
+    await wait(auth, "a", "2026-11-05T12:20:00");
+    const { dependencies, sent } = fakes([]);
+    await database().query("DELETE FROM family_memberships WHERE user_id = $1", [auth.userId]);
+    await createTimezoneFollowups(dependencies).dispatch(new Date("2026-11-03T10:53:30Z"));
+    expect(sent).toHaveLength(0);
+
+    await database().query("INSERT INTO family_memberships (family_id, user_id, role) VALUES ($1, $2, 'member')", [auth.familyId, auth.userId]);
+    await createTimezoneFollowups(dependencies).dispatch(new Date("2026-11-03T10:54:30Z"));
+    expect(sent).toHaveLength(1);
+  });
+
   it("sends words without buttons when Telegram refuses them, and never repeats a refused question", async () => {
     const auth = await createPerson();
     const plain = await wait(auth, "a", "2026-11-05T12:20:00");

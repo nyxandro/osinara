@@ -118,11 +118,14 @@ export default withCallExamples(defineTool({
       });
       if (!approved.returned) return { approved: true };
       // The removal banned them in the family's group: the owner's new decision lifts that too (#642).
-      await familyGroupAccess.readmit({ familyId: owner.familyId, telegramUserId: parsed.candidate.candidateTelegramUserId });
+      const stillClosed = await familyGroupAccess.readmit({ familyId: owner.familyId, telegramUserId: parsed.candidate.candidateTelegramUserId });
       return {
         approved: true,
         returned: true,
-        nextStep: "The person is back with their memory and files. Tell the owner: add them to the family's Telegram group again; their personal reminders and scenarios are paused until they ask to resume them; the services they had connected have to be connected anew.",
+        nextStep: "The person is back with their memory and files. Tell the owner: if they are not in the family's Telegram group, add them there again; their reminders and scenarios, the shared scenarios included, stay paused until someone resumes them; the services they had connected have to be connected anew.",
+        ...(stillClosed.length === 0 ? {} : {
+          ownerMustDo: stillClosed.map((title) => `Группа «${title}» всё ещё не пускает этого человека: уберите его из списка удалённых участников в настройках группы, потом добавьте в неё.`),
+        }),
       };
     }
 

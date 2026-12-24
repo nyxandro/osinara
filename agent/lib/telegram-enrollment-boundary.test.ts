@@ -141,7 +141,7 @@ describe("handleTelegramEnrollmentBoundary", () => {
 
     expect(consumed).toBe(true);
     expect(sendMessage).toHaveBeenCalledWith(
-      "С возвращением! Доступ к агенту снова открыт: ваша память и файлы на месте, а напоминания и сценарии стоят на паузе — попросите меня их возобновить.",
+      "С возвращением! Доступ к агенту снова открыт: ваша память и файлы на месте, а напоминания и сценарии стоят на паузе — попросите меня их возобновить. Сервисы, которые вы подключали, нужно подключить заново.",
     );
     expect(logged.mock.calls.some(([line]) => String(line).includes("AGENT_GUEST_JOIN_OWNER_NOTICE_FAILED"))).toBe(true);
     expect(repository.apiKeys.publish).toHaveBeenCalledOnce();

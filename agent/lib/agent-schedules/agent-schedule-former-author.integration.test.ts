@@ -98,6 +98,24 @@ type Person = "masha" | "owner" | "petya";
     expect(await incidents()).toEqual([]);
   });
 
+  it("closes the session of a cut run of the family's group, so no deployment waits for it", async () => {
+    await create("masha", "family", "Дайджест");
+    const [job] = await claim();
+    const prepare = async (kind: "canonical" | "scheduled", token: string) => await sessionRepository.prepareTurn({
+      baseContinuationToken: token, familyId, groupId, kind, now: DUE, scope: "family", telegramForumTopicId: null, userId: null,
+    });
+    const run = await prepare("scheduled", `former:${job!.runId}`);
+    const talk = await prepare("canonical", "-100600::");
+
+    // Reported again after a crash, it finds nothing to close.
+    for (const id of [run.id, run.id, talk.id]) await sessionRepository.retireCancelledSession(id);
+
+    const sessions = await database().query("SELECT id, retired_at IS NOT NULL AS retired, task_state::text FROM conversation_sessions ORDER BY kind DESC");
+    expect(sessions.rows).toEqual(expect.arrayContaining([
+      { id: run.id, retired: true, task_state: "failed" }, { id: talk.id, retired: false, task_state: null },
+    ]));
+  });
+
   it("gives a shared scenario to the owner who starts it again, and to nobody else", async () => {
     const id = await create("masha", "family", "Дайджест");
     await loseAccess("masha");

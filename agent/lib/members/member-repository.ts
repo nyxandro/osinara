@@ -5,7 +5,8 @@
  * - `MemberSummary`, `FormerMemberSummary`, `MemberHoldings`: who is in the family and what the removal of one would touch.
  * - `MemberRemoval`: what the removal did.
  * - `memberNotFound`: the refusal for a person who is not in the list.
- * - `memberRepository`: the owner's list, one member's holdings, and the removal.
+ * - `memberRepository`: the owner's list, one member's holdings, why a person cannot be removed, the removal, and the mark
+ *   that everything after it is done.
  *
  * Key constructs:
  * - Access closes in one transaction and by one fact: the membership row is gone, and every message, press, step and
@@ -24,7 +25,7 @@ import { withTransaction } from "../connector-transactions.js";
 import { database } from "../database.js";
 import type { FamilyRole } from "../family-access.js";
 import { recordAuditEvent } from "../live-access-checks.js";
-import { handOverFamilyReminders } from "../reminders/reminder-former-author.js";
+import { type HandedOverReminders, handOverFamilyReminders, SHARED_REMINDER } from "../reminders/reminder-former-author.js";
 import { REMINDER_LIVE_STATUSES } from "../reminders/reminder-repository-helpers.js";
 
 interface OwnerScope {
@@ -42,10 +43,12 @@ export interface MemberHoldings {
   /** External groups of the family where they have written: their Telegram membership there stays. */
   readonly externalGroups: readonly string[];
   readonly familyGroups: readonly string[];
-  /** Shared reminders still ahead, paused ones included: all of them pass to the owner. */
+  /** Shared reminders still ahead, paused ones included: all of them pass to the owner as they are. */
   readonly familyReminders: number;
+  readonly familyRemindersPaused: number;
   /** Skills of the family library they wrote; the library keeps them. */
   readonly familySkills: readonly string[];
+  /** Their own ones still to come, those set through a private question in the family's group included. */
   readonly personalReminders: number;
   /** Only counted: a person's own scenarios are named to nobody else, the owner included. */
   readonly personalScenarios: number;
@@ -62,8 +65,9 @@ export interface MemberSummary {
 }
 
 export interface FormerMemberSummary {
+  /** False: some step after the removal did not finish, and repeating the removal finishes it. */
+  readonly cleanupFinished: boolean;
   readonly displayName: string;
-  /** Repeats a removal whose steps did not all finish. */
   readonly memberUserId: string;
   readonly removedAt: string;
   readonly username: string | null;
@@ -72,7 +76,9 @@ export interface FormerMemberSummary {
 export interface MemberRemoval {
   /** The person was removed before; only what follows the removal is repeated. */
   readonly alreadyRemoved: boolean;
-  readonly familyRemindersHandedOver: number;
+  readonly familyReminders: HandedOverReminders;
+  /** Shared reminders that never got a time: they waited for their author's time zone. */
+  readonly familyRemindersDropped: readonly { readonly content: string; readonly localFirstRun: string }[];
   readonly holdings: MemberHoldings;
   readonly telegramUserId: string;
 }
@@ -95,7 +101,7 @@ async function requireLiveOwner(client: PoolClient, scope: OwnerScope): Promise<
 
 async function holdingsOf(client: Pick<PoolClient, "query">, familyId: string, userId: string): Promise<MemberHoldings> {
   const found = await client.query<{
-    external_groups: string[]; family_groups: string[]; family_reminders: number; family_skills: string[]; personal_reminders: number; personal_scenarios: number; shared_scenarios: string[];
+    external_groups: string[]; family_groups: string[]; family_reminders: number; family_reminders_paused: number; family_skills: string[]; personal_reminders: number; personal_scenarios: number; shared_scenarios: string[];
   }>(
     `SELECT
        ARRAY(SELECT chat.title FROM telegram_groups AS chat
@@ -108,9 +114,12 @@ async function holdingsOf(client: Pick<PoolClient, "query">, familyId: string, u
        ARRAY(SELECT chat.title FROM telegram_groups AS chat
               WHERE chat.family_id = $1 AND chat.type = 'family_private' AND chat.disconnected_at IS NULL ORDER BY chat.title) AS family_groups,
        (SELECT count(*)::integer FROM reminders
-         WHERE family_id = $1 AND author_user_id = $2 AND scope = 'family' AND status IN ${REMINDER_LIVE_STATUSES}) AS family_reminders,
+         WHERE family_id = $1 AND author_user_id = $2 AND scope = 'family' AND ${SHARED_REMINDER} AND status IN ${REMINDER_LIVE_STATUSES}) AS family_reminders,
        (SELECT count(*)::integer FROM reminders
-         WHERE family_id = $1 AND author_user_id = $2 AND scope = 'personal' AND status IN ('active', 'leased')) AS personal_reminders,
+         WHERE family_id = $1 AND author_user_id = $2 AND scope = 'family' AND ${SHARED_REMINDER} AND status = 'paused') AS family_reminders_paused,
+       (SELECT count(*)::integer FROM reminders
+         WHERE family_id = $1 AND author_user_id = $2 AND scope <> 'group' AND NOT (scope = 'family' AND ${SHARED_REMINDER})
+           AND status IN ('active', 'leased')) AS personal_reminders,
        ARRAY(SELECT name FROM family_skills WHERE family_id = $1 AND author_user_id = $2 ORDER BY name) AS family_skills,
        (SELECT count(*)::integer FROM agent_schedules
          WHERE family_id = $1 AND author_user_id = $2 AND scope = 'personal' AND status IN ('active', 'leased')) AS personal_scenarios,
@@ -123,6 +132,7 @@ async function holdingsOf(client: Pick<PoolClient, "query">, familyId: string, u
     externalGroups: row.external_groups,
     familyGroups: row.family_groups,
     familyReminders: row.family_reminders,
+    familyRemindersPaused: row.family_reminders_paused,
     familySkills: row.family_skills,
     personalReminders: row.personal_reminders,
     personalScenarios: row.personal_scenarios,
@@ -130,17 +140,14 @@ async function holdingsOf(client: Pick<PoolClient, "query">, familyId: string, u
   };
 }
 
-/** Everything of theirs that acts by itself stops here, so no dispatcher finds it without an author. */
+/**
+ * Everything of theirs that acts by itself stops here, so no dispatcher finds it without an author. The shared reminders
+ * have passed to the owner by now; what the author still holds in the family's group is their own.
+ */
 async function stopOwnWork(client: PoolClient, familyId: string, userId: string): Promise<void> {
   await client.query(
     `UPDATE reminders SET status = 'paused', updated_at = now()
-      WHERE family_id = $1 AND author_user_id = $2 AND scope = 'personal' AND status = 'active'`,
-    [familyId, userId],
-  );
-  // A reminder waiting for its author's time zone has nobody left to answer.
-  await client.query(
-    `UPDATE reminder_timezone_waits SET status = 'deleted', resolved_at = now(), next_followup_at = NULL, updated_at = now()
-      WHERE family_id = $1 AND author_user_id = $2 AND status = 'waiting'`,
+      WHERE family_id = $1 AND author_user_id = $2 AND scope <> 'group' AND status = 'active'`,
     [familyId, userId],
   );
   // A run under way is cut by the steps after the removal and leaves its schedule paused.
@@ -153,7 +160,47 @@ async function stopOwnWork(client: PoolClient, familyId: string, userId: string)
   );
 }
 
+/**
+ * A shared reminder that waited for its author's time zone has no time to go at, and the owner's zone would be a guess: it
+ * closes, and the owner is told its text. A personal one waits on in silence, for the person may return in time.
+ */
+async function dropUnsetFamilyReminders(client: PoolClient, familyId: string, userId: string): Promise<MemberRemoval["familyRemindersDropped"]> {
+  const dropped = await client.query<{ content: string; local_first_run: string }>(
+    `UPDATE reminder_timezone_waits SET status = 'deleted', resolved_at = now(), next_followup_at = NULL, updated_at = now()
+      WHERE family_id = $1 AND author_user_id = $2 AND scope = 'family' AND status = 'waiting'
+      RETURNING content, to_char(local_first_run, 'DD.MM.YYYY HH24:MI') AS local_first_run`,
+    [familyId, userId],
+  );
+  return dropped.rows.map((row) => ({ content: row.content, localFirstRun: row.local_first_run }));
+}
+
+/** Why this person cannot be removed, or null; the approval asks it before the owner sees a card. */
+async function removalRefusal(client: Pick<PoolClient, "query">, input: Omit<MemberTarget, "ownerUserId">): Promise<AppError | null> {
+  const person = (await client.query<{ display_name: string; former: boolean; role: FamilyRole | null }>(
+    `SELECT person.display_name,
+            (SELECT role FROM family_memberships WHERE family_id = $1 AND user_id = $2) AS role,
+            EXISTS (SELECT 1 FROM former_family_members WHERE family_id = $1 AND user_id = $2) AS former
+       FROM users AS person WHERE person.id = $2`,
+    [input.familyId, input.memberUserId],
+  )).rows[0];
+  if (person === undefined || person.display_name !== input.memberDisplayName || (person.role === null && !person.former)) return memberNotFound();
+  if (person.role === null || person.role === "member") return null;
+  return new AppError("AGENT_MEMBER_IS_OWNER", "Владельца и резервного владельца убрать нельзя: без них семьёй некому управлять");
+}
+
 export const memberRepository = {
+  async removalRefusal(input: Omit<MemberTarget, "ownerUserId">): Promise<AppError | null> {
+    return await removalRefusal(database(), input);
+  },
+
+  /** Every step after the removal is done; a repeat of the removal says so again. */
+  async markCleanedUp(input: { readonly familyId: string; readonly memberUserId: string }): Promise<void> {
+    await database().query(
+      "UPDATE former_family_members SET cleaned_up_at = now() WHERE family_id = $1 AND user_id = $2 AND cleaned_up_at IS NULL",
+      [input.familyId, input.memberUserId],
+    );
+  },
+
   async list(scope: OwnerScope): Promise<{ readonly formerMembers: readonly FormerMemberSummary[]; readonly members: readonly MemberSummary[] }> {
     return await withTransaction(async (client) => {
       await requireLiveOwner(client, scope);
@@ -163,15 +210,15 @@ export const memberRepository = {
           WHERE member.family_id = $1 ORDER BY member.created_at, member.user_id`,
         [scope.familyId],
       );
-      const former = await client.query<{ display_name: string; removed_at: Date; telegram_username: string | null; user_id: string }>(
-        `SELECT former.user_id::text, former.removed_at, person.display_name, person.telegram_username
+      const former = await client.query<{ cleaned_up: boolean; display_name: string; removed_at: Date; telegram_username: string | null; user_id: string }>(
+        `SELECT former.user_id::text, former.removed_at, former.cleaned_up_at IS NOT NULL AS cleaned_up, person.display_name, person.telegram_username
            FROM former_family_members AS former JOIN users AS person ON person.id = former.user_id
           WHERE former.family_id = $1 ORDER BY former.removed_at, former.user_id`,
         [scope.familyId],
       );
       return {
         formerMembers: former.rows.map((row) => ({
-          displayName: row.display_name, memberUserId: row.user_id, removedAt: row.removed_at.toISOString(), username: row.telegram_username,
+          cleanupFinished: row.cleaned_up, displayName: row.display_name, memberUserId: row.user_id, removedAt: row.removed_at.toISOString(), username: row.telegram_username,
         })),
         members: members.rows.map((row) => ({
           displayName: row.display_name, joinedAt: row.created_at.toISOString(), memberUserId: row.user_id, role: row.role, username: row.telegram_username,
@@ -187,50 +234,38 @@ export const memberRepository = {
   async remove(input: MemberTarget): Promise<MemberRemoval> {
     return await withTransaction(async (client) => {
       await requireLiveOwner(client, input);
-      const member = (await client.query<{ display_name: string; role: FamilyRole; telegram_user_id: string }>(
-        `SELECT member.role, person.display_name, person.telegram_user_id
-           FROM family_memberships AS member JOIN users AS person ON person.id = member.user_id
-          WHERE member.family_id = $1 AND member.user_id = $2 FOR UPDATE OF member`,
-        [input.familyId, input.memberUserId],
-      )).rows[0];
-      if (member === undefined) {
-        const former = (await client.query<{ telegram_user_id: string }>(
-          `SELECT person.telegram_user_id
-             FROM former_family_members AS former JOIN users AS person ON person.id = former.user_id
-            WHERE former.family_id = $1 AND former.user_id = $2 AND person.display_name = $3`,
-          [input.familyId, input.memberUserId, input.memberDisplayName],
-        )).rows[0];
-        if (former === undefined) throw memberNotFound();
-        return {
-          alreadyRemoved: true,
-          familyRemindersHandedOver: 0,
-          holdings: await holdingsOf(client, input.familyId, input.memberUserId),
-          telegramUserId: former.telegram_user_id,
-        };
-      }
-      if (member.display_name !== input.memberDisplayName) throw memberNotFound();
-      if (member.role !== "member") {
-        throw new AppError("AGENT_MEMBER_IS_OWNER", "Владельца и резервного владельца убрать нельзя: без них семьёй некому управлять");
-      }
+      // The member's row first: their own command under way holds it until it ends.
+      const member = await client.query(
+        "SELECT 1 FROM family_memberships WHERE family_id = $1 AND user_id = $2 FOR UPDATE", [input.familyId, input.memberUserId],
+      );
+      const refusal = await removalRefusal(client, input);
+      if (refusal !== null) throw refusal;
       const holdings = await holdingsOf(client, input.familyId, input.memberUserId);
-      const familyRemindersHandedOver = await handOverFamilyReminders(client, {
+      const telegramUserId = (await client.query<{ telegram_user_id: string }>(
+        "SELECT telegram_user_id FROM users WHERE id = $1", [input.memberUserId],
+      )).rows[0]!.telegram_user_id;
+      if (member.rowCount !== 1) {
+        return { alreadyRemoved: true, familyReminders: { count: 0, heldByQuietHours: [] }, familyRemindersDropped: [], holdings, telegramUserId };
+      }
+      const familyReminders = await handOverFamilyReminders(client, {
         familyId: input.familyId, formerUserId: input.memberUserId, ownerUserId: input.ownerUserId,
       });
+      const familyRemindersDropped = await dropUnsetFamilyReminders(client, input.familyId, input.memberUserId);
       await stopOwnWork(client, input.familyId, input.memberUserId);
       await client.query("DELETE FROM family_memberships WHERE family_id = $1 AND user_id = $2", [input.familyId, input.memberUserId]);
       await client.query(
         `INSERT INTO former_family_members (family_id, user_id, removed_by) VALUES ($1, $2, $3)
-         ON CONFLICT (family_id, user_id) DO UPDATE SET removed_at = now(), removed_by = EXCLUDED.removed_by`,
+         ON CONFLICT (family_id, user_id) DO UPDATE SET removed_at = now(), removed_by = EXCLUDED.removed_by, cleaned_up_at = NULL`,
         [input.familyId, input.memberUserId, input.ownerUserId],
       );
       await recordAuditEvent(client, {
         actorUserId: input.ownerUserId,
         eventType: "member.removed",
         familyId: input.familyId,
-        metadata: { familyRemindersHandedOver, scenariosPaused: holdings.personalScenarios + holdings.sharedScenarios.length },
+        metadata: { familyRemindersHandedOver: familyReminders.count, scenariosPaused: holdings.personalScenarios + holdings.sharedScenarios.length },
         subjectId: input.memberUserId,
       });
-      return { alreadyRemoved: false, familyRemindersHandedOver, holdings, telegramUserId: member.telegram_user_id };
+      return { alreadyRemoved: false, familyReminders, familyRemindersDropped, holdings, telegramUserId };
     });
   },
 };

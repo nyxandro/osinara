@@ -5,13 +5,14 @@
  * - `manage_family_member` (section `members` of `owner_settings`): shows who is in the family and removes a member.
  *
  * The removal names the person by `memberUserId` and `memberDisplayName` from the list, so the card shows a name and the
- * database rechecks it. It can be repeated: a repeat finishes the steps that failed.
+ * database rechecks it. It is not repeated by itself after a crash (the owner's door is not replay-safe): the list then
+ * shows the removal as unfinished, and a repeat finishes the steps that are left.
  */
 import { z } from "zod";
 
 import { defineTool } from "../../runtime/tool.js";
 import { isAppError } from "../app-error.js";
-import { requirePrivateTelegramOwner } from "../family-context.js";
+import { requireFamilyCaller, requirePrivateTelegramOwner } from "../family-context.js";
 import { connectedServices } from "../members/access-closing.js";
 import { removeFamilyMember } from "../members/member-removal.js";
 import { memberRepository } from "../members/member-repository.js";
@@ -44,11 +45,12 @@ function parseInput(raw: unknown) {
 
 const TOOL_DESCRIPTION = [
   "The members of the family: who has access as a family member, and removing one of them. Guests are a separate section.",
-  "List: {\"action\":\"list\"} returns members (memberUserId, displayName, username, role, joinedAt, their connected services, shared and personal reminders and scenarios (personal ones only as a number), skills they wrote, external groups they are seen in) and formerMembers.",
-  "Remove: {\"action\":\"remove\",\"memberUserId\":\"<from list>\",\"memberDisplayName\":\"<from list>\"} closes the person's access at once: running answers, background tasks and sandbox programs stop, their connected services are disconnected, their shared reminders pass to the owner and go on, their personal reminders and scenarios are paused, and the bot removes them from the family's Telegram group when it has that right.",
+  "List: {\"action\":\"list\"} returns members (memberUserId, displayName, username, role, joinedAt, their connected services, shared and personal reminders and scenarios (personal ones only as a number), skills they wrote, external groups they are seen in) and formerMembers; cleanupFinished false there means some step after that removal did not finish: offer the owner to repeat remove for the same person, a repeat finishes the rest.",
+  "Remove: {\"action\":\"remove\",\"memberUserId\":\"<from list>\",\"memberDisplayName\":\"<from list>\"} closes the person's access at once: running answers, background tasks and sandbox programs stop, their connected services are disconnected, their shared reminders pass to the owner as they are, their personal reminders and scenarios are paused, and the bot removes them from the family's Telegram group when it has that right.",
   "Their personal memory, files and history stay stored and closed, and nobody sees them, the owner included. An ordinary family invitation brings the person back with all of it; connected services are connected anew.",
   "Remove asks for confirmation with a card that names all of this; the list does not. The owner cannot be removed.",
-  "After a removal tell the owner every sentence of ownerMustDo: it is what only they can finish.",
+  "In external groups the person stays and can still write to you there like anyone else.",
+  "After a removal tell the owner every sentence of ownerMustDo: it is what only they can finish. When a removal came back with an unknown outcome, list first and look at cleanupFinished.",
 ].join(" ");
 
 export const MANAGE_FAMILY_MEMBER_CALL_EXAMPLES: CallExamples = {
@@ -57,16 +59,20 @@ export const MANAGE_FAMILY_MEMBER_CALL_EXAMPLES: CallExamples = {
 };
 
 export default withCallExamples(defineTool({
-  // A removal under way when the process stopped goes on: every part of it finds what is left to do.
-  replaySafe: true,
-  approval: ({ toolInput }) => {
+  approval: async ({ session, toolInput }) => {
+    let parsed: ReturnType<typeof parseInput>;
     try {
-      return parseInput(toolInput).action === "list" ? "not-applicable" : "user-approval";
+      parsed = parseInput(toolInput);
     } catch (error) {
       // An invalid call goes on to execution, whose own check refuses it with an example.
       if (isAppError(error)) return "not-applicable";
       throw error;
     }
+    if (parsed.action === "list") return "not-applicable";
+    // A person who cannot be removed gets no card: the model hears why and corrects the call or explains.
+    const { familyId } = requireFamilyCaller({ session });
+    const refusal = await memberRepository.removalRefusal({ familyId, ...parsed.target });
+    return refusal === null ? "user-approval" : { reason: refusal.message, type: "denied" };
   },
   description: TOOL_DESCRIPTION,
   inputSchema: manageFamilyMemberSchema,

@@ -3,7 +3,7 @@
  *
  * Constructs covered:
  * - The bot removes the person only where it is an administrator who may, and only an ordinary participant.
- * - Every other case is told apart: no right, the person is an administrator, already gone, Telegram failed.
+ * - Every other case is told apart: no right, an administrator, the group's own creator, already gone, Telegram failed.
  * - One group's failure leaves the others.
  * - A return lifts the ban in supergroups only, and never throws a present person out.
  */
@@ -42,7 +42,7 @@ describe("family group access", () => {
     ["absent", { member: { status: "left" } }],
     ["absent", { member: { status: "kicked" } }],
     ["administrator", { member: { status: "administrator" } }],
-    ["administrator", { member: { status: "creator" } }],
+    ["creator", { member: { status: "creator" } }],
   ])("answers %s and bans nobody", async (outcome, input) => {
     const { access: groups, call } = access(input);
 
@@ -60,7 +60,14 @@ describe("family group access", () => {
   it("lifts the ban on a return, only where Telegram keeps one", async () => {
     const { access: groups, call } = access({ groups: [HOME, { telegram_chat_id: "-55", title: "Старая" }] });
 
-    await groups.readmit(PERSON);
+    await expect(groups.readmit(PERSON)).resolves.toEqual([]);
     expect(call.mock.calls).toEqual([["unbanChatMember", { chat_id: "-1001", only_if_banned: true, user_id: 777 }]]);
+  });
+
+  it("names the group that still keeps a returned person out", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { access: groups } = access({ refuse: "unbanChatMember" });
+
+    await expect(groups.readmit(PERSON)).resolves.toEqual(["Дом"]);
   });
 });

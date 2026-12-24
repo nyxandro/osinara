@@ -32,6 +32,7 @@ vi.mock("../sessions/session-repository.js", () => ({
     hasPendingOperation: dependencies.hasPendingOperation,
     recordTurnCompleted: dependencies.recordTurnCompleted,
     recordTurnFailed: dependencies.recordTurnFailed,
+    retireCancelledSession: vi.fn(),
   },
 }));
 vi.mock("../telegram-hitl/approval-repository.js", () => ({

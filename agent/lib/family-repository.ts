@@ -64,7 +64,7 @@ function invitationDeliveryAmbiguousError(): AppError {
 }
 
 export interface FamilyRepository {
-  /** `returned`: the owner had removed this person before; a repeat of the same approval says no more. */
+  /** `returned`: the owner had removed this person before; a repeat of the same approval says so again. */
   approveInvitation(input: ApproveInvitationInput): Promise<{ approved: true; returned: boolean }>;
   claimInvitation(code: string, profile: TelegramProfile): Promise<InvitationClaim>;
   createInvitation(
@@ -390,8 +390,13 @@ export const familyRepository: FamilyRepository = {
         );
       }
       if (row.status === "approved") {
+        // Repeated after a crash: the mark of the removal is gone, but what follows a return may not have happened.
+        const removedBefore = await client.query(
+          "SELECT 1 FROM audit_events WHERE family_id = $1 AND event_type = 'member.removed' AND subject_id = $2 LIMIT 1",
+          [input.familyId, row.candidate_id],
+        );
         await client.query("COMMIT");
-        return { approved: true, returned: false };
+        return { approved: true, returned: removedBefore.rowCount !== 0 };
       }
       // A candidate who claimed before becoming a guest still cannot leave their guest family's chat.
       const formerGuest = await client.query("SELECT 1 FROM guest_accounts WHERE user_id = $1", [row.candidate_id]);

@@ -6,6 +6,9 @@ CREATE TABLE former_family_members (
   user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   removed_at timestamptz NOT NULL DEFAULT now(),
   removed_by uuid REFERENCES users(id) ON DELETE SET NULL,
+  -- When every step after the removal finished: programs, services, the family's Telegram group. Null after a crash or a
+  -- failed step, so the owner's list shows a removal that has to be repeated.
+  cleaned_up_at timestamptz,
   PRIMARY KEY (family_id, user_id)
 );
 
