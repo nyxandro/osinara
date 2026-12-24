@@ -80,7 +80,7 @@ const TOOL_DESCRIPTION = [
   "Show the family candidates waiting for confirmation, create a one-time family invitation or approve a candidate from that list; only the owner can use it. Create and approve ask for confirmation, the list does not.",
   "List: {\"action\":\"list\"}.",
   "Create: {\"action\":\"create\"} with no candidate fields.",
-  "Approve: {\"action\":\"approve\",\"invitationId\":\"<UUID from the list>\",\"candidateTelegramUserId\":\"123456789\",\"candidateDisplayName\":\"Анна\"}, all three copied exactly from the chosen candidate; never guess them. A candidate with wasMember was removed by the owner before: approving brings back their memory, files and history, so say so.",
+  "Approve: {\"action\":\"approve\",\"invitationId\":\"<UUID from the list>\",\"candidateTelegramUserId\":\"123456789\",\"candidateDisplayName\":\"Анна\"}, all three copied exactly from the chosen candidate; never guess them. A candidate with wasMember was removed by the owner before: approving brings back their memory, files and history, so say so. When an approve came back with an unknown outcome, repeat it with the same three values: it finishes what is left.",
 ].join(" ");
 
 export const MANAGE_FAMILY_INVITATION_CALL_EXAMPLES: CallExamples = {
@@ -122,7 +122,7 @@ export default withCallExamples(defineTool({
       return {
         approved: true,
         returned: true,
-        nextStep: "The person is back with their memory and files. Tell the owner: if they are not in the family's Telegram group, add them there again; their reminders and scenarios, the shared scenarios included, stay paused until someone resumes them; the services they had connected have to be connected anew.",
+        nextStep: "The person is back with their memory and files. Tell the owner: if they are not in the family's Telegram group, add them there again; their personal reminders and scenarios, and those shared scenarios of theirs that nobody has resumed, stay paused until resumed; their shared reminders, and the shared scenarios the owner has resumed meanwhile, are the owner's now and stay so; the services they had connected have to be connected anew.",
         ...(stillClosed.length === 0 ? {} : {
           ownerMustDo: stillClosed.map((title) => `Группа «${title}» всё ещё не пускает этого человека: уберите его из списка удалённых участников в настройках группы, потом добавьте в неё.`),
         }),

@@ -17,7 +17,7 @@
  * - The family group's sandbox stops too: it is shared, and a program the person left running there would live on for as
  *   long as the family uses the group. Files stay.
  */
-import { LOADED_CONNECTORS } from "../../connectors/loaded-connectors.js";
+import { FAILED_CONNECTORS, LOADED_CONNECTORS } from "../../connectors/loaded-connectors.js";
 import type { FormerPerson, PersonalConnection } from "../../connectors/host/contract.js";
 import { apiKeyPublisher } from "../api-keys/api-key-projection.js";
 import { backgroundTaskRepository } from "../background-tasks/background-task-repository.js";
@@ -41,6 +41,8 @@ export interface AccessClosing {
 }
 
 export interface AccessClosingDependencies {
+  /** Titles of the services that are down and may keep something of the person: their part stays unfinished. */
+  readonly unavailableServices: readonly string[];
   readonly connections: readonly { readonly connection: PersonalConnection; readonly title: string }[];
   personalWorkspace(person: ClosedPerson): Promise<string | null>;
   publishApiKeys(): Promise<void>;
@@ -80,6 +82,7 @@ export function createAccessClosing(dependencies: AccessClosingDependencies) {
         if (leftover !== null) leftovers.push(leftover);
       })),
     ]);
+    unfinished.push(...dependencies.unavailableServices.map((title) => `отключить ${title} (сейчас не работает)`));
     return { leftovers, unfinished };
   };
 }
@@ -124,6 +127,7 @@ export const closePersonAccess = createAccessClosing({
   stopBackgroundTasks,
   stopSandboxes,
   stopTurns: stopTurnsWithoutAccess,
+  unavailableServices: FAILED_CONNECTORS.flatMap(({ declaration }) => declaration.holdsPersonalConnections ? [declaration.title] : []),
   withdrawApprovals: withdrawPersonApprovals,
 });
 

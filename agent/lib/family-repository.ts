@@ -369,7 +369,9 @@ export const familyRepository: FamilyRepository = {
            AND candidate.display_name = $5
            AND (
              (i.status = 'pending' AND i.expires_at >= now()) OR
-             (i.status = 'approved' AND i.decided_by = $2 AND i.decision_operation_key = $6)
+             (i.status = 'approved' AND i.decided_by = $2 AND EXISTS (
+               SELECT 1 FROM family_memberships AS joined WHERE joined.family_id = i.family_id AND joined.user_id = i.claimed_by
+             ))
            )
          FOR UPDATE OF i
          FOR SHARE OF approver`,
@@ -379,7 +381,6 @@ export const familyRepository: FamilyRepository = {
           input.familyId,
           input.candidateTelegramUserId,
           input.candidateDisplayName,
-          input.operationKey,
         ],
       );
       const row = invitation.rows[0];
@@ -390,7 +391,8 @@ export const familyRepository: FamilyRepository = {
         );
       }
       if (row.status === "approved") {
-        // Repeated after a crash: the mark of the removal is gone, but what follows a return may not have happened.
+        // Approved once more after a crash, as a new call: the mark of the removal is gone, but what follows a return may
+        // not have happened. For somebody removed again since, an old invitation answers nothing.
         const removedBefore = await client.query(
           "SELECT 1 FROM audit_events WHERE family_id = $1 AND event_type = 'member.removed' AND subject_id = $2 LIMIT 1",
           [input.familyId, row.candidate_id],

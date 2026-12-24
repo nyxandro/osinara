@@ -450,7 +450,7 @@ export const agentScheduleDispatchRepository = {
     const client = await database().connect();
     try {
       await client.query("BEGIN");
-      if (await pauseFormerAuthorClaim(client, job, errorCode)) {
+      if (await pauseFormerAuthorClaim(client, job)) {
         await client.query("COMMIT");
         return;
       }

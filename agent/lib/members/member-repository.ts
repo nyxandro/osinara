@@ -174,6 +174,21 @@ async function dropUnsetFamilyReminders(client: PoolClient, familyId: string, us
   return dropped.rows.map((row) => ({ content: row.content, localFirstRun: row.local_first_run }));
 }
 
+/** The first answer may have been lost in a crash: until the removal is finished its repeat names them again. */
+async function remindersDroppedByUnfinishedRemoval(client: PoolClient, familyId: string, userId: string): Promise<MemberRemoval["familyRemindersDropped"]> {
+  const dropped = await client.query<{ content: string; local_first_run: string }>(
+    `SELECT wait.content, to_char(wait.local_first_run, 'DD.MM.YYYY HH24:MI') AS local_first_run
+       FROM reminder_timezone_waits AS wait
+       JOIN former_family_members AS former ON former.family_id = wait.family_id AND former.user_id = wait.author_user_id
+      WHERE wait.family_id = $1 AND wait.author_user_id = $2 AND wait.scope = 'family' AND wait.status = 'deleted'
+        -- Both times are the removal transaction's own.
+        AND wait.resolved_at = former.removed_at AND former.cleaned_up_at IS NULL
+      ORDER BY wait.local_first_run, wait.id`,
+    [familyId, userId],
+  );
+  return dropped.rows.map((row) => ({ content: row.content, localFirstRun: row.local_first_run }));
+}
+
 /** Why this person cannot be removed, or null; the approval asks it before the owner sees a card. */
 async function removalRefusal(client: Pick<PoolClient, "query">, input: Omit<MemberTarget, "ownerUserId">): Promise<AppError | null> {
   const person = (await client.query<{ display_name: string; former: boolean; role: FamilyRole | null }>(
@@ -245,7 +260,13 @@ export const memberRepository = {
         "SELECT telegram_user_id FROM users WHERE id = $1", [input.memberUserId],
       )).rows[0]!.telegram_user_id;
       if (member.rowCount !== 1) {
-        return { alreadyRemoved: true, familyReminders: { count: 0, heldByQuietHours: [] }, familyRemindersDropped: [], holdings, telegramUserId };
+        return {
+          alreadyRemoved: true,
+          familyReminders: { count: 0, heldByQuietHours: [] },
+          familyRemindersDropped: await remindersDroppedByUnfinishedRemoval(client, input.familyId, input.memberUserId),
+          holdings,
+          telegramUserId,
+        };
       }
       const familyReminders = await handOverFamilyReminders(client, {
         familyId: input.familyId, formerUserId: input.memberUserId, ownerUserId: input.ownerUserId,

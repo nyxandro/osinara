@@ -98,6 +98,28 @@ type Person = "masha" | "owner" | "petya";
     expect(await incidents()).toEqual([]);
   });
 
+  it("leaves a one-time schedule cut on its run waiting paused, not failed", async () => {
+    const { id } = await schedules.create(auth("masha", "private"), {
+      executionContext: "isolated", firstRunAt: FIRST_RUN, operationKey: "once", recurrence: { kind: "once" },
+      scenarioPrompt: "Собери меню", scope: "personal", timezone: "UTC", title: "Меню", userRequest: "Собери меню",
+    });
+    const [job] = await claim();
+    const session = await sessionRepository.prepareTurn({
+      baseContinuationToken: `once:${job!.runId}`, familyId, groupId: null, kind: "scheduled", now: DUE, scope: "personal",
+      telegramForumTopicId: null, userId: users.masha,
+    });
+    await dispatch.markDispatchStarted(job!, { applicationSessionId: session.id });
+    await admitScheduledAgentTurn({ agentSessionId: job!.runId, agentTurnId: "turn_0", applicationSessionId: session.id, runId: job!.runId });
+    await database().query("UPDATE agent_schedules SET pause_requested = true WHERE id = $1", [id]);
+    await loseAccess("masha");
+
+    await dispatch.withdrawRun(session.id, job!.runId, DUE);
+
+    expect((await database().query("SELECT status::text, last_error_code FROM agent_schedules")).rows).toEqual([{ last_error_code: null, status: "paused" }]);
+    // The alert about failed runs reads this view: the owner's own decision is not one of them.
+    expect((await database().query("SELECT status FROM monitoring_agent_schedule_runs")).rows).toEqual([]);
+  });
+
   it("closes the session of a cut run of the family's group, so no deployment waits for it", async () => {
     await create("masha", "family", "Дайджест");
     const [job] = await claim();

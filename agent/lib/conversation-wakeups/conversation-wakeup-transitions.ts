@@ -23,7 +23,7 @@
  */
 import type { PoolClient } from "pg";
 
-import { scheduleAuthorIsGone } from "../agent-schedules/agent-schedule-former-author.js";
+import { SCHEDULE_RUN_WITHDRAWN_CODE, scheduleAuthorIsGone } from "../agent-schedules/agent-schedule-former-author.js";
 import { AppError } from "../app-error.js";
 import { database } from "../database.js";
 import { moveLeasedScheduleToNextRun } from "./conversation-wakeup-next-run.js";
@@ -123,13 +123,14 @@ export async function parkLeasedSchedule(client: PoolClient, scheduleId: string,
 }
 
 export async function failUnstartedRun(client: PoolClient, scheduleId: string, runId: string, code: string): Promise<void> {
+  // The owner took the author out of the family (#642): the wake-up waits paused, and that is no failure.
+  const withdrawn = code === DESTINATION_REVOKED_CODE && await scheduleAuthorIsGone(client, scheduleId);
   await client.query(
     `UPDATE agent_schedule_runs SET status = 'failed', error_code = $2, completed_at = now(), updated_at = now()
       WHERE id = $1 AND status IN ('dispatching', 'running')`,
-    [runId, code],
+    [runId, withdrawn ? SCHEDULE_RUN_WITHDRAWN_CODE : code],
   );
-  // The owner took the author out of the family (#642): the wake-up waits paused, and that is no failure.
-  if (code === DESTINATION_REVOKED_CODE && await scheduleAuthorIsGone(client, scheduleId)) {
+  if (withdrawn) {
     await parkLeasedSchedule(client, scheduleId, null);
     return;
   }

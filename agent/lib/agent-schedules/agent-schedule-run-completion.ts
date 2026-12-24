@@ -19,6 +19,7 @@ import type { PoolClient } from "pg";
 
 import { AppError } from "../app-error.js";
 import { recordOperationalIncident } from "../operational-incidents/owner-alerts.js";
+import { SCHEDULE_RUN_WITHDRAWN_CODE } from "./agent-schedule-former-author.js";
 import { scheduleFailureSummary } from "./agent-schedule-failure-summary.js";
 import { nextAgentScheduleOccurrence } from "./agent-schedule-next-occurrence.js";
 import { recordProactiveDelivery } from "../proactive-deliveries/proactive-delivery-repository.js";
@@ -56,7 +57,6 @@ export type AgentScheduleRunOutcome =
   | { kind: "withdrawn" }
   | { errorCode: string; kind: "failed" };
 
-const WITHDRAWN_CODE = "AGENT_SCHEDULE_ACCESS_REVOKED";
 // Silence claimed after a delivery may already have started cannot be told apart from a lost receipt.
 const SILENCE_AFTER_DELIVERY_CODE = "AGENT_SCHEDULE_DELIVERY_CONFIRMATION_MISSING";
 
@@ -125,7 +125,7 @@ export async function finishActiveAgentScheduleRun(
     ? { errorCode: SILENCE_AFTER_DELIVERY_CODE, kind: "failed" }
     : input.outcome;
   const withdrawn = outcome.kind === "withdrawn";
-  const errorCode = outcome.kind === "failed" ? outcome.errorCode : withdrawn ? WITHDRAWN_CODE : null;
+  const errorCode = outcome.kind === "failed" ? outcome.errorCode : withdrawn ? SCHEDULE_RUN_WITHDRAWN_CODE : null;
   const reportFailure = async (nextRunAt: Date | null): Promise<void> => {
     if (errorCode === null || withdrawn) return;
     await recordOperationalIncident({ key: `schedule-run:${row.run_id}`, code: "AGENT_SCHEDULE_EXECUTION_FAILED",
@@ -157,6 +157,8 @@ export async function finishActiveAgentScheduleRun(
   const next = limitReached || row.monitor_window_closed
     ? null : requested ?? await nextAgentScheduleOccurrence(client, row.schedule_id, row.recurrence_kind, input.completedAt);
   if (!next) {
+    // Cut by the owner's removal of its author, the schedule waits like the person's others; a group's own ends (#465).
+    const waits = withdrawn && row.pause_requested;
     await client.query(
       `UPDATE agent_schedules
           SET status = $2, lease_token = NULL, lease_expires_at = NULL,
@@ -165,8 +167,8 @@ export async function finishActiveAgentScheduleRun(
         WHERE id = $1`,
       [
         row.schedule_id,
-        errorCode === null ? "completed" : "failed",
-        errorCode,
+        waits ? "paused" : errorCode === null ? "completed" : "failed",
+        waits ? null : errorCode,
         input.completedAt,
         completedRuns,
       ],

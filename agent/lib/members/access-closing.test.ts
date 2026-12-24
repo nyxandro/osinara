@@ -26,6 +26,7 @@ function dependencies(overrides: Partial<AccessClosingDependencies> = {}) {
       stopBackgroundTasks: step("tasks"),
       stopSandboxes: step("sandboxes"),
       stopTurns: step("turns"),
+      unavailableServices: [],
       withdrawApprovals: step("approvals"),
       ...overrides,
     } satisfies AccessClosingDependencies,
@@ -58,6 +59,12 @@ describe("closing a person's access", () => {
     expect(closing.leftovers).toEqual(["Календарь остался."]);
     expect([...closing.unfinished].sort()).toEqual(["остановить идущие ответы", "остановить программы в песочнице"]);
     expect(failed.order).toEqual(expect.arrayContaining(["tasks", "approvals", "keys"]));
+  });
+
+  it("does not call a removal finished while a service that may hold their keys is down", async () => {
+    const { value } = dependencies({ unavailableServices: ["Почта"] });
+
+    await expect(createAccessClosing(value)(PERSON)).resolves.toEqual({ leftovers: [], unfinished: ["отключить Почта (сейчас не работает)"] });
   });
 
   it("asks no service about a person who never had a folder", async () => {

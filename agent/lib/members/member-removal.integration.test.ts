@@ -246,7 +246,8 @@ describeWithDatabase("removing a family member", () => {
       );
     }
 
-    const result = await removeFamilyMember({ familyId: family.familyId, memberDisplayName: "Маша", memberUserId: family.masha, ownerUserId: family.owner });
+    const target = { familyId: family.familyId, memberDisplayName: "Маша", memberUserId: family.masha, ownerUserId: family.owner };
+    const result = await removeFamilyMember(target);
 
     expect(result).toMatchObject({ familyRemindersNowYours: 1, pausedPersonalReminders: 1 });
     expect(result.ownerMustDo).toEqual([
@@ -260,6 +261,11 @@ describeWithDatabase("removing a family member", () => {
     expect(await rows("SELECT content, status FROM reminder_timezone_waits ORDER BY content")).toEqual([
       { content: "Врач в субботу", status: "deleted" }, { content: "Стрижка", status: "waiting" },
     ]);
+
+    // Finished, the removal has nothing left to tell; cut short by a crash, its repeat names the lost reminder again.
+    expect((await removeFamilyMember(target)).ownerMustDo).toEqual([]);
+    await database().query("UPDATE former_family_members SET cleaned_up_at = NULL");
+    expect((await removeFamilyMember(target)).ownerMustDo).toEqual([expect.stringContaining("«Врач в субботу»")]);
 
     // The owner may still take the marked one over: resumed, it is theirs and calls nobody.
     await reminderRepository.update(authOf(family, "owner", "group") as never, pills, { enabled: true, operationKey: "owner-resumes" } as never);
@@ -335,16 +341,19 @@ describeWithDatabase("removing a family member", () => {
     const [candidate] = await familyRepository.listPendingInvitations(family.familyId, family.owner);
     expect(candidate).toMatchObject({ displayName: "Маша", wasMember: true });
     // Repeated after a crash, the approval still says they are back: the ban in the group may not be lifted yet.
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      await expect(familyRepository.approveInvitation({
-        approvedBy: family.owner, candidateDisplayName: "Маша", candidateTelegramUserId: MASHA, familyId: family.familyId,
-        invitationId: candidate!.invitationId, operationKey: "approve-1",
-      })).resolves.toEqual({ approved: true, returned: true });
-    }
+    const approve = async (operationKey: string) => await familyRepository.approveInvitation({
+      approvedBy: family.owner, candidateDisplayName: "Маша", candidateTelegramUserId: MASHA, familyId: family.familyId,
+      invitationId: candidate!.invitationId, operationKey,
+    });
+    for (const operationKey of ["approve-1", "approve-2"]) await expect(approve(operationKey)).resolves.toEqual({ approved: true, returned: true });
 
     await expect(telegramRepository.findIdentity(MASHA)).resolves.toMatchObject({ role: "member", userId: family.masha });
     await expect(accessWasClosed(MASHA)).resolves.toBe(false);
     expect(await rows("SELECT id, status::text FROM reminders")).toEqual([{ id: own, status: "paused" }]);
     await expect(memberRepository.list({ familyId: family.familyId, ownerUserId: family.owner })).resolves.toMatchObject({ formerMembers: [] });
+
+    // Removed once more, they do not come back by repeating the old approval.
+    await removeFamilyMember({ familyId: family.familyId, memberDisplayName: "Маша", memberUserId: family.masha, ownerUserId: family.owner });
+    await expect(approve("approve-3")).rejects.toMatchObject({ code: "AGENT_INVITATION_NOT_APPROVABLE" });
   });
 });

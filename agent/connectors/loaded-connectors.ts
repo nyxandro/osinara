@@ -100,6 +100,9 @@ function checkRuntime(declaration: ConnectorDeclaration, runtime: ConnectorRunti
   if ((declaration.secretPatterns.length > 0) !== (runtime.capture !== undefined)) {
     throw new ConnectorRejected("invalid_runtime", "secretPatterns and capture must come together");
   }
+  if ((declaration.holdsPersonalConnections === true) !== (runtime.personalConnection !== undefined)) {
+    throw new ConnectorRejected("invalid_runtime", "holdsPersonalConnections and personalConnection must come together");
+  }
   const schedules = (runtime.schedules ?? []).map((schedule) => schedule.name);
   const serviceSkills = (runtime.serviceSkills ?? []).map((skill) => skill.name);
   uniqueWithin("schedule", schedules);

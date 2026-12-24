@@ -2,6 +2,7 @@
  * Schedules of a person the owner took out of the family, or of a removed guest (#642).
  *
  * Exports:
+ * - `SCHEDULE_RUN_WITHDRAWN_CODE`: the code of a run that ended with its author's access.
  * - `scheduleAuthorIsGone`: whether one schedule's author has lost access.
  * - `pauseFormerAuthorSchedules`: pauses every active schedule whose author has no access any more.
  * - `pauseFormerAuthorClaim`: the same for one claimed run that found its author gone; false when the author is still there.
@@ -17,6 +18,9 @@ import type { PoolClient } from "pg";
 
 import type { AgentScheduleAuthorization } from "./agent-schedule-context.js";
 import type { MutableAgentScheduleRow } from "./agent-schedule-repository-helpers.js";
+
+/** The run's code when it ended with its author's access: the monitoring view leaves such runs out of the failures. */
+export const SCHEDULE_RUN_WITHDRAWN_CODE = "AGENT_SCHEDULE_ACCESS_REVOKED";
 
 const AUTHOR_IS_GONE = `NOT EXISTS (
   SELECT 1 FROM family_memberships AS author WHERE author.family_id = schedule.family_id AND author.user_id = schedule.author_user_id
@@ -46,7 +50,6 @@ export async function pauseFormerAuthorSchedules(client: Pick<PoolClient, "query
 export async function pauseFormerAuthorClaim(
   client: Pick<PoolClient, "query">,
   job: { readonly id: string; readonly leaseToken: string; readonly runId: string },
-  errorCode: string,
 ): Promise<boolean> {
   const paused = await client.query(
     `UPDATE agent_schedules AS schedule
@@ -60,7 +63,7 @@ export async function pauseFormerAuthorClaim(
   await client.query(
     `UPDATE agent_schedule_runs SET status = 'failed', error_code = $3, completed_at = now(), updated_at = now()
       WHERE id = $1 AND lease_token = $2`,
-    [job.runId, job.leaseToken, errorCode],
+    [job.runId, job.leaseToken, SCHEDULE_RUN_WITHDRAWN_CODE],
   );
   await client.query("DELETE FROM agent_schedule_history_snapshots WHERE run_id = $1", [job.runId]);
   logPaused([job.id]);

@@ -101,10 +101,14 @@ describe("telegram turn session bookkeeping", () => {
     );
   });
 
-  it("releases a cancelled turn's sources and the turns it resumes", async () => {
-    const handler = (telegramTurnEvents as Record<string, any>)["turn.cancelled"];
+  // Recovery ends such a turn as failed with this code when the process stopped right after the owner's decision.
+  it.each([
+    ["turn.cancelled", undefined],
+    ["turn.failed", { code: "AGENT_TURN_ACCESS_REVOKED", message: "Доступ отозван" }],
+  ])("closes a turn whose person lost access the same quiet way (%s)", async (event, data) => {
+    const handler = (telegramTurnEvents as Record<string, any>)[event];
 
-    await handler(undefined, {}, context({ telegramUserId: "101" }));
+    await handler(data, {}, context({ telegramUserId: "101" }));
 
     expect(dependencies.releaseMemoryTurnSources).toHaveBeenCalledOnce();
     expect(dependencies.releaseResumedMemoryTurnSources).toHaveBeenCalledOnce();

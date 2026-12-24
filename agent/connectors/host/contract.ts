@@ -61,6 +61,11 @@ export interface ConnectorDeclaration {
    * same readers get a line saying it is unavailable instead.
    */
   readonly promptLines: Readonly<Partial<Record<ConnectorPromptReader, string>>>;
+  /**
+   * Whether it keeps something for one person alone (`personalConnection` of its runtime). Data, so a person's removal
+   * while the connector is down is not taken for finished: what it holds of theirs is still there.
+   */
+  readonly holdsPersonalConnections?: true;
   /** Patterns of the connector's secrets in the owner's private message; kept from the model even while the connector is down. */
   readonly secretPatterns: readonly RegExp[];
   /** What the connector needs outside the agent's code; a test checks it against the infrastructure files. */
