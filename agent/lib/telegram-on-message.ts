@@ -370,6 +370,12 @@ export function createTelegramMessageHandler(repositories: TelegramMessageReposi
     const plannedWakeups = ctx.ingressRecovery && turnInterjectionMarker !== null && access.userId !== null
       ? await repositories.conversationWakeups.listPlanned(ctx.ingressRecovery.updateId, access.familyId, access.userId)
       : [];
+    // A person's private chat also learns their clock, reminders and past offers, to offer one with a button (#636).
+    const reminderOffers = group === null && actor.kind === "telegram_user" && access.userId !== null
+      ? await repositories.reminderOffers.load({
+        familyId: access.familyId, now: turnStartedAt, telegramChatId: String(message.chat.id), telegramUserId: actor.id, userId: access.userId,
+      })
+      : null;
     // ...and the background tasks of this chat and topic (#519): to see a repeated request and an answer.
     const backgroundTasks = turnInterjectionMarker !== null
       ? await repositories.backgroundTasks.listForContext({ forumTopicId, telegramChatId: String(message.chat.id) })
@@ -455,6 +461,7 @@ export function createTelegramMessageHandler(repositories: TelegramMessageReposi
       profileSignals,
       profileReplyTimelineSequence: inboundTimeline.replyToSequenceId,
       plannedWakeups,
+      reminderOffers,
       shownDuringTurn,
       turnInterjectionMarker,
       storedAttachments,

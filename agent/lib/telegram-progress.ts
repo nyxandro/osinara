@@ -54,7 +54,7 @@ export type CompletedTelegramOutput =
   | { kind: "silence" };
 
 function withoutReplyButtons(markdown: string): { markdown: string; replyButtons?: CompletedReplyButtons } {
-  const reading = readReplyButtonMarkup(markdown);
+  const reading = readReplyButtonMarkup(markdown, { offers: true });
   if (reading.rows === null && reading.error === null) return { markdown };
   return { markdown: reading.markdown, replyButtons: { error: reading.error, rows: reading.rows } };
 }

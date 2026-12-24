@@ -5,7 +5,7 @@ description: Load before creating, changing, pausing, resuming, running now or d
 
 # Reminders, scenarios and wake-ups
 
-Call the first two exactly "напоминание" and "сценарий" to the person. An explicit request is enough for any of these actions: do it without additional confirmation and report success only after the tool result. Ask only for what is missing or ambiguous; do not ask again for data already known from the request and the settings.
+Call the first two exactly "напоминание" and "сценарий" to the person. An explicit request, a tap on an offered reminder button included, is enough for any of these actions: do it without additional confirmation and report success only after the tool result. Ask only for what is missing or ambiguous; do not ask again for data already known from the request and the settings.
 
 ## Reminders
 

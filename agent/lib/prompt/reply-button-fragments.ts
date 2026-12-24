@@ -34,7 +34,7 @@ When in doubt, give each button its own row: a taller message reads better than 
 
 Color carries meaning, so use it sparingly: \`success\` (green) for the main yes, \`danger\` (red) for cancel or something irreversible, \`primary\` (blue) for the main alternative; leave the rest without a style, with at most one green and one red.
 
-Do not put buttons on an answer that asks nothing, on an open question that needs free text, in a note written before a tool call, or out of habit. Do not put buttons in front of an action that asks for confirmation itself: call the tool, and the person confirms on its own card. Never describe the markup or the buttons' mechanics to the person.
+Do not put answer buttons on an answer that asks nothing, on an open question that needs free text, in a note written before a tool call, or out of habit. Do not put buttons in front of an action that asks for confirmation itself: call the tool, and the person confirms on its own card. Never describe the markup or the buttons' mechanics to the person.
 
 A tap reaches you as the person's own message \`[Tapped button «…» under your message: «…»]\`. It means exactly what typing those words would: an answer, never a confirmation. Buttons stay until the person taps one or writes anything else; if they write instead, just answer their message. In a group only the person you are answering can tap.
 

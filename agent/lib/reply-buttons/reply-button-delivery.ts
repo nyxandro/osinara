@@ -10,6 +10,7 @@
  * - `withCheckedSkipTargets`: a set whose "read" buttons name only scenarios of this chat (#480).
  *
  * Key constructs:
+ * - An offered reminder (#636) gets its label and zone right before the send, or leaves the set there.
  * - The buttons ride on the last message of the answer, after every split and aside, written into
  *   it as Telegram markup that carries only the set's token and each button's index.
  * - Answer buttons go only to the person the turn answers, in a private chat or a family group of
@@ -33,6 +34,8 @@ import {
   findAgentScheduleSkipTargets,
   type AgentScheduleSkipTarget,
 } from "../agent-schedules/agent-schedule-skip.js";
+import { settledReminderOffer } from "../reminder-offers/reminder-offer.js";
+import { reminderOfferContextRepository } from "../reminder-offers/reminder-offer-context.js";
 import {
   hasAnswerButtons,
   newReplyButtonToken,
@@ -104,6 +107,27 @@ export async function withCheckedSkipTargets(
   return withSkipTargets(rows, valid);
 }
 
+/**
+ * The set with its offered reminder dated and labelled for the person it goes to, or without the offer
+ * when it cannot go out (#636). The answer's own words lose nothing by it.
+ */
+async function withSettledReminderOffer(
+  rows: ReplyButtonRows,
+  target: { readonly addresseeTelegramUserId: string; readonly telegramChatType: string },
+  agentTurnId: string,
+): Promise<ReplyButtonRows> {
+  if (!rows.flat().some((button) => button.remind !== undefined)) return rows;
+  const settled = settledReminderOffer(rows, {
+    now: new Date(),
+    private: target.telegramChatType === "private",
+    timezone: await reminderOfferContextRepository.timezoneOf(target.addresseeTelegramUserId),
+  });
+  if (settled.refused !== null) {
+    console.info(JSON.stringify({ agentTurnId, code: "AGENT_REMINDER_OFFER_NOT_SHOWN", reason: settled.refused }));
+  }
+  return settled.rows;
+}
+
 /** Link and copy buttons alone: written into the last message, with no set to stage or activate. */
 function unstagedReplyButtons(rows: ReplyButtonRows, agentTurnId: string): TurnReplyButtons {
   return {
@@ -161,13 +185,18 @@ export function turnReplyButtons(input: {
       console.error(JSON.stringify({ agentTurnId: input.agentTurnId, code: "AGENT_REPLY_BUTTONS_FORMAT_INVALID" }));
       return null;
     }
-    // The set's token is not known yet; a fresh one has the same length, so the size is final.
-    if (!fitsTelegramRichMessage(`${chunk.text}\n\n${replyButtonMarkup(buttons, newReplyButtonToken())}`)) {
-      console.error(JSON.stringify({ agentTurnId: input.agentTurnId, code: "AGENT_REPLY_BUTTONS_TOO_LARGE" }));
-      return null;
-    }
     try {
-      const checked = await withCheckedSkipTargets(buttons, target, input.agentTurnId);
+      const checked = await withSettledReminderOffer(
+        await withCheckedSkipTargets(buttons, target, input.agentTurnId), target, input.agentTurnId,
+      );
+      if (checked.length === 0) return null;
+      // The set's token is not known yet; a fresh one has the same length, so the size is final.
+      if (!fitsTelegramRichMessage(`${chunk.text}\n\n${replyButtonMarkup(checked, newReplyButtonToken())}`)) {
+        console.error(JSON.stringify({ agentTurnId: input.agentTurnId, code: "AGENT_REPLY_BUTTONS_TOO_LARGE" }));
+        return null;
+      }
+      // Only link and copy buttons are left beside an offer that could not go out: nothing waits for a press.
+      if (!hasAnswerButtons(checked)) return { setId: null, text: `${chunk.text}\n\n${replyButtonMarkup(checked)}` };
       // A replay of the same turn finds its staged set again and keeps its token.
       const set = await replyButtonRepository.stageForTurn({
         ...target,
@@ -211,14 +240,14 @@ export function turnReplyButtons(input: {
         console.error(JSON.stringify({ agentTurnId: input.agentTurnId, code: "AGENT_REPLY_BUTTONS_REJECTED" }));
         sentWithoutButtons = true;
         try {
-          await replyButtonRepository.discard(attached.setId);
+          if (attached.setId !== null) await replyButtonRepository.discard(attached.setId);
         } catch (discardError) {
           // The set stays staged and is never activated: nobody can tap buttons that were not sent.
-          logFailure("AGENT_REPLY_BUTTONS_DISCARD_FAILED", discardError, { setId: attached.setId });
+          logFailure("AGENT_REPLY_BUTTONS_DISCARD_FAILED", discardError, { setId: String(attached.setId) });
         }
         return await post(chunk.text);
       }
-      if (sent.refusedFiles !== undefined) {
+      if (sent.refusedFiles !== undefined && attached.setId !== null) {
         // The buttons went out under these words; the files they name in the staged text did not.
         try {
           await replyButtonRepository.replaceMessageText(attached.setId, withRefusedFiles(chunk.text, sent.refusedFiles));

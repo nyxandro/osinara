@@ -15,6 +15,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
 import { closeDatabase, database } from "../database.js";
+import { reminderOfferContextRepository } from "../reminder-offers/reminder-offer-context.js";
 import { sessionRepository } from "../sessions/session-repository.js";
 import { replyButtonRepository } from "./reply-button-repository.js";
 
@@ -179,6 +180,49 @@ describeWithDatabase("reply button repository", () => {
     });
 
     expect(dismissed.map((set) => set.id)).toEqual([plain.id]);
+  });
+
+  it("keeps an offered reminder when the person writes something else, and remembers it with its outcome (#636)", async () => {
+    const family = await database().query<{ id: string }>("INSERT INTO families (name) VALUES ('Предложения') RETURNING id");
+    const user = await database().query<{ id: string }>(
+      "INSERT INTO users (telegram_user_id, display_name) VALUES ('101', 'Владелец') RETURNING id");
+    const [familyId, userId] = [family.rows[0]!.id, user.rows[0]!.id];
+    await database().query("INSERT INTO family_memberships (family_id, user_id, role) VALUES ($1, $2, 'owner')", [familyId, userId]);
+    const facts = { familyId, now: new Date(), telegramChatId: "101", telegramUserId: "101", userId };
+    await expect(reminderOfferContextRepository.load(facts)).resolves.toBeNull();
+    await database().query("INSERT INTO user_notification_settings (user_id, timezone, timezone_source, timezone_set_at) VALUES ($1, 'Asia/Omsk', 'person', now())", [userId]);
+    await expect(reminderOfferContextRepository.timezoneOf("101")).resolves.toBe("Asia/Omsk");
+    await database().query(
+      `INSERT INTO reminders (family_id, owner_user_id, author_user_id, scope, content, timezone, telegram_chat_id,
+         recurrence_anchor_local, due_at, available_at)
+       VALUES ($1, $2, $2, 'personal', 'Оплатить интернет', 'Asia/Omsk', '101', now(), '2099-01-02T04:00:00Z', '2099-01-02T04:00:00Z')`,
+      [familyId, userId]);
+    const offer = async (turn: string, message: string, token: string, about: string) => {
+      const set = await replyButtonRepository.stageForTurn({
+        ...TARGET, agentSessionId: "wrun_1", agentTurnId: turn, messageText: "Полис до 30 декабря", token,
+        buttons: [[{ remind: { about, at: "2099-12-28T10:00", timezone: "Asia/Omsk" }, text: "⏰ Напомнить 28 декабря в 10:00" }]],
+      });
+      await replyButtonRepository.activate(set.id, message, []);
+    };
+    await offer("turn_offer", "62", "O".repeat(22), "Продлить полис");
+    await offer("turn_taken", "63", "Q".repeat(22), "Оплатить школу");
+    await pressOf({ telegramMessageId: "63", token: "Q".repeat(22) });
+
+    await expect(replyButtonRepository.hasActiveForAddressee({ addresseeTelegramUserId: "101", telegramChatId: "101" })).resolves.toBe(false);
+    await expect(replyButtonRepository.dismissForAddressee({
+      addresseeTelegramUserId: "101", afterUpdateId: "9000", telegramChatId: "101", writtenAt: new Date(Date.now() + 1_000),
+    })).resolves.toEqual([]);
+
+    const known = await reminderOfferContextRepository.load(facts);
+    expect(known).toMatchObject({ reminders: [{ content: "Оплатить интернет", dueAt: new Date("2099-01-02T04:00:00Z") }], timezone: "Asia/Omsk" });
+    expect(known!.offers.map(({ about, at, tapped }) => ({ about, at, tapped }))).toEqual([
+      { about: "Оплатить школу", at: "2099-12-28T10:00", tapped: true },
+      { about: "Продлить полис", at: "2099-12-28T10:00", tapped: false },
+    ]);
+    // An offer of two months ago is no longer brought, and another person's is never seen.
+    await database().query("UPDATE telegram_reply_button_sets SET created_at = now() - interval '60 days' WHERE agent_turn_id = 'turn_offer'");
+    expect((await reminderOfferContextRepository.load(facts))!.offers).toHaveLength(1);
+    expect((await reminderOfferContextRepository.load({ ...facts, telegramUserId: "202" }))!.offers).toEqual([]);
   });
 
   it("keeps a widget card's buttons apart from the turn that sent it (#480)", async () => {

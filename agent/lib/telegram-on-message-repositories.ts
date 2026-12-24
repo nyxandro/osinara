@@ -51,6 +51,7 @@ import type {
 import { memoryReviewRepository } from "./memory-review/memory-review-repository.js";
 import { turnInterjectionRepository } from "./turn-interjection/turn-interjection-repository.js";
 import { conversationWakeupContextRepository } from "./conversation-wakeups/conversation-wakeup-context.js";
+import { reminderOfferContextRepository } from "./reminder-offers/reminder-offer-context.js";
 
 export interface TelegramMessageRepositories {
   attachmentReferences: Pick<TelegramGroupAttachmentRepository, "captureReplyTarget" | "record">;
@@ -86,6 +87,7 @@ export interface TelegramMessageRepositories {
   turnInterjections: Pick<typeof turnInterjectionRepository, "findDeliveredContentKind">;
   backgroundTasks: Pick<typeof backgroundTaskContextRepository, "listForContext">;
   conversationWakeups: Pick<typeof conversationWakeupContextRepository, "listPlanned">;
+  reminderOffers: Pick<typeof reminderOfferContextRepository, "load">;
 }
 
 // Production wiring stays separate from authorization flow so tests can replace every side effect.
@@ -112,4 +114,5 @@ export const productionTelegramMessageRepositories = {
   turnInterjections: turnInterjectionRepository,
   backgroundTasks: backgroundTaskContextRepository,
   conversationWakeups: conversationWakeupContextRepository,
+  reminderOffers: reminderOfferContextRepository,
 } satisfies TelegramMessageRepositories;
