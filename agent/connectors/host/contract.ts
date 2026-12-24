@@ -10,6 +10,8 @@
  * - `ConnectorTool`, `DynamicConnectorTools`, `ConnectorToolZone`, `ConnectorView`: tools and where they show.
  * - `ConnectorSchedule`: a minute task; the core runs it under the release's gate and reports its heartbeat.
  * - `ConnectorPromptReader`: who reads a connector's line of the model's instructions.
+ * - `PersonalConnection`, `FormerPerson`: what the connector holds for one person, and its removal once the owner
+ *   closed their access.
  * - `ConnectorCaller`, `ConnectorPresence`: the verified caller a connector learns only from the core.
  * - `InstalledConnector`, `ConnectorModule`: one line of the installed list.
  * - `ConnectorRunnerProfile`: how the sandbox runner starts the connector's own program with a live token.
@@ -135,7 +137,28 @@ export interface ConnectorSchedule {
   run(): Promise<unknown>;
 }
 
+/** A person whose access the owner has closed: a removed member or a removed guest (#642). */
+export interface FormerPerson {
+  readonly familyId: string;
+  readonly userId: string;
+  /** Their personal workspace, which stays with its data. */
+  readonly workspaceId: string;
+}
+
+/** What a connector holds for one person alone. */
+export interface PersonalConnection {
+  /** Whether the person has connected their own account, for the owner's confirmation. */
+  exists(person: FormerPerson): Promise<boolean>;
+  /**
+   * Lets go of it once the person's access is closed. They have no membership by then, so nothing here may ask for
+   * their live right. It may run again and must then find nothing to do. The outer service being down must not keep the
+   * credentials here; what could not be cleaned there is said in `leftover`, one Russian sentence for the owner.
+   */
+  close(person: FormerPerson): Promise<{ readonly leftover: string | null }>;
+}
+
 export interface ConnectorRuntime {
+  readonly personalConnection?: PersonalConnection;
   readonly tools?: readonly ConnectorTool[];
   readonly dynamicTools?: DynamicConnectorTools;
   /**
