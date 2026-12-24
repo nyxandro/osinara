@@ -4,6 +4,7 @@
  * Constructs covered:
  * - A button a wake-up in the conversation parked on continues as that wake-up: the auth names its schedule, so the
  *   continuation acts like the wake-up did.
+ * - A turn that could offer a reminder still can after its button (#636); one that could not gets no such mark.
  * - Any other parked turn — an ordinary one, a background task's result — gets no such mark.
  */
 import type { PoolClient } from "pg";
@@ -31,7 +32,7 @@ const ROW: ApprovalAuthRow = {
   thread_id: "00000000-0000-4000-8000-000000000005",
 };
 
-function client(wakeupScheduleOfTurn: Record<string, string>) {
+function client(wakeupScheduleOfTurn: Record<string, string>, offersShown = false) {
   const queries: { params: unknown[]; sql: string }[] = [];
   const fake = {
     queries,
@@ -42,6 +43,7 @@ function client(wakeupScheduleOfTurn: Record<string, string>) {
         const scheduleId = wakeupScheduleOfTurn[params[1] as string];
         return { rows: scheduleId === undefined ? [] : [{ schedule_id: scheduleId }] };
       }
+      if (sql.includes("FROM agent_turns")) return { rows: [{ shown: offersShown }] };
       throw new Error(`unexpected query: ${sql}`);
     },
   };
@@ -60,6 +62,13 @@ describe("resolveCurrentApprovalAuth", () => {
     const auth = await resolveCurrentApprovalAuth(client({}), ROW);
     expect(auth?.attributes).toMatchObject({ telegramApprovalContinuation: "true" });
     expect(auth?.attributes).not.toHaveProperty("conversationScheduleId");
+  });
+
+  it("lets the answer after the button offer a reminder only when the parked turn could (#636)", async () => {
+    const fake = client({}, true);
+    expect((await resolveCurrentApprovalAuth(fake, ROW))?.attributes).toMatchObject({ reminderOffersShown: "true" });
+    expect(fake.queries.find((query) => query.sql.includes("FROM agent_turns"))!.params).toEqual(["agent-session", "turn-parked", "reminderOffersShown"]);
+    expect((await resolveCurrentApprovalAuth(client({}), ROW))?.attributes).not.toHaveProperty("reminderOffersShown");
   });
 
   it("looks the wake-up up only within the approval's own family and among conversation wake-ups", async () => {

@@ -50,7 +50,7 @@ import {
 } from "./telegram-reply-routing.js";
 import { authorizeTelegramReply } from "./telegram-reply-authorization.js";
 import { telegramReplyAttachmentTarget } from "./telegram-reply-attachment.js";
-import { telegramReplyTargetProjection } from "./telegram-reply-target-snapshot.js";
+import { replyTargetForTurn } from "./telegram-reply-target.js";
 import {
   productionTelegramMessageRepositories,
   type TelegramMessageRepositories,
@@ -370,6 +370,12 @@ export function createTelegramMessageHandler(repositories: TelegramMessageReposi
     const plannedWakeups = ctx.ingressRecovery && turnInterjectionMarker !== null && access.userId !== null
       ? await repositories.conversationWakeups.listPlanned(ctx.ingressRecovery.updateId, access.familyId, access.userId)
       : [];
+    // A person's private chat also learns their clock, reminders and past offers, to offer one with a button (#636).
+    const reminderOffers = group === null && actor.kind === "telegram_user" && access.userId !== null
+      ? await repositories.reminderOffers.load({
+        familyId: access.familyId, now: turnStartedAt, telegramChatId: String(message.chat.id), telegramUserId: actor.id, userId: access.userId,
+      })
+      : null;
     // ...and the background tasks of this chat and topic (#519): to see a repeated request and an answer.
     const backgroundTasks = turnInterjectionMarker !== null
       ? await repositories.backgroundTasks.listForContext({ forumTopicId, telegramChatId: String(message.chat.id) })
@@ -382,13 +388,11 @@ export function createTelegramMessageHandler(repositories: TelegramMessageReposi
         now: turnStartedAt,
       })
       : null;
-    // One verification of the reply target serves both projections: its full text is needed only
-    // when the application cannot resolve the target itself, the highlighted fragment always.
-    const replyTarget = telegramReplyTargetProjection(message);
-    const replyTargetSnapshot = inboundTimeline?.replyTargetUnavailable
-      ? replyTarget.snapshot
-      : null;
-    const replyQuotedText = replyTarget.quotedText;
+    // The turn context shows the target's words when the timeline of the turn does not hold it, the
+    // highlighted fragment always.
+    const { quotedText: replyQuotedText, snapshot: replyTargetSnapshot } = await replyTargetForTurn({
+      botUsername, conversationId: group ? null : conversation.id, message, replyToSequenceId: inboundTimeline?.replyToSequenceId ?? null,
+    }, repositories.timeline);
     const preparedGroupTurnContext = inboundTimeline
       ? await repositories.groupContext.prepare({
           applicationSessionId: appSession.id,
@@ -457,6 +461,7 @@ export function createTelegramMessageHandler(repositories: TelegramMessageReposi
       profileSignals,
       profileReplyTimelineSequence: inboundTimeline.replyToSequenceId,
       plannedWakeups,
+      reminderOffers,
       shownDuringTurn,
       turnInterjectionMarker,
       storedAttachments,

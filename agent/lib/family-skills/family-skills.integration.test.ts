@@ -382,7 +382,7 @@ describeWithDatabase("family skill library", () => {
     );
 
     expect(manageTelegramGroup.approval?.({ toolInput: { action: "update_skills", skillAllowlist: [], telegramChatId: f.groupChatId } } as never)).toBe("not-applicable");
-    expect(manageTelegramGroup.approval?.({ toolInput: { action: "update_policy", messageMode: "all", telegramChatId: f.groupChatId, toolAllowlist: [] } } as never)).toBe("user-approval");
+    expect(manageTelegramGroup.approval?.({ ...owner(), toolInput: { action: "update_policy", messageMode: "all", telegramChatId: f.groupChatId, toolAllowlist: [] } } as never)).toBe("user-approval");
     await expect(update(["weather", "pdf"])).rejects.toMatchObject({ code: "AGENT_GROUP_SKILL_NEEDS_BASH" });
     await expect(update(["behavior-preferences"])).resolves.toMatchObject({ skillsUpdated: true });
     expect((await notices({ userId: f.owner.id })).at(-1)).toBe(`Скиллы группы «Group 5506» теперь: behavior-preferences.`);

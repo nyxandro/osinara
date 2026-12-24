@@ -32,6 +32,8 @@ import {
 } from "./conversation-wakeups/conversation-wakeup-context.js";
 import type { TurnInterjectionContentKind } from "./turn-interjection/turn-interjection-repository.js";
 import { formatBackgroundTasksContext } from "./background-tasks/background-task-context.js";
+import { REMINDER_OFFERS_ATTRIBUTE } from "./reminder-offers/reminder-offer.js";
+import { formatReminderOffersContext, type ReminderOfferFacts } from "./reminder-offers/reminder-offer-context.js";
 import type { BackgroundTask } from "./background-tasks/background-task-records.js";
 
 /**
@@ -72,6 +74,8 @@ export function buildTelegramTurnResult(input: {
   pendingDelivery: { context: string; cursor: string } | null;
   /** Open wake-ups of this chat's conversation, so the message can be related to them. */
   plannedWakeups: readonly PlannedConversationWakeup[];
+  /** The person's clock, reminders and past offers in their private chat; null where no reminder is offered (#636). */
+  reminderOffers: ReminderOfferFacts | null;
   profileReplyTimelineSequence: string | null;
   profileSignals: {
     explicitMentionTelegramUserIds: readonly string[];
@@ -106,6 +110,8 @@ export function buildTelegramTurnResult(input: {
   if (input.turnInterjectionMarker) context.push(turnInterjectionMarkerContext(input.turnInterjectionMarker));
   const plannedWakeups = formatPlannedWakeupsContext(input.plannedWakeups);
   if (plannedWakeups) context.push(plannedWakeups);
+  const reminderOffers = formatReminderOffersContext(input.reminderOffers);
+  if (reminderOffers) context.push(reminderOffers);
   const backgroundTasks = formatBackgroundTasksContext(input.backgroundTasks, input.turnStartedAt);
   if (backgroundTasks) context.push(backgroundTasks);
   const pause = groupPauseContext(input.group, input.turnContext);
@@ -119,6 +125,7 @@ export function buildTelegramTurnResult(input: {
         ...(input.group ? { groupType: input.group.type } : {}),
         ...(input.groupTurnTrigger === null ? {} : { telegramGroupTurnTrigger: input.groupTurnTrigger }),
         memoryScopes: input.access.memoryScopes,
+        ...(input.reminderOffers === null ? {} : { [REMINDER_OFFERS_ATTRIBUTE]: "true" }),
         ...(input.pendingDelivery ? { proactiveDeliveryCursor: input.pendingDelivery.cursor } : {}),
         role: input.access.role,
         sandboxSessionId: input.appSession.sandboxSessionId,

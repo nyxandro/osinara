@@ -104,6 +104,7 @@ describe("buildSandboxContainerOptions", () => {
     });
     expect(options.Env).toEqual(expect.arrayContaining([
       // An idle Chrome holds ~700 MB; restore keeps logins, so it closes after 10 minutes, not an hour.
+      "AGENT_BROWSER_CONTENT_BOUNDARIES=1",
       "AGENT_BROWSER_IDLE_TIMEOUT_MS=600000",
       "AGENT_BROWSER_RESTORE=osinara",
       "AGENT_BROWSER_RESTORE_SAVE=auto",

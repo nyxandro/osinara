@@ -38,6 +38,7 @@ import { parseTelegramUpdate, type TelegramCallbackQuery, type TelegramMessage }
 import type { AgentScheduleSkipOutcome } from "../agent-schedules/agent-schedule-skip.js";
 import { skipAgentScheduleForDay } from "../agent-schedules/agent-schedule-skip.js";
 import { AppError } from "../app-error.js";
+import { reminderOfferPressText } from "../reminder-offers/reminder-offer.js";
 import { telegramBaseContinuationToken } from "../telegram-reply-routing.js";
 import {
   DISMISSED_REPLY_CAPTION,
@@ -93,6 +94,14 @@ export function replyButtonPressText(label: string, messageText: string): string
   return `[Tapped button «${label}» under your message: «${quote(messageText)}»]`;
 }
 
+/** The same for the button that was tapped: an offered reminder names what to set and when (#636). */
+function pressTextOf(set: ReplyButtonSet, label: string, messageText: string, pressedAt: Date): string {
+  const offer = set.buttons.flat()[set.selectedIndex!]?.remind;
+  return offer === undefined
+    ? replyButtonPressText(label, messageText)
+    : reminderOfferPressText(label, offer, quote(messageText), pressedAt);
+}
+
 function presserName(query: TelegramCallbackQuery): string {
   return [query.from.firstName, query.from.lastName].filter(Boolean).join(" ");
 }
@@ -125,7 +134,7 @@ function pressMessage(query: TelegramCallbackQuery, set: ReplyButtonSet, updateI
     date: Math.floor(set.resolvedAt.getTime() / 1_000),
     from: rawObject(query.raw.from, "from"),
     message_id: REPLY_BUTTON_PRESS_MESSAGE_ID_BASE + update,
-    text: replyButtonPressText(label, set.messageText),
+    text: pressTextOf(set, label, set.messageText, set.resolvedAt),
     ...(original.is_topic_message === true ? { is_topic_message: true } : {}),
     ...(original.message_thread_id === undefined ? {} : { message_thread_id: original.message_thread_id }),
     ...(reply ? { reply_to_message: original } : {}),

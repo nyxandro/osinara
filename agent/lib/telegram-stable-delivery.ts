@@ -11,6 +11,7 @@
 import type { TelegramChatType } from "../runtime/telegram/inbound.js";
 import type { TelegramEventContext } from "../runtime/telegram/channel-types.js";
 
+import { linkPreviewOptions } from "../runtime/telegram/link-preview.js";
 import { AppError } from "./app-error.js";
 
 const TELEGRAM_SERVER_ERROR_STATUS = 500;
@@ -94,6 +95,7 @@ async function requestStableTelegramMessage(
     ...(channel.state.messageThreadId === null
       ? {}
       : { message_thread_id: channel.state.messageThreadId }),
+    ...linkPreviewOptions(payload.text),
     ...payload,
   });
   const body = response.body as {

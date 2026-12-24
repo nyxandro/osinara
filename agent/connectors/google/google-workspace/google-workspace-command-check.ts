@@ -4,13 +4,15 @@
  * Exports:
  * - `classifyGoogleWorkspaceCommand`, `classifyModelFacingGoogleWorkspaceCommand`, `isGoogleWorkspaceAccessGrant`,
  *   `googleWorkspaceAttachmentArguments`: the allowlist's answers; a refusal becomes the error the model corrects from — a `ModelFacingError` for a
- *   forbidden command, an `AppError` for parameters too large to show on a card.
+ *   forbidden command, an `AppError` for parameters too large to show on a card. The model-facing one also refuses a
+ *   Gmail search Gmail would answer with silence (`gmail-search-date.ts`).
  * - `GoogleWorkspaceCommandKind`.
  *
  * The allowlist itself (`google-workspace-command-policy.ts`) imports nothing outside Google's folder, because
  * the sandbox runner bundles it to check every command again; the translation lives here, at the agent's side.
  */
 import { AppError, ModelFacingError } from "../../host/tools.js";
+import { gmailSearchDateRefusal } from "./gmail-search-date.js";
 import { GoogleWorkspaceCommandRefusal } from "./google-workspace-command-errors.js";
 import * as policy from "./google-workspace-command-policy.js";
 
@@ -43,7 +45,10 @@ export function classifyGoogleWorkspaceCommand(argv: readonly string[]): policy.
 }
 
 export function classifyModelFacingGoogleWorkspaceCommand(argv: readonly string[]): policy.GoogleWorkspaceCommandKind {
-  return checked(() => policy.classifyModelFacingGoogleWorkspaceCommand(argv));
+  const kind = checked(() => policy.classifyModelFacingGoogleWorkspaceCommand(argv));
+  const searchRefusal = gmailSearchDateRefusal(argv);
+  if (searchRefusal !== null) throw searchRefusal;
+  return kind;
 }
 
 export function isGoogleWorkspaceAccessGrant(argv: readonly string[]): boolean {

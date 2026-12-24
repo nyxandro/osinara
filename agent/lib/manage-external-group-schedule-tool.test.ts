@@ -39,7 +39,9 @@ function approvalFor(toolInput: unknown): unknown {
   );
 }
 
-const context = { callId: "call-1" } as ToolContext;
+// An ordinary turn of a person: a turn without one changes no schedule (`unattended-change.test.ts`).
+const session = { auth: { current: null, initiator: null }, id: "session-1", turn: { id: "turn-1", sequence: 1 } };
+const context = { callId: "call-1", session } as unknown as ToolContext;
 
 describe("manage_external_group_schedule", () => {
   beforeEach(() => {

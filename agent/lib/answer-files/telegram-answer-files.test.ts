@@ -4,6 +4,8 @@
  * Constructs covered:
  * - A delegated child answers its parent, and a turn of another channel answers no chat: their file
  *   paths are text, never checked or resolved.
+ * - An offered reminder (#636) passes in a turn that may offer and goes back when its time has passed; any other
+ *   turn's answer with one goes back too.
  * - Foreign letters in Russian text send a group's answer back; in a private chat it goes out as it is.
  * - A corrected answer goes back only over foreign letters left inside a Russian word.
  */
@@ -14,6 +16,9 @@ vi.mock("./answer-file-resolution.js", async (importOriginal) => ({
   ...await importOriginal<typeof import("./answer-file-resolution.js")>(),
   answerFileResolver: { resolve },
 }));
+
+const { timezoneOf } = vi.hoisted(() => ({ timezoneOf: vi.fn() }));
+vi.mock("../reminder-offers/reminder-offer-context.js", () => ({ reminderOfferContextRepository: { timezoneOf } }));
 
 import { checkTelegramAnswer } from "./telegram-answer-files.js";
 
@@ -51,6 +56,48 @@ describe("answer file check scope", () => {
 
     expect(notice).toContain("Your answer was not delivered: its buttons cannot go out.");
     expect(notice).toContain("Telegram");
+  });
+
+  it.each([
+    ["ahead, in a turn that may offer", { reminderOffersShown: "true", telegramChatType: "private" }, "2099-01-08T10:00", undefined],
+    ["in the past", { reminderOffersShown: "true", telegramChatType: "private" }, "2020-01-08T10:00", "прошедшее время 2020-01-08T10:00"],
+    ["in a wake-up of a private chat", { telegramChatType: "private" }, "2099-01-08T10:00", "только под ответом на сообщение человека"],
+    ["in a family group", { telegramChatType: "supergroup" }, "2099-01-08T10:00", "только под ответом на сообщение человека"],
+  ])("checks an offered reminder %s (#636)", async (_name, attributes, at, expected) => {
+    timezoneOf.mockResolvedValue("Europe/Moscow");
+    const notice = await checkTelegramAnswer({
+      channel: { kind: "telegram" },
+      session: { ...session, auth: { current: { attributes: { ...attributes, telegramUserId: "101" } } } } as never,
+      text: `Оплатить нужно до 10 января.\n\n<tg-button-row><tg-button type="remind" at="${at}" about="Оплатить садик">⏰</tg-button></tg-button-row>`,
+      timesReturned: 0,
+    });
+    if (expected === undefined) expect(notice).toBeUndefined();
+    else expect(notice).toContain(expected);
+  });
+
+  it("asks for one offered reminder when the answer carries two", async () => {
+    timezoneOf.mockResolvedValue("Europe/Moscow");
+    const button = (at: string) => `<tg-button-row><tg-button type="remind" at="${at}" about="Оплатить">⏰</tg-button></tg-button-row>`;
+    const notice = await checkTelegramAnswer({
+      channel: { kind: "telegram" },
+      session: { ...session, auth: { current: { attributes: { reminderOffersShown: "true", telegramChatType: "private", telegramUserId: "101" } } } } as never,
+      text: `Садик и полис.\n\n${button("2099-01-08T10:00")}\n${button("2099-02-08T10:00")}`,
+      timesReturned: 0,
+    });
+    expect(notice).toContain("одна кнопка-напоминание");
+  });
+
+  it("does not lose a finished answer when the person's zone cannot be read", async () => {
+    timezoneOf.mockRejectedValueOnce(new Error("database"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await expect(checkTelegramAnswer({
+      channel: { kind: "telegram" },
+      session: { ...session, auth: { current: { attributes: { reminderOffersShown: "true", telegramChatType: "private", telegramUserId: "101" } } } } as never,
+      text: "Срок 10 января.\n\n<tg-button-row><tg-button type=\"remind\" at=\"2020-01-08T10:00\" about=\"Садик\">⏰</tg-button></tg-button-row>",
+      timesReturned: 0,
+    })).resolves.toBeUndefined();
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining("AGENT_REMINDER_OFFER_CHECK_FAILED"));
+    logged.mockRestore();
   });
 
   it("names every problem of the answer at once: only its first return to the model names them all", async () => {

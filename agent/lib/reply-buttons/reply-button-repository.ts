@@ -22,7 +22,7 @@
  */
 import { database } from "../database.js";
 import type { SentRichMedia } from "../telegram-rich-messages.js";
-import type { ReplyButtonRows } from "./reply-button-contract.js";
+import { type ReplyButtonRows, STAYING_BUTTONS_JSON_PATH } from "./reply-button-contract.js";
 
 // Buttons live in rich messages, and under a widget card as its keyboard (#480); the column keeps
 // the message's format explicit, because the edit after a choice differs.
@@ -302,14 +302,15 @@ export const replyButtonRepository = {
 
   /**
    * Whether the person has buttons on screen in this chat that a message of theirs would remove; a
-   * read, so most messages write nothing. A "read" button stays (#480), so it does not count.
+   * read, so most messages write nothing. A "read" button (#480) and an offered reminder (#636) stay,
+   * so they do not count.
    */
   async hasActiveForAddressee(input: { addresseeTelegramUserId: string; telegramChatId: string }): Promise<boolean> {
     const result = await database().query<{ offered: boolean }>(
       `SELECT EXISTS (
          SELECT 1 FROM telegram_reply_button_sets
           WHERE telegram_chat_id = $1 AND addressee_telegram_user_id = $2 AND status = 'active'
-            AND NOT jsonb_path_exists(buttons, '$[*][*].skipScheduleId')
+            AND NOT jsonb_path_exists(buttons, '${STAYING_BUTTONS_JSON_PATH}')
        ) AS offered`,
       [input.telegramChatId, input.addresseeTelegramUserId],
     );
@@ -319,7 +320,8 @@ export const replyButtonRepository = {
   /**
    * The addressee wrote instead of tapping: every set they could still tap before that goes away,
    * except one whose tap arrived earlier and is still waiting to be decided, and one with a
-   * scenario's "read" button: a word in between does not mean the day's tasks were read (#480).
+   * scenario's "read" button: a word in between does not mean the day's tasks were read (#480). An
+   * offered reminder waits for its tap too (#636).
    */
   async dismissForAddressee(input: {
     addresseeTelegramUserId: string;
@@ -333,7 +335,7 @@ export const replyButtonRepository = {
           SET status = 'dismissed', resolved_at = now()
         WHERE offered.telegram_chat_id = $1 AND offered.addressee_telegram_user_id = $2
           AND offered.status = 'active' AND offered.activated_at < $3
-          AND NOT jsonb_path_exists(offered.buttons, '$[*][*].skipScheduleId')
+          AND NOT jsonb_path_exists(offered.buttons, '${STAYING_BUTTONS_JSON_PATH}')
           AND NOT EXISTS (
             SELECT 1 FROM telegram_ingress_updates AS tap
              WHERE tap.status IN ('pending', 'processing') AND tap.update_id < $4::bigint

@@ -85,6 +85,14 @@ describe("connector notices", () => {
     ]);
   });
 
+  it("speaks and records in the topic the words belong to (#637)", async () => {
+    const run = setup();
+    await run.notices.deliver({ ...NOTICE, messageThreadId: "7", recipients: [GROUP_A] });
+    await run.notices.deliver({ ...NOTICE, button: "Вернуть", messageThreadId: "7", recipients: [GROUP_A] });
+    expect(run.sent.map(({ body }) => body.message_thread_id)).toEqual([7, 7]);
+    expect(run.recorded.map((delivery) => delivery.messageThreadId)).toEqual(["7", "7"]);
+  });
+
   it("offers a button pressed by its addressee", async () => {
     const run = setup();
     await run.notices.deliver({ ...NOTICE, button: "Вернуть", recipients: [PRIVATE], scope: "personal" });

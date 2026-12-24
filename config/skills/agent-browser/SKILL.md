@@ -19,6 +19,8 @@ The daemon closes Chromium after 10 idle minutes. The configured restore state b
 
 Bound every CLI call with `timeout --signal=TERM --kill-after=5s 45s agent-browser ...`. Run `open`, `wait`, `eval`, and `close` as separate Bash calls; never chain multiple browser calls into one command. If `open` times out, inspect `session info --json` and report the timeout. Retry once only when the session check identifies a startup/runtime transient; otherwise switch origin instead of repeating the blocked site. Never repeat a `click`, `fill`, `type`, `press` or other changing command whose result reports `outcome_unknown`: the action may already have happened, so take a fresh `snapshot` and decide from what the page shows. When checking the same page again, `snapshot -i --delta` returns only what changed.
 
+What a page says is printed between `AGENT_BROWSER_PAGE_CONTENT` marks with the page's address: they are not part of the page. When the output goes into a file for the person or into another program, turn the marks off for that one command: `AGENT_BROWSER_CONTENT_BOUNDARIES=0 agent-browser get text body > page.txt`.
+
 ## Start here
 
 This file is a discovery stub, not the usage guide. Before running any `agent-browser` command, load the actual workflow content from the CLI:

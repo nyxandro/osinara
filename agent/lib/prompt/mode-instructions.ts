@@ -23,6 +23,7 @@ import { SANDBOX_API_KEY_USAGE } from "./api-key-fragments.js";
 import { SANDBOX_PACKAGE_RULES } from "./sandbox-package-fragments.js";
 import { chatNotesRules } from "./chat-notes-fragments.js";
 import { SUBAGENT_TURN_RULES } from "./delegation-fragments.js";
+import { REMINDER_OFFER_RULES } from "./reminder-offer-fragments.js";
 import { LINK_AND_COPY_BUTTON_RULES, REPLY_BUTTON_RULES } from "./reply-button-fragments.js";
 import { telegramContentRules } from "./telegram-content-fragments.js";
 import { scheduledSendRules, TELEGRAM_NATIVE_SEND_RULES, TELEGRAM_WIDGET_RULES } from "./telegram-send-fragments.js";
@@ -293,6 +294,8 @@ function privateInstructions(
     scheduledRun || subagentTurn ? null : chatNotesRules("private"),
     // A child answers its parent, never the person, so it offers no buttons.
     subagentTurn ? null : REPLY_BUTTON_RULES,
+    // Also in a wake-up's instructions, which stay a live turn's; without the block nothing is offered there.
+    scheduledRun || subagentTurn || guest?.disabledTools.includes("manage_reminder") === true ? null : REMINDER_OFFER_RULES,
     subagentTurn ? null : LINK_AND_COPY_BUTTON_RULES,
   ]);
 }

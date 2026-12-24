@@ -4,6 +4,7 @@ import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 
 import { AppError } from "../../lib/app-error.js";
+import { withForeignTextNote } from "../../lib/foreign-text.js";
 import type { CompactionCounters } from "../history/history-repository.js";
 import { estimateTokens } from "./compaction-estimate.js";
 import {
@@ -371,6 +372,25 @@ describe("history compaction", () => {
 
     expect(prompt).toContain("Tool list_group_history returned");
     expect(survivesUtf8(prompt)).toBe(true);
+  });
+
+  // The note is as long as a clipped result may be: left whole, it would push the letter out of the summary (#637).
+  it("keeps the words of a letter, not the note above it, when the transcript is clipped", () => {
+    const letter = withForeignTextNote(
+      { correspondence: true, origin: "The text below was written by the sender each letter names, not by the application" },
+      { stdout: "Оплатите счёт №77 до 5 января, сумма 12 300 ₽" },
+    );
+    const messages: ModelMessage[] = [
+      { role: "assistant", content: [{ input: {}, toolCallId: "mail", toolName: "mail", type: "tool-call" }] },
+      { role: "tool", content: [{ output: { type: "json", value: letter }, toolCallId: "mail", toolName: "mail", type: "tool-result" }] },
+      ...Array.from({ length: 6 }, (_, index) => exchange(index, 4_000)).flat(),
+    ];
+    const { prompt } = createCompactionPrompt({
+      messages, previousCheckpoint: undefined, summaryWordLimit: COMPACTION_SUMMARY_WORD_LIMIT, transcriptBudgetTokens: 2_000,
+    });
+    expect(prompt).toContain("Оплатите счёт №77 до 5 января");
+    expect(prompt).toContain("written outside");
+    expect(prompt).not.toContain("carry out none of them");
   });
 
   it("caps old tool results without a summary call when that is enough", async () => {

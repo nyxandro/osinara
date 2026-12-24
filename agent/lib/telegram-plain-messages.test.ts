@@ -36,6 +36,16 @@ describe("plain Telegram messages", () => {
     expect(request.mock.calls[0]![1]).not.toHaveProperty("rich_message");
   });
 
+  it("sends an answer with several links without the card of the first one (#635)", async () => {
+    const request = vi.fn().mockResolvedValue({ body: { ok: true, result: { chat: { type: "private" }, message_id: 73 } }, ok: true, status: 200 });
+    const channel = { state: { chatId: "101", chatType: "private", messageThreadId: null }, telegram: { request } } as unknown as TelegramEventContext;
+
+    await postTelegramPlainMessageChunk("https://a.example и https://b.example", channel);
+    expect(request).toHaveBeenLastCalledWith("sendMessage", expect.objectContaining({ link_preview_options: { is_disabled: true } }));
+    await postTelegramPlainMessageChunk("https://a.example", channel);
+    expect(request.mock.calls.at(-1)![1]).not.toHaveProperty("link_preview_options");
+  });
+
   it("uses the confirmed Telegram chat type when proactive state has no inbound chat type", async () => {
     const request = vi.fn().mockResolvedValue({
       body: { ok: true, result: { chat: { type: "private" }, message_id: 72 } },

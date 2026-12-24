@@ -7,7 +7,8 @@
  *
  * A forum topic is read only from an explicit topic message (`is_topic_message`). Telegram also
  * sets `message_thread_id` on ordinary replies, and that pseudo thread must not split a chat into
- * topics.
+ * topics. The opening of the topic, which Telegram puts into every ordinary message of it as the
+ * message replied to, is no reply either.
  * Contains code adapted from eve 0.40.0 (Apache-2.0); see THIRD_PARTY_NOTICES.md.
  */
 import { TELEGRAM_MAX_INBOUND_ATTACHMENT_BYTES } from "../../config.js";
@@ -144,7 +145,7 @@ function parseTelegramMessage(value: unknown): TelegramMessage | null {
     messageId,
     messageThreadId: explicitTopicId(value),
     raw: value,
-    replyToMessage: parseMessageReference(value.reply_to_message),
+    replyToMessage: isTopicOpening(value.reply_to_message) ? undefined : parseMessageReference(value.reply_to_message),
     text: typeof value.text === "string" ? value.text : "",
   };
 }
@@ -160,6 +161,10 @@ function parseTelegramCallbackQuery(value: unknown): TelegramCallbackQuery | nul
     message: parseMessageReference(value.message),
     raw: value,
   };
+}
+
+function isTopicOpening(value: unknown): boolean {
+  return isObject(value) && value.forum_topic_created !== undefined;
 }
 
 function parseMessageReference(value: unknown): TelegramMessageReference | undefined {

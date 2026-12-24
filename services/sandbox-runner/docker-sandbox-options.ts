@@ -100,6 +100,8 @@ function toolsEnvironment(primary: SandboxRunnerMount): string[] {
   const root = `/tools/${primary.mountPoint}`;
   const executablePaths = [`${root}/npm/bin`, `${root}/python/bin`, `${root}/bin`];
   return [
+    // Marks what a page says in the browser's output with the page's address (#637).
+    "AGENT_BROWSER_CONTENT_BOUNDARIES=1",
     `AGENT_BROWSER_IDLE_TIMEOUT_MS=${AGENT_BROWSER_IDLE_TIMEOUT_MILLISECONDS}`,
     `AGENT_BROWSER_RESTORE=${AGENT_BROWSER_SESSION_NAME}`,
     `AGENT_BROWSER_RESTORE_SAVE=${AGENT_BROWSER_RESTORE_SAVE_POLICY}`,

@@ -28,6 +28,7 @@ function buildInput(overrides: Partial<TurnResultInput> = {}) {
     message: { chat: { id: "555", type: "private" }, messageId: "42" },
     pendingDelivery: null,
     plannedWakeups: [],
+    reminderOffers: null,
     profileReplyTimelineSequence: null,
     profileSignals: { explicitMentionTelegramUserIds: [], replyTelegramUserId: null },
     shownDuringTurn: null,

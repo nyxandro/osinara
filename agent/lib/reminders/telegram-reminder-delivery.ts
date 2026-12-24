@@ -16,6 +16,7 @@
  */
 import { callTelegramApi } from "../../runtime/telegram/api.js";
 import type { JsonObject } from "../../runtime/json.js";
+import { linkPreviewOptions } from "../../runtime/telegram/link-preview.js";
 
 import { TELEGRAM_API_REQUEST_TIMEOUT_MS, TELEGRAM_RICH_MEDIA_UPLOAD_TIMEOUT_MS } from "../../config.js";
 import { AppError } from "../app-error.js";
@@ -113,11 +114,11 @@ function reminderRequest(
   }
   if (job.mention !== null) {
     const marked = plainReminderWithMention(message.text, job.mention);
-    return { body: { chat_id: job.telegramChatId, entities: [...marked.entities] as JsonObject[], ...thread, text: marked.text }, method: "sendMessage" };
+    return { body: { chat_id: job.telegramChatId, entities: [...marked.entities] as JsonObject[], ...thread, ...linkPreviewOptions(marked.text), text: marked.text }, method: "sendMessage" };
   }
   // Telegram counts entity offsets in UTF-16 code units, which is what String length is.
   const entities = [{ length: REMINDER_HEADER.length, offset: 0, type: "bold" }];
-  return { body: { chat_id: job.telegramChatId, entities, ...thread, text: message.text }, method: "sendMessage" };
+  return { body: { chat_id: job.telegramChatId, entities, ...thread, ...linkPreviewOptions(message.text), text: message.text }, method: "sendMessage" };
 }
 
 /** The staged set stays staged if this fails: nobody can tap buttons that were never sent. */

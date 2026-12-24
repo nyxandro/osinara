@@ -15,6 +15,8 @@
  *   in the message (`reply-button-contract.ts`); a mini app, a login or a switch to another chat
  *   would let text the model read on a page reach a person as an action, so any other type refuses
  *   the whole set.
+ * - An offered reminder belongs under an answer in a private chat; every other text that may carry buttons, such
+ *   as a reminder or a widget's caption, refuses it (`offers`).
  * - The set is all or nothing: a half-kept set could drop the "no" and leave only the "yes".
  * - Every tag is removed from the text whether the buttons were accepted or not, so markup never
  *   reaches a person as text; the words between the tags stay. Code keeps its literal content, and
@@ -26,6 +28,7 @@
  *   fits. Presentation only falls back: an unknown style leaves the button uncolored.
  */
 import { AppError } from "../app-error.js";
+import { REMINDER_OFFER_DRAFT_LABEL, validateReminderOffer } from "../reminder-offers/reminder-offer.js";
 import { markdownCodeRanges, readMarkdownTree, walkMarkdownTree } from "../markdown-syntax.js";
 import {
   REPLY_BUTTON_CALLBACK_PREFIX,
@@ -57,8 +60,10 @@ const ANSWER_TYPES = new Set(["callback", "callback_data"]);
 const LINK_TYPE = "url";
 // Telegram's name of a copy button, and the short spelling a model writes for it.
 const COPY_TYPES = new Set(["copy", "copy_text"]);
-// Our own type, never sent to Telegram: a scenario's "read" button (#480).
+// Our own types, never sent to Telegram: a scenario's "read" button (#480) and an offered reminder (#636).
 const READ_TYPE = "read";
+const REMIND_TYPE = "remind";
+const OFFER_ATTRIBUTES = new Set(["about", "at", "color", "data", "style", "type"]);
 const COLOR_BY_STYLE: Readonly<Record<string, ReplyButtonColor>> = {
   blue: "blue",
   danger: "red",
@@ -122,19 +127,35 @@ function attributesOf(source: string): Map<string, string> {
 function actionOf(
   attributes: ReadonlyMap<string, string>,
   shownText: string,
-): Pick<ReplyButton, "copyText" | "skipScheduleId" | "url"> {
+): Pick<ReplyButton, "copyText" | "remind" | "skipScheduleId" | "url"> {
   const type = attributes.get("type")?.toLowerCase();
   if (type === undefined || ANSWER_TYPES.has(type)) return {};
   if (type === LINK_TYPE) return { url: validateReplyButtonUrl(attributes.get("url") ?? "") };
   if (COPY_TYPES.has(type)) return { copyText: validateReplyButtonCopyText(attributes.get("text") ?? "", shownText) };
   if (type === READ_TYPE) return { skipScheduleId: validateSkipScheduleId(attributes.get("schedule") ?? "") };
+  if (type === REMIND_TYPE) return { remind: validateReminderOffer(attributes.get("at") ?? "", attributes.get("about") ?? "") };
   return invalid(`Кнопка может быть ответом, ссылкой (type="url"), копированием (type="copy_text") или «прочитано» сценария (type="read" schedule="id"); type="${attributes.get("type")}" не поддерживается`);
+}
+
+/**
+ * An inner straight quote ends `about` early, and nobody would see the cut: the button shows only a date. What is
+ * left over between or after the attributes gives it away.
+ */
+function requireWholeOfferAttributes(source: string, attributes: ReadonlyMap<string, string>): void {
+  const leftover = source.replace(ATTRIBUTE_PATTERN, "").replaceAll("/", "").trim();
+  if (leftover.length > 0 || [...attributes.keys()].some((name) => !OFFER_ATTRIBUTES.has(name))) {
+    invalid("Внутри about кнопки-напоминания не бывает прямых кавычек: пишите «ёлочки»");
+  }
 }
 
 function toButton(raw: RawButton, shownText: string): ReplyButton {
   const attributes = attributesOf(raw.attributes);
+  if (attributes.get("type")?.toLowerCase() === REMIND_TYPE) requireWholeOfferAttributes(raw.attributes, attributes);
   const action = actionOf(attributes, shownText);
-  const text = validateReplyButtonLabel(decodeEntities(raw.label).replace(/\s+/gu, " "));
+  // The application words an offered reminder itself, from its exact time.
+  const text = action.remind === undefined
+    ? validateReplyButtonLabel(decodeEntities(raw.label).replace(/\s+/gu, " "))
+    : REMINDER_OFFER_DRAFT_LABEL;
   const style = attributes.get("style") ?? attributes.get("color");
   const color = style === undefined ? undefined : COLOR_BY_STYLE[style.toLowerCase()];
   return { ...(color === undefined ? {} : { color }), ...action, text };
@@ -159,6 +180,8 @@ function toRows(rawRows: readonly (readonly RawButton[])[], shownText: string): 
   if (total === 0 || total > REPLY_BUTTONS_MAX) invalid(`Нужно от 1 до ${REPLY_BUTTONS_MAX} кнопок`);
   const seen = new Set<string>();
   for (const button of rows.flat()) {
+    // The application words an offered reminder; two of them are told apart by their dates.
+    if (button.remind !== undefined) continue;
     const key = button.text.toLowerCase();
     if (seen.has(key)) invalid(`Тексты кнопок не должны повторяться: «${button.text}»`);
     seen.add(key);
@@ -222,7 +245,7 @@ function withoutSpans(markdown: string, spans: readonly (readonly [number, numbe
   return lines.join("\n").replace(/^(?:[ \t]*\n)+/u, "").trimEnd();
 }
 
-export function readReplyButtonMarkup(markdown: string): ReplyButtonMarkupReading {
+export function readReplyButtonMarkup(markdown: string, options: { readonly offers: boolean } = { offers: false }): ReplyButtonMarkupReading {
   const scan = maskCode(markdown);
   const spans: [number, number][] = [];
   const rows: RawButton[][] = [];
@@ -269,7 +292,11 @@ export function readReplyButtonMarkup(markdown: string): ReplyButtonMarkupReadin
   const text = withoutSpans(markdown, spans);
   try {
     if (problem !== null) invalid(problem);
-    return { error: null, markdown: text, rows: toRows(rows, shownTextOf(text)) };
+    const read = toRows(rows, shownTextOf(text));
+    if (!options.offers && read.flat().some((button) => button.remind !== undefined)) {
+      invalid("Кнопка-напоминание (type=\"remind\") бывает только под ответом на сообщение человека в личном чате: уберите её");
+    }
+    return { error: null, markdown: text, rows: read };
   } catch (error) {
     if (!(error instanceof AppError)) throw error;
     return { error, markdown: text, rows: null };
@@ -294,6 +321,9 @@ function escapeAttribute(value: string): string {
 function actionMarkup(button: ReplyButton, press: string): string {
   if (button.url !== undefined) return ` type="url" url="${escapeAttribute(button.url)}"`;
   if (button.copyText !== undefined) return ` type="copy_text" text="${escapeAttribute(button.copyText)}"`;
+  if (press === "" && button.remind !== undefined) {
+    return ` type="remind" at="${button.remind.at}" about="${escapeAttribute(button.remind.about)}"`;
+  }
   if (press === "" && button.skipScheduleId !== undefined) return ` type="read" schedule="${button.skipScheduleId}"`;
   return press;
 }

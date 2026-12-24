@@ -17,6 +17,7 @@
  */
 import { isObject, parseJsonObject, type JsonObject } from "../json.js";
 import { parseTelegramChatType, type TelegramChatType } from "./inbound.js";
+import { linkPreviewOptions } from "./link-preview.js";
 
 /** Telegram bot token, materialized directly or from an async secret provider. */
 export type TelegramBotToken = string | (() => string | Promise<string>);
@@ -314,6 +315,7 @@ function normalizeTelegramMessageBody(
   chatId: number | string,
 ): JsonObject {
   return parseJsonObject({
+    ...linkPreviewOptions(body.text),
     ...body,
     chat_id: chatId,
   });

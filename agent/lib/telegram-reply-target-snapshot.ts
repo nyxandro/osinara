@@ -2,11 +2,15 @@
  * Verified nested Telegram reply-target projection.
  *
  * Exports:
- * - `TelegramReplyTargetSnapshot`: model-safe text and attribution for an unavailable reply target.
+ * - `TelegramReplyTargetSnapshot`: model-safe text and attribution of a reply target the turn's timeline does not hold.
  * - `TelegramReplyTargetProjection`: everything one inbound message may say about its reply target.
+ * - `journalReplyTarget`: the same from a message of the journal, or null when it holds no words.
+ * - `shortenedReplyTarget`: a target with its text cut to a length, the cut marked.
+ * - `replyTargetFullText`: the target's whole text as Telegram sent it, to look for a secret in.
  * - `telegramReplyTargetProjection`: verifies the target once, then projects its untrusted content.
  */
 import type { TelegramMessage } from "../runtime/telegram/inbound.js";
+import type { TelegramGroupJournalEntry } from "./telegram-group-journal-context.js";
 import { telegramMessageDisplay } from "./telegram-content/telegram-content-description.js";
 import { telegramRichMessageText, telegramRichQuoteText } from "./telegram-rich-inbound.js";
 
@@ -17,7 +21,7 @@ export interface TelegramReplyTargetSnapshot {
 }
 
 export interface TelegramReplyTargetProjection {
-  /** Full target text, for a target the application cannot resolve from its own history. */
+  /** The target as Telegram sent it beside the reply, for a target the turn's timeline does not show. */
   snapshot: TelegramReplyTargetSnapshot | null;
   /** The fragment the author highlighted inside the target, when they highlighted one. */
   quotedText: string | null;
@@ -57,6 +61,19 @@ function clipped(text: string, maxCharacters: number): string {
   const last = text.charCodeAt(end - 1);
   if (last >= 0xd800 && last <= 0xdbff) end -= 1;
   return `${text.slice(0, end)}${CLIPPED_MARK}`;
+}
+
+export function journalReplyTarget(entry: TelegramGroupJournalEntry): TelegramReplyTargetSnapshot | null {
+  if (!entry.contentText) return null;
+  return {
+    contentText: clipped(entry.contentText, REPLY_TARGET_TEXT_MAX_CHARACTERS),
+    senderDisplayName: entry.senderDisplayName,
+    senderUsername: entry.senderUsername,
+  };
+}
+
+export function shortenedReplyTarget(target: TelegramReplyTargetSnapshot, maxCharacters: number): TelegramReplyTargetSnapshot {
+  return { ...target, contentText: clipped(target.contentText, maxCharacters) };
 }
 
 function nonEmptyText(value: unknown): string | null {
@@ -119,7 +136,7 @@ function verifiedRawTarget(message: TelegramReplyMessage): JsonRecord | null {
   return rawTarget;
 }
 
-function targetSnapshot(rawTarget: JsonRecord): TelegramReplyTargetSnapshot | null {
+function targetText(rawTarget: JsonRecord): string | null {
   // A reply to a place, a sticker or a forwarded post shows what that message was, not nothing.
   // A rich message carries no text or caption: its words are only in `rich_message`.
   const words = [
@@ -129,8 +146,17 @@ function targetSnapshot(rawTarget: JsonRecord): TelegramReplyTargetSnapshot | nu
   ]
     .filter((part): part is string => part !== null)
     .join("\n");
-  const contentText = telegramMessageDisplay(rawTarget, words);
-  if (!contentText) return null;
+  return telegramMessageDisplay(rawTarget, words) || null;
+}
+
+export function replyTargetFullText(message: TelegramReplyMessage): string | null {
+  const rawTarget = verifiedRawTarget(message);
+  return rawTarget === null ? null : targetText(rawTarget);
+}
+
+function targetSnapshot(rawTarget: JsonRecord): TelegramReplyTargetSnapshot | null {
+  const contentText = targetText(rawTarget);
+  if (contentText === null) return null;
 
   return { contentText: clipped(contentText, REPLY_TARGET_TEXT_MAX_CHARACTERS), ...senderProjection(rawTarget) };
 }

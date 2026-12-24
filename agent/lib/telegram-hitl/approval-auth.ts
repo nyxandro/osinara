@@ -13,6 +13,7 @@ import type { SessionAuthContext } from "../../runtime/context.js";
 import type { PoolClient } from "pg";
 
 import { CONVERSATION_WAKEUP_SCHEDULE_ATTRIBUTE } from "../conversation-wakeups/conversation-wakeup-turn.js";
+import { REMINDER_OFFERS_ATTRIBUTE } from "../reminder-offers/reminder-offer.js";
 
 type TelegramChatType = "group" | "private" | "supergroup";
 type MemoryScope = "family" | "group" | "personal";
@@ -65,6 +66,16 @@ async function wakeupScheduleOf(client: PoolClient, row: ApprovalAuthRow): Promi
     [row.agent_session_id, row.agent_turn_id, row.family_id],
   );
   return result.rows[0]?.schedule_id ?? null;
+}
+
+/** Whether the parked turn could offer a reminder (#636): its answer goes on after the button. */
+async function reminderOffersOf(client: PoolClient, row: ApprovalAuthRow): Promise<boolean> {
+  if (row.agent_turn_id === null) return false;
+  const result = await client.query<{ shown: boolean }>(
+    `SELECT auth #>> ARRAY['current', 'attributes', $3::text] = 'true' AS shown FROM agent_turns WHERE session_id = $1 AND id = $2`,
+    [row.agent_session_id, row.agent_turn_id, REMINDER_OFFERS_ATTRIBUTE],
+  );
+  return result.rows[0]?.shown === true;
 }
 
 async function findIdentity(client: PoolClient, telegramUserId: string, familyId: string): Promise<IdentityRow | null> {
@@ -120,11 +131,13 @@ export async function resolveCurrentApprovalAuth(client: PoolClient, row: Approv
   }
 
   const wakeupScheduleId = await wakeupScheduleOf(client, row);
+  const reminderOffers = await reminderOffersOf(client, row);
   // Only freshly read database policy enters the continuation turn.
   return {
     attributes: {
       applicationSessionId: row.application_session_id,
       ...(wakeupScheduleId === null ? {} : { [CONVERSATION_WAKEUP_SCHEDULE_ATTRIBUTE]: wakeupScheduleId }),
+      ...(reminderOffers ? { [REMINDER_OFFERS_ATTRIBUTE]: "true" } : {}),
       // The continuation turn opens the session's sandbox (its skills are synced there) by this id.
       sandboxSessionId: row.thread_id,
       telegramApprovalContinuation: "true",

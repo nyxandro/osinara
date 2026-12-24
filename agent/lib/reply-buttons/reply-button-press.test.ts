@@ -307,6 +307,24 @@ describe("reply button press in the chat queue", () => {
     expect(outcome.message.raw.date).toBe(PRESSED_AT.getTime() / 1_000);
   });
 
+  it.each([
+    ["in time, as a request to set it", PRESSED_AT, "Set the reminder now, unless it is already set: content «Продлить полис», localFirstRun 2026-10-28T10:00"],
+    ["after its moment, as a request to set nothing", new Date("2026-10-28T07:00:00.000Z"), "has already passed: set nothing"],
+  ])("continues an offered reminder tapped %s (#636)", async (_name, resolvedAt, request) => {
+    const set = selected({
+      buttons: [[{ remind: { about: "Продлить полис", at: "2026-10-28T10:00", timezone: "Europe/Moscow" }, text: "⏰ Напомнить 28-го в 10:00" }]],
+      messageText: "Полис действует до 30 октября.", resolvedAt,
+    });
+    const { handle, telegram } = handler({ set, status: "replayed" });
+
+    const outcome = await handle(press(), "7001");
+
+    expect(telegram.settle).toHaveBeenCalledWith(set, "Выбрано: ⏰ Напомнить 28-го в 10:00");
+    if (outcome.status !== "message") throw new Error("TEST_EXPECTED_MESSAGE");
+    expect(outcome.message.text).toContain("[Tapped button «⏰ Напомнить 28-го в 10:00» under your message: «Полис действует до 30 октября.».");
+    expect(outcome.message.text).toContain(request);
+  });
+
   it("answers a private press as a reply when an open conversation owns the buttons' message", async () => {
     const { handle } = handler({ set: selected(), status: "claimed" }, true);
 

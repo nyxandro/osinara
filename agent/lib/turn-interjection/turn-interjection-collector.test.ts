@@ -6,6 +6,7 @@
  * - Only messages of the same person reach the turn; in a group, only those addressed to the bot.
  * - A message whose own processing would land in another conversation, or that answers or meets a
  *   pending confirmation, keeps waiting as before; a reply to this conversation's message is shown.
+ * - A reply brings the message it answers, by the rules of an ordinary turn (#634): a key in it is withheld.
  * - Messages the bot will not show do not use up the window of shown messages.
  * - Voice is claimed and marked as started before the paid transcription; at most two recordings
  *   are transcribed per tool call.
@@ -227,6 +228,30 @@ describe("createTurnInterjectionCollector", () => {
 
     expect(blockMessages(await collect(toolContext({})))).toEqual([expect.objectContaining({ text: "и это тоже" })]);
     expect(dependencies.repository.isReplyToPendingConfirmation).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the bot's message with the highlighted words", { from: { id: 999, is_bot: true, username: BOT }, text: "Записала вас к стоматологу и на техосмотр" },
+      { quote: { is_manual: true, position: 0, text: "на техосмотр" } }, { highlighted: "на техосмотр", text: "Записала вас к стоматологу и на техосмотр" }],
+    ["the person's own message", { from: { first_name: "Анна", id: 101, is_bot: false }, text: "Записаться на техосмотр" },
+      {}, { sender: "Анна", text: "Записаться на техосмотр" }],
+  ])("shows a reply together with %s (#634)", async (_name, target, extra, expected) => {
+    candidates = [candidate("501", {
+      ...extra, reply_to_message: { chat: { id: 101, type: "private" }, date: 1_789_000_000, message_id: 8, ...target }, text: "а это когда?",
+    })];
+    const { collect } = createTurnInterjectionCollector(dependencies);
+    expect(blockMessages(await collect(toolContext({})))).toEqual([expect.objectContaining({ replyTo: expect.objectContaining(expected), text: "а это когда?" })]);
+  });
+
+  it("withholds a key the person answered, and cuts a long target", async () => {
+    const reply = (updateId: string, text: string) => candidate(updateId, {
+      reply_to_message: { chat: { id: 101, type: "private" }, date: 1_789_000_000, from: { id: 101, is_bot: false }, message_id: 8, text }, text: "а это?",
+    });
+    candidates = [reply("501", `sk-${"aB3dE5fG7h".repeat(5)}`), reply("502", "слово ".repeat(500))];
+    const { collect } = createTurnInterjectionCollector(dependencies);
+    const [key, long] = blockMessages(await collect(toolContext({}))) as { replyTo?: { text: string } }[];
+    expect(key).not.toHaveProperty("replyTo");
+    expect(long!.replyTo!.text.length).toBeLessThanOrEqual(1_000);
   });
 
   it("releases what this call claimed on its failure, and nothing outside the eligible turns", async () => {
