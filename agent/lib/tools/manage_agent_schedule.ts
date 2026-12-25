@@ -16,6 +16,7 @@ import { AGENT_SCHEDULE_PAUSE_NOTE } from "../agent-schedules/agent-schedule-lim
 import { AGENT_SCHEDULE_LIST_DESCRIPTION } from "../agent-schedules/agent-schedule-list-action.js";
 import { agentScheduleRepository } from "../agent-schedules/agent-schedule-repository.js";
 import { manageAgentScheduleSchema, requireManageAgentScheduleInput } from "../agent-schedules/agent-schedule-tool-input.js";
+import { requireAgentScheduleTimeAhead } from "../agent-schedules/agent-schedule-validation.js";
 import { SCHEDULE_CHECK_EXAMPLES } from "../schedule-checks/schedule-check-input.js";
 import { tryScheduleCheck } from "../schedule-checks/schedule-check-trial.js";
 import { type CallExamples, withCallExamples } from "../tool-call-examples.js";
@@ -93,6 +94,7 @@ export default withCallExamples(defineTool({
     const trial = { getSandbox: () => ctx.getSandbox(), operationKey: ctx.callId };
     if (parsed.action === "create") {
       const { check, ...values } = parsed.values;
+      requireAgentScheduleTimeAhead(values.firstRunAt, new Date());
       const tried = check === undefined ? null : await tryScheduleCheck(authorization, { action: "create", check, ...values }, trial);
       const schedule = await agentScheduleRepository.create(authorization, {
         ...values, ...(tried === null ? {} : { check: tried.check }), operationKey: ctx.callId,
@@ -101,6 +103,7 @@ export default withCallExamples(defineTool({
     }
     if (parsed.action === "update") {
       const { check, id, ...values } = parsed.values;
+      if (values.nextRunAt !== undefined) requireAgentScheduleTimeAhead(values.nextRunAt, new Date());
       const tried = check === undefined || check === null ? null : await tryScheduleCheck(authorization, { action: "update", check, id, ...values }, trial);
       const schedule = await agentScheduleRepository.update(authorization, id, {
         ...values, ...(check === undefined ? {} : { check: tried === null ? null : tried.check }), operationKey: ctx.callId,

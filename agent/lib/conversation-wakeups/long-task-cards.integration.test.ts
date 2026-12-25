@@ -84,7 +84,7 @@ describeWithDatabase("long-task cards", () => {
   });
 
   it("reads the author's own tasks of a private chat, open first, and ended ones for a week", async () => {
-    // A chat holds three open wake-ups at most: each one leaves the open set before the next is made.
+    // A chat holds four open wake-ups at most: each one leaves the open set before the next is made.
     const ended = await create("Справка");
     await database().query("UPDATE agent_schedules SET status = 'completed', updated_at = now() - interval '2 days' WHERE id = $1", [ended.id]);
     const old = await create("Старое дело");

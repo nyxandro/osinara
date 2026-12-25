@@ -13,7 +13,7 @@
  * - A check is tried before it is saved and joins the answer; the trial itself is covered in `schedule-check-trial.test.ts`.
  */
 import type { ToolContext } from "../../runtime/tool.js";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 const { createSchedule, deleteSchedule, listSchedules, runScheduleNow, updateSchedule } = vi.hoisted(() => ({
@@ -69,6 +69,15 @@ const validDailyCreatePayload = {
   userRequest: "ежедневно в 23:33 МСК получать сводку про новые модели ИИ",
 } as const;
 
+beforeEach(() => {
+  // The payloads name days of July and August 2026: a run time that has passed is refused.
+  vi.useFakeTimers({ now: new Date("2026-07-15T12:00:00+03:00"), toFake: ["Date"] });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe("manage_agent_schedule", () => {
   beforeEach(() => {
     createSchedule.mockReset();
@@ -79,6 +88,26 @@ describe("manage_agent_schedule", () => {
     deleteSchedule.mockResolvedValue(true);
     runScheduleNow.mockResolvedValue({ id: scheduleId });
     updateSchedule.mockResolvedValue({ id: scheduleId });
+  });
+
+  it("refuses a run time that has passed: in December a January day of the old year would run at once (#639)", async () => {
+    vi.setSystemTime(new Date("2026-12-25T12:00:00+03:00"));
+    const passed = "2026-01-09T12:00:00+03:00";
+
+    await expect(manageAgentSchedule.execute({ ...validDailyCreatePayload, firstRunAt: passed }, context))
+      .rejects.toMatchObject({
+        contract: { category: "input", code: "AGENT_SCHEDULE_TIME_PASSED", reason: expect.stringContaining("2026-12-25"), retryable: true },
+      });
+    await expect(manageAgentSchedule.execute({ action: "update", id: scheduleId, nextRunAt: passed }, context))
+      .rejects.toThrow(/AGENT_SCHEDULE_TIME_PASSED.*2026-12-25/u);
+    expect(createSchedule).not.toHaveBeenCalled();
+    expect(updateSchedule).not.toHaveBeenCalled();
+
+    // «Прямо сейчас» is named as the turn began, and the turn may take a while.
+    await manageAgentSchedule.execute({ ...validDailyCreatePayload, firstRunAt: "2026-12-25T11:50:00+03:00" }, context);
+    await manageAgentSchedule.execute({ action: "update", id: scheduleId, nextRunAt: "2027-01-09T12:00:00+03:00" }, context);
+    expect(createSchedule).toHaveBeenCalledOnce();
+    expect(updateSchedule).toHaveBeenCalledOnce();
   });
 
   it("publishes an object root, machine-visible action enum, and exact recurrence variants", () => {

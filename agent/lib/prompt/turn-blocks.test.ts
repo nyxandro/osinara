@@ -20,6 +20,7 @@ import {
   createReactionSetBlockResolver,
 } from "./turn-blocks.js";
 import { EMPTY_DELIVERY_MARKER } from "../../runtime/turn/step-history.js";
+import { OPEN_MATTERS_RULES } from "./open-matters-fragments.js";
 import { LINK_AND_COPY_BUTTON_RULES, REPLY_BUTTON_RULES } from "./reply-button-fragments.js";
 import { formatReactionSetAnnouncement } from "../telegram-reaction-announcement.js";
 import { TELEGRAM_DEFAULT_REACTIONS } from "../telegram-reaction-set.js";
@@ -228,6 +229,46 @@ describe("mode block resolution", () => {
     expect(personalChild).not.toContain("tg-button");
     expect(external).not.toContain(REPLY_BUTTON_RULES);
     expect(external).toContain(LINK_AND_COPY_BUTTON_RULES);
+  });
+
+  it("keeps a person's open matters only in a live private chat that can set a wake-up (#639)", async () => {
+    const loadGuest = vi.fn().mockResolvedValue(null);
+    const resolve = createModeBlockResolver({
+      loadCapabilities: vi.fn().mockResolvedValue(new Set(["remember"])),
+      loadGuest,
+      loadReactionPolicy: reactionPolicy,
+    });
+    const familyAuth = auth({
+      ...privateAuth.current!.attributes, familyId: "family-1", groupId: "group-1", groupType: "family_private",
+      memoryScopes: ["family"], role: "member", telegramChatType: "supergroup",
+    });
+    const guestAuth = auth({ ...privateAuth.current!.attributes, familyId: "guest-family", role: "member" });
+    const guestWithout = (tools: readonly string[]) => loadGuest.mockResolvedValue({
+      familyId: "guest-family",
+      policy: {
+        active: true, disabledSkills: new Set(), disabledTools: new Set(tools), grantedApiKeys: [], grantedSkills: new Set(),
+        guestUserId: "user-1", hostFamilyId: "family-1",
+      },
+    });
+
+    const personal = await resolve(context(privateAuth));
+    // A wake-up's turn has the rules of the live chat, and the list is what it wakes up for.
+    const wakeup = await resolve(context(auth({ ...privateAuth.current!.attributes, conversationScheduleRunId: "run-1" })));
+    const others = await Promise.all([
+      resolve(context(familyAuth)),
+      resolve(context(externalAuth)),
+      resolve({ ...context(privateAuth), channel: { kind: "subagent" } }),
+      resolve(context(auth({ ...privateAuth.current!.attributes, scheduledRunId: "run-1" }))),
+    ]);
+    guestWithout([]);
+    const guest = await resolve(context(guestAuth));
+    guestWithout(["manage_agent_schedule"]);
+    const guestWithoutSchedules = await resolve(context(guestAuth));
+
+    for (const block of [personal, wakeup, guest]) expect(block).toContain(OPEN_MATTERS_RULES);
+    // Where there is no list, no other rule may send a matter to it: it would be kept nowhere.
+    for (const block of [...others, guestWithoutSchedules]) expect(block).not.toMatch(/list of open matters|Открытые дела/u);
+    expect(guestWithoutSchedules).toContain("## Chat notes");
   });
 
   it("teaches group and invitation administration only to the owner's private chat, skills to every member", async () => {

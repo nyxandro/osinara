@@ -12,10 +12,13 @@ export const AGENT_SCHEDULE_LIST_MAX_LIMIT = 100;
 export const AGENT_SCHEDULE_DISPATCH_BATCH_SIZE = 10;
 export const AGENT_SCHEDULE_DISPATCH_LEASE_MILLISECONDS = 10 * 60_000;
 export const AGENT_SCHEDULE_DISPATCH_MAX_SAFE_ATTEMPTS = 3;
+// «Now» may be named a little late, as in a group's reminders; a date further back is a mistake, usually in the year.
+export const AGENT_SCHEDULE_MAX_BACKDATE_MILLISECONDS = 24 * 60 * 60_000;
 export const AGENT_SCHEDULE_RECURRENCE_INTERVAL_MAX = 365;
 export const AGENT_SCHEDULE_WEEKDAYS = [1, 2, 3, 4, 5, 6, 7] as const;
-// Each wake-up is a full model call over the whole chat history and holds the chat while it runs.
-export const AGENT_SCHEDULE_CONVERSATION_MAX_ACTIVE = 3;
+// Each wake-up is a full model call over the whole chat history and holds the chat while it runs. It was three until the
+// list of the person's open matters took a place for good (#639); the four are shared, none is kept for the list.
+export const AGENT_SCHEDULE_CONVERSATION_MAX_ACTIVE = 4;
 // Caps the cost of one wake-up schedule: at most this many full model calls over the chat history. The owner set
 // one hundred on 20.12.2026 (#618): a long task lasts weeks, and the agent extends its limit itself up to this cap.
 export const AGENT_SCHEDULE_CONVERSATION_MAX_RUNS = 100;

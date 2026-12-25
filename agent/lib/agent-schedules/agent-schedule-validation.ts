@@ -4,9 +4,12 @@
  * Exports:
  * - `AgentScheduleInputRecurrence`: one-time and minute-to-year recurrence.
  * - Required-field validators for titles, prompts, dates, recurrence, and Telegram topic IDs.
+ * - `requireAgentScheduleTimeAhead`: refuses a run time that has long passed.
  */
 import { AppError } from "../app-error.js";
+import { ModelFacingError } from "../model-facing-error.js";
 import {
+  AGENT_SCHEDULE_MAX_BACKDATE_MILLISECONDS,
   AGENT_SCHEDULE_PROMPT_MAX_LENGTH,
   AGENT_SCHEDULE_RECURRENCE_INTERVAL_MAX,
   AGENT_SCHEDULE_TITLE_MAX_LENGTH,
@@ -62,6 +65,20 @@ export function requireAgentScheduleDate(value: Date): Date {
     );
   }
   return value;
+}
+
+/** The dispatcher runs a passed time at once: «вернусь 9 января» with last year's date would wake the agent right after it said so. */
+export function requireAgentScheduleTimeAhead(value: Date, now: Date): void {
+  if (value.getTime() >= now.getTime() - AGENT_SCHEDULE_MAX_BACKDATE_MILLISECONDS) return;
+  // The general contract of an unknown code tells the model to give up and report a failure; this one is its own slip.
+  throw new ModelFacingError({
+    category: "input",
+    code: "AGENT_SCHEDULE_TIME_PASSED",
+    correction: "Исправьте год или дату и повторите вызов один раз.",
+    reason: `Время запуска ${value.toISOString()} уже прошло, сейчас ${now.toISOString()}.`,
+    retryable: true,
+    sideEffectStatus: "not_started",
+  });
 }
 
 function requireInterval(value: number): number {

@@ -18,6 +18,7 @@
 import type { ConnectorTrustedReader } from "../../connectors/host/contract.js";
 import { SANDBOX_API_KEY_USAGE } from "./api-key-fragments.js";
 import { connectorRouteLines } from "./connector-route-lines.js";
+import { OPEN_MATTERS_ROUTE } from "./open-matters-fragments.js";
 import { SANDBOX_PACKAGE_RULES } from "./sandbox-package-fragments.js";
 
 export type TrustedScope = "family" | "personal";
@@ -117,7 +118,9 @@ const ROUTE_LINES: Readonly<Record<ConnectorTrustedReader, readonly string[]>> =
 };
 
 export function trustedRouteRules(
-  chat: { readonly scope: "family" } | { readonly guest: boolean; readonly owner: boolean; readonly scope: "personal" },
+  chat:
+    | { readonly scope: "family" }
+    | { readonly guest: boolean; readonly openMatters: boolean; readonly owner: boolean; readonly scope: "personal" },
 ): string {
   const reader: ConnectorTrustedReader = chat.scope === "family"
     ? "family_group"
@@ -128,6 +131,7 @@ export function trustedRouteRules(
     [
       "- Facts about the people here, your past conversations or a saved link: the turn's memory selection first, then `search_memories`.",
       "- A public fact you do not know or one that changes: `web_search`, then `web_fetch` to read a source.",
+      ...(chat.scope === "personal" && chat.openMatters ? [OPEN_MATTERS_ROUTE] : []),
       "- Ready text at a time is a reminder, work at a time is a scenario, watching for letters or events for good («сообщай о письмах от…») is a scenario too, waiting for one event or carrying a matter for days («поставь цель», «добейся») is a wake-up: load `schedules` before setting any of them.",
       "- An answer by voice, only on request: load `voice-replies`, then `send_voice_message`.",
       "- A PDF, DOCX or XLSX file: the `pdf`, `docx` or `xlsx` skill first; other files of the workspace: `glob`, `grep`, `read_file`.",

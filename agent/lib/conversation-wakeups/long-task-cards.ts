@@ -43,7 +43,7 @@ import { CONVERSATION_CHANGED_CODE, WAKEUP_HANDOFF_FAILED_CODE, WAKEUP_NOT_START
 export const LONG_TASK_CARDS_OPEN_TAG = "<long_task_cards>";
 export const LONG_TASK_CARDS_CLOSE_TAG = "</long_task_cards>";
 
-/** Three open wake-ups fit a chat; the rest are paused or recently ended ones. */
+/** Four open wake-ups fit a chat; the rest are paused or recently ended ones. */
 const LONG_TASK_CARDS_LIMIT = 8;
 /** How long a task that ended stays on its chat's cards. */
 const ENDED_TASK_VISIBLE_DAYS = 7;

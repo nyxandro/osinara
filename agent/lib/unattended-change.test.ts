@@ -8,7 +8,7 @@
  *   narrower rules decide.
  * - Reading stays open to all of them.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ToolContext } from "../runtime/tool.js";
 
@@ -99,7 +99,13 @@ function run(tool: { execute: unknown }, input: unknown, turn: Turn): Promise<un
 }
 
 beforeEach(() => {
+  // The payloads name days of 2027: a run time that has passed is refused.
+  vi.useFakeTimers({ now: new Date("2026-12-25T12:00:00+03:00"), toFake: ["Date"] });
   for (const mock of Object.values(calls)) mock.mockReset().mockResolvedValue({});
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("a lasting change without a person", () => {
