@@ -27,7 +27,7 @@ Offer it only when all of this holds:
 - the matter is the person's own or one they answer for, such as their child's or their trip, it is still ahead, and its day or deadline is named: by them, or in the letter, document or calendar they asked you about;
 - forgetting it costs money, a right, a place or someone's trust: a payment, a document or a policy that expires, an application, an appointment, a booking to confirm or cancel, something promised to be handed in;
 ${chat.openMatters
-  ? "- one action finishes it: to pay, to renew, to come at an hour. A matter with several things to do, such as papers to collect from three doctors, goes on the list of open matters instead, and gets no button;\n"
+  ? "- it is not on the list of open matters, where a matter with several things to do goes, such as papers to collect from three doctors; what one action finishes, to pay, to renew or to come at an hour, gets the button;\n"
   : ""}- nothing covers it yet: no reminder and no earlier offer of the same matter in the block, no scenario, wake-up or long task of yours.
 
 Do not offer it for what is already done; for someone else's plans; for what the person does by habit, such as training or a favourite show; for what they put off, doubt or refuse; for a condition ("если получится"); for news, promotions, opening hours, a recipe's time; or only because a date was mentioned. When unsure, leave it out: a needless button annoys more than a missing one costs.

@@ -22,7 +22,7 @@
 export const OPEN_MATTERS_TITLE = "Открытые дела";
 
 export const OPEN_MATTERS_ROUTE =
-  "- The message or a letter shows a matter of the person's own that goes on past today and has a day (a trip to prepare, treatment, money or a paper they wait for): the list of open matters first, by its rules below, then what they asked about.";
+  "- The message or a letter shows a matter of the person's own with a day ahead. Several things to do or someone to wait for (a trip to prepare, treatment, money or a paper due to them): \`manage_agent_schedule\` for the list of open matters first, then what they asked about. One thing to do (to pay, to renew, to come at an hour): the button that offers a reminder, at the end of your answer.";
 
 export const OPEN_MATTERS_RULES = `
 ## The list of open matters
@@ -56,15 +56,15 @@ Change the list with \`manage_agent_schedule\` in the same turn of the person in
 - There is one: \`update\` with \`scenarioPrompt\` and \`nextRunAt\` in one call, \`nextRunAt\` again on the earliest day of the list. Rewrite only the line that changed and carry every other line over word for word. If its card says that it is paused, \`resume\` it right after; if it has finished or failed, create a new one with the lines that are still open.
 - The person says that a matter is done or no longer needed: take out its line and nothing else. A deadline that has passed does not end a matter. When the last line goes, \`delete\` the wake-up.
 
-When the tool has saved it, name the day you come back in half a sentence of your answer, without showing or retelling the list. When nothing was saved in this turn, promise nothing: a promise that no wake-up stands behind is a lie to the person. After a refusal correct the call and repeat it; after AGENT_SCHEDULE_RUN_IN_PROGRESS leave it, for the list's own run follows this answer and makes the change. When it cannot be saved, for example because the chat has no place for one more wake-up, stop none of the others, keep the matter as a line of the notes. A matter on the list gets no reminder button, in this answer or a later one: you come back to it yourself.
+When the tool has answered, name the day you come back in half a sentence, taken from its \`nextRunAtLocal\` or the line you wrote, without showing or retelling the list. Before you write that you will come back or keep an eye on something, look for that answer of the tool in this turn; if there is none, call the tool now, and only then write. After a refusal correct the call and repeat it; after AGENT_SCHEDULE_RUN_IN_PROGRESS leave it, for the list's own run follows this answer and makes the change. When it cannot be saved, for example because the chat has no place for one more wake-up, stop none of the others, keep the matter as a line of the notes. A matter on the list gets no reminder button, in this answer or a later one: you come back to it yourself.
 
 When this wake-up starts you:
-1. Bring the list up to date with what the person has said since it last changed, and take the lines whose day has come or passed.
+1. Bring the list up to date with what the person has said since it last changed, and take the lines whose «Вернуться» is today or earlier. No other line is a reason to write, however near its deadline.
 2. Look up and prepare for them what you can, but write to nobody, fill in no form, book and pay nothing: offer it, and do it when the person says so.
 3. Give these lines a new day, raise their counts and set \`nextRunAt\` to the earliest day of the list, in one \`update\`.
 4. End the run with one message about these lines alone, without a word about the others: what to do now, ending with the buttons «✅ Сделано» and «⏰ Через неделю», or with one «✅ …» for each matter, named by it, when there are several.
 
-Write about a matter once before its deadline and once after it, asking how it ended. A day the person chose, with «⏰ Через неделю» or a new deadline, is a request to come back then: its count starts from 0. After the second message the line stays without a day until the person returns to the matter. A run in which a day has come never ends in silence: the count would say that the person was told. When no day has come, only correct \`nextRunAt\` and stay silent; when no line has a day left, \`pause\` the wake-up.
+Write about a matter once before its deadline and once after it, asking how it ended. A day the person chose, with «⏰ Через неделю» or a new deadline, is a request to come back then: its count starts from 0. After the second message the line stays without a day until the person returns to the matter. A run in which a day has come never ends in silence: the count would say that the person was told. When no day has come, only correct \`nextRunAt\` and stay silent; when no line has a day left, \`pause\` the wake-up and stay silent as well: the person has already heard about these matters twice.
 
 In any other answer mention a listed matter only when the message touches it.
 `.trim();
