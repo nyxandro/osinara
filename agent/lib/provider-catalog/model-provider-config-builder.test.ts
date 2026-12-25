@@ -198,7 +198,7 @@ describe("buildModelProviderConfig", () => {
   ])("rejects installer-unsafe metadata: %s", (_case, overrides) => {
     expect(() => buildModelProviderConfig(
       "openrouter",
-      catalogModel(overrides),
+      catalogModel(overrides as never),
       null,
       false,
     )).toThrow("AGENT_PROVIDER_CONFIG_MODEL_INVALID");

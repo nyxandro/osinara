@@ -12,7 +12,6 @@ import { z } from "zod";
 
 import { AppError } from "./app-error.js";
 import { MODEL_PROVIDER_MAX_OUTPUT_TOKENS } from "./model-provider-limits.js";
-import { getOpenCodeGoProtocol } from "./provider-catalog/opencode-go-models.js";
 
 const modelIdSchema = z.string().trim().min(1).max(200);
 const modelProviderIdSchema = z.enum([
@@ -128,7 +127,8 @@ const modelProviderConfigSchema = z.object({
     transport.reasoning !== null
   )) context.addIssue({ code: "custom", message: "NeuralDeep transport mismatch", path: ["agent", "transport"] });
   if (config.provider === "opencode-go") {
-    const expectedProtocol = getOpenCodeGoProtocol(config.agent.models.primary.id);
+    // Any model id and either protocol: Go adds and retires models every few weeks, and a list of ids
+    // here would refuse new ones and stop a running server the day an old one is removed from it.
     const anthropicMismatch = transport.protocol === "anthropic-messages" && (
       transport.authentication !== "bearer" || transport.compatibility !== undefined
     );
@@ -136,8 +136,7 @@ const modelProviderConfigSchema = z.object({
       transport.providerName !== "opencode-go" ||
       transport.reasoning !== null && transport.reasoning.format !== "reasoning-effort"
     );
-    if (!expectedProtocol || transport.protocol !== expectedProtocol
-      || anthropicMismatch || openAiMismatch) {
+    if (anthropicMismatch || openAiMismatch) {
       context.addIssue({
         code: "custom",
         message: "OpenCode Go transport mismatch",

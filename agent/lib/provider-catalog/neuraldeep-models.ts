@@ -1,45 +1,51 @@
 /**
- * Maintained NeuralDeep model metadata required by the installer.
+ * NeuralDeep models the agent is known to work with.
  *
  * Exports:
- * - `selectSupportedNeuralDeepModels`: intersects live model IDs with audited runtime metadata.
+ * - `parseNeuralDeepModels`: documented models present in the live list of this key.
  *
  * Key constructs:
- * - The allowlist contains only models whose context, tools, vision, and request limit are verified.
- * - Live `/models` availability remains mandatory, so stale configured entries are never offered.
+ * - The list names its tool and image fields nowhere in the documentation, so a model outside the table
+ *   below has unknown abilities and is not offered.
+ * - The context window comes from the live list: it is already lowered to the key's plan
+ *   (https://neuraldeep.ru/docs/limits.md, read 2026-12-24).
  */
-import type { ProviderCatalogModel, ProviderProtocol } from "./provider-catalog-types.js";
+import { z } from "zod";
 
-interface LiveNeuralDeepModel {
-  readonly id: string;
-  readonly protocol: ProviderProtocol;
-}
+import { entryLabel, readEntryId, tokenLimitSchema } from "./catalog-entries.js";
+import type { CatalogEntryResult } from "./provider-catalog-types.js";
 
-const QWEN_3_8_CONTEXT_TOKENS = 262_144;
-const QWEN_3_8_REQUEST_OUTPUT_TOKENS = 16_384;
+/** "256k ctx" of https://neuraldeep.ru/llms.txt for both models. */
+const DOCUMENTED_CONTEXT_TOKENS = 262_144;
+/** NeuralDeep publishes no output limit; this cap is ours. */
+const REQUEST_OUTPUT_TOKENS = 16_384;
 
-// NeuralDeep documents this model as 256k, multimodal, tool-capable, and reasoning-enabled.
-// The request output cap matches NeuralDeep's published Qwen coding-agent configuration.
-const SUPPORTED_MODELS: Readonly<Record<string, ProviderCatalogModel>> = {
-  "qwen3.8-27b": {
-    contextWindowTokens: QWEN_3_8_CONTEXT_TOKENS,
-    defaultReasoningOption: null,
-    displayName: "Qwen 3.8 27B",
-    id: "qwen3.8-27b",
-    maxOutputTokens: QWEN_3_8_REQUEST_OUTPUT_TOKENS,
-    protocol: "openai-chat-completions",
-    reasoningOptions: [],
-    supportsImageInput: true,
-    supportsTools: true,
-  },
+/** Documented there as `chat · tools · reasoning · vision (image)`. */
+const DOCUMENTED_MODELS: Readonly<Record<string, string>> = {
+  "qwen3.8-27b": "Qwen 3.8 27B",
+  "qwen3.8-flash-next-ru": "Qwen 3.8 Flash Next",
 };
 
-export function selectSupportedNeuralDeepModels(
-  liveModels: readonly LiveNeuralDeepModel[],
-): ProviderCatalogModel[] {
-  return liveModels.flatMap(({ id, protocol }) => {
-    const model = SUPPORTED_MODELS[id];
-    if (!model || model.protocol !== protocol) return [];
-    return [{ ...model, reasoningOptions: [...model.reasoningOptions] }];
+const planLimitSchema = z.object({ limit: z.object({ context: tokenLimitSchema }) });
+
+export function parseNeuralDeepModels(entries: readonly unknown[]): CatalogEntryResult[] {
+  return entries.map((entry, index) => {
+    const id = readEntryId(entry);
+    if (id === null) return { id: entryLabel(entry, index), kind: "unreadable" };
+    if (!Object.hasOwn(DOCUMENTED_MODELS, id)) return { id, kind: "unsuitable" };
+    return {
+      kind: "model",
+      model: {
+        contextWindowTokens: planLimitSchema.safeParse(entry).data?.limit.context ?? DOCUMENTED_CONTEXT_TOKENS,
+        defaultReasoningOption: null,
+        displayName: DOCUMENTED_MODELS[id]!,
+        id,
+        maxOutputTokens: REQUEST_OUTPUT_TOKENS,
+        protocol: "openai-chat-completions",
+        reasoningOptions: [],
+        supportsImageInput: true,
+        supportsTools: true,
+      },
+    };
   });
 }

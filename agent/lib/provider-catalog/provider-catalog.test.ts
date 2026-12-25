@@ -2,370 +2,166 @@
  * Provider catalog boundary tests.
  *
  * Constructs covered:
- * - `fetchProviderCatalog`: fetches provider model catalogs through an injected fetch.
- * - Provider authentication, endpoint selection, HTTP handling, and bounded timeout behavior.
- * - DeepSeek, MiniMax, and NeuralDeep parsing without fabricated live availability.
- * - Models.dev enrichment, strict live-ID intersection, and installer-ready model filtering.
- * - OpenCode Go's maintained protocol allowlist and exclusion of unknown or unsupported IDs.
- * - Stable `AppError` codes for invalid input and malformed provider responses.
+ * - `fetchProviderCatalog`: endpoint, authentication, and the source of descriptions of each provider.
+ * - When models.dev is needed at all, and what its failure means.
+ * - The report of skipped entries.
  */
 import { describe, expect, it, vi } from "vitest";
 
-import {
-  fetchProviderCatalog,
-  type ProviderCatalogFetch,
-  type ProviderCatalogModel,
-} from "./provider-catalog.js";
+import { fetchProviderCatalog, type ProviderCatalogFetch, type ProviderId } from "./provider-catalog.js";
+import type { SkippedCatalogEntry } from "./provider-catalog-types.js";
 import {
   createFetch,
-  expectAppError,
+  createRoutedFetch,
+  deepSeekEntry,
   jsonResponse,
+  openCodeGoEntry,
+  openRouterEntry,
   REQUEST_TIMEOUT_MS,
 } from "./provider-catalog-test-helpers.js";
 
+const DEEPSEEK_URL = "https://api.deepseek.com/models";
+const MINIMAX_URL = "https://api.minimax.io/v1/models";
 const MODELS_DEV_URL = "https://models.dev/api.json";
+const NEURALDEEP_URL = "https://api.neuraldeep.ru/v1/models";
 
-/** Routes injected requests by URL so live and metadata responses remain independently testable. */
-function createCatalogFetch(responses: Record<string, Response>): ProviderCatalogFetch & ReturnType<typeof vi.fn> {
-  return vi.fn(async (input: string | URL | Request) => {
-    const url = input instanceof Request ? input.url : input.toString();
-    const response = responses[url];
-    if (!response) throw new Error(`Unexpected test URL: ${url}`);
-    return response;
-  });
+const description = {
+  limit: { context: 1_000_000, output: 128_000 },
+  modalities: { input: ["text"], output: ["text"] },
+  name: "Described by models.dev",
+  reasoning_options: [{ type: "toggle" }],
+  tool_call: true,
+};
+
+function load(providerId: ProviderId, fetch: ProviderCatalogFetch, onSkipped?: (entries: readonly SkippedCatalogEntry[]) => void) {
+  return fetchProviderCatalog({ apiKey: "secret", fetch, onSkipped, providerId, timeoutMs: REQUEST_TIMEOUT_MS });
 }
 
 describe("fetchProviderCatalog", () => {
   it.each(["deepseek", "minimax", "neuraldeep"] as const)(
-    "requires authentication before fetching the %s catalog",
+    "requires a key before fetching the %s catalog",
     async (providerId) => {
-      const fetch = createFetch(jsonResponse({ object: "list", data: [] }));
+      const fetch = createFetch(jsonResponse({ data: [] }));
 
-      await expectAppError(
-        fetchProviderCatalog({ fetch, providerId, timeoutMs: REQUEST_TIMEOUT_MS }),
-        "AGENT_PROVIDER_CATALOG_AUTH_REQUIRED",
-        `Для загрузки каталога ${providerId} нужен API-ключ`,
-      );
+      for (const apiKey of [undefined, "   "]) {
+        await expect(fetchProviderCatalog({ apiKey, fetch, providerId, timeoutMs: REQUEST_TIMEOUT_MS }))
+          .rejects.toMatchObject({ code: "AGENT_PROVIDER_CATALOG_AUTH_REQUIRED" });
+      }
       expect(fetch).not.toHaveBeenCalled();
     },
   );
 
-  it("returns the documented NeuralDeep qwen3.8 model only when it is live", async () => {
-    const fetch = createCatalogFetch({
-      "https://api.neuraldeep.ru/v1/models": jsonResponse({
-        object: "list",
+  it("asks OpenRouter for the weekly order and keeps it", async () => {
+    const fetch = createFetch(jsonResponse({
+      data: [openRouterEntry({ id: "z/first" }), { broken: true }, openRouterEntry({ id: "a/second" })],
+    }));
+    const onSkipped = vi.fn();
+
+    const models = await load("openrouter", fetch, onSkipped);
+
+    expect(fetch).toHaveBeenCalledExactlyOnceWith("https://openrouter.ai/api/v1/models?sort=top-weekly", {
+      headers: { authorization: "Bearer secret" },
+      method: "GET",
+      signal: expect.any(AbortSignal),
+    });
+    expect(models.map(({ id }) => id)).toEqual(["z/first", "a/second"]);
+    expect(onSkipped).toHaveBeenCalledExactlyOnceWith([{ id: "#1", kind: "unreadable" }]);
+  });
+
+  it("describes OpenCode Go models without models.dev and without a key", async () => {
+    const fetch = createRoutedFetch({
+      "https://opencode.ai/zen/go/v1/models": jsonResponse({ data: [openCodeGoEntry()], object: "list" }),
+    });
+
+    await expect(fetchProviderCatalog({ fetch, providerId: "opencode-go", timeoutMs: REQUEST_TIMEOUT_MS }))
+      .resolves.toMatchObject([{ id: "go-model" }]);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(expect.any(String), expect.objectContaining({ headers: {} }));
+  });
+
+  it("takes the NeuralDeep context from the key's plan and offers only documented models", async () => {
+    const fetch = createRoutedFetch({
+      [NEURALDEEP_URL]: jsonResponse({
         data: [
-          { id: "qwen3.8-27b", object: "model", owned_by: "neuraldeep" },
-          { id: "embedding-only", object: "model", owned_by: "neuraldeep" },
+          { id: "qwen3.8-27b", limit: { context: 46_112, context_model: 262_144, context_reason: "tier" } },
+          { id: "qwen3.8-flash-next-ru" },
+          { id: "embedding-only", owned_by: "neuraldeep" },
         ],
       }),
     });
 
-    const models = await fetchProviderCatalog({
-      apiKey: "neuraldeep-secret",
-      fetch,
-      providerId: "neuraldeep",
-      timeoutMs: REQUEST_TIMEOUT_MS,
-    });
+    await expect(load("neuraldeep", fetch)).resolves.toMatchObject([
+      { contextWindowTokens: 46_112, id: "qwen3.8-27b", supportsImageInput: true },
+      { contextWindowTokens: 262_144, id: "qwen3.8-flash-next-ru", supportsImageInput: true },
+    ]);
+  });
 
-    expect(fetch).toHaveBeenCalledOnce();
-    expect(fetch).toHaveBeenCalledWith("https://api.neuraldeep.ru/v1/models", {
-      headers: { authorization: "Bearer neuraldeep-secret" },
-      method: "GET",
-      signal: expect.any(AbortSignal),
-    });
-    expect(models).toEqual<ProviderCatalogModel[]>([{
-      contextWindowTokens: 262_144,
-      defaultReasoningOption: null,
-      displayName: "Qwen 3.8 27B",
-      id: "qwen3.8-27b",
-      maxOutputTokens: 16_384,
+  it("does not need models.dev when DeepSeek describes its models itself", async () => {
+    const fetch = createRoutedFetch({ [DEEPSEEK_URL]: jsonResponse({ data: [deepSeekEntry()], object: "list" }) });
+
+    await expect(load("deepseek", fetch)).resolves.toEqual([{
+      contextWindowTokens: 1_048_576,
+      defaultReasoningOption: { effort: "high", type: "effort" },
+      displayName: "DeepSeek-V4.1-Flash",
+      id: "deepseek-flash",
+      maxOutputTokens: 128_000,
       protocol: "openai-chat-completions",
-      reasoningOptions: [],
+      reasoningOptions: [
+        { type: "none" },
+        { effort: "low", type: "effort" },
+        { effort: "high", type: "effort" },
+        { effort: "max", type: "effort" },
+      ],
       supportsImageInput: true,
       supportsTools: true,
     }]);
   });
 
-  it("rejects a blank required API key before fetching", async () => {
-    const fetch = createFetch(jsonResponse({ object: "list", data: [] }));
-
-    await expectAppError(
-      fetchProviderCatalog({
-        apiKey: "   ",
-        fetch,
-        providerId: "deepseek",
-        timeoutMs: REQUEST_TIMEOUT_MS,
-      }),
-      "AGENT_PROVIDER_CATALOG_AUTH_REQUIRED",
-      "Для загрузки каталога deepseek нужен API-ключ",
-    );
-    expect(fetch).not.toHaveBeenCalled();
-  });
-
-  it("intersects DeepSeek live IDs with complete models.dev metadata", async () => {
-    const fetch = createCatalogFetch({
-      "https://api.deepseek.com/models": jsonResponse({
-        object: "list",
-        data: [
-          { id: "deepseek-v4-flash", object: "model", owned_by: "deepseek" },
-          { id: "live-without-metadata", object: "model", owned_by: "deepseek" },
-          { id: "no-tools", object: "model", owned_by: "deepseek" },
-          { id: "incomplete-limits", object: "model", owned_by: "deepseek" },
-          { id: "no-text", object: "model", owned_by: "deepseek" },
-        ],
-      }),
-      [MODELS_DEV_URL]: jsonResponse({
-        deepseek: {
-          id: "deepseek",
-          models: {
-            "deepseek-v4-flash": {
-              id: "deepseek-v4-flash",
-              limit: { context: 1_000_000, output: 384_000 },
-              modalities: { input: ["text"], output: ["text"] },
-              name: "DeepSeek V4 Flash",
-              reasoning_options: [
-                { type: "toggle" },
-                { type: "effort", values: ["low", "high", "max"] },
-              ],
-              tool_call: true,
-            },
-            "metadata-only": {
-              id: "metadata-only",
-              limit: { context: 64_000, output: 8_000 },
-              modalities: { input: ["text"], output: ["text"] },
-              name: "Metadata Only",
-              reasoning_options: [],
-              tool_call: true,
-            },
-            "no-tools": {
-              id: "no-tools",
-              limit: { context: 64_000, output: 8_000 },
-              modalities: { input: ["text"], output: ["text"] },
-              name: "No Tools",
-              reasoning_options: [],
-              tool_call: false,
-            },
-            "incomplete-limits": {
-              id: "incomplete-limits",
-              limit: { context: 64_000 },
-              modalities: { input: ["text"], output: ["text"] },
-              name: "Incomplete Limits",
-              reasoning_options: [],
-              tool_call: true,
-            },
-            "no-text": {
-              id: "no-text",
-              limit: { context: 64_000, output: 8_000 },
-              modalities: { input: ["image"], output: ["text"] },
-              name: "No Text",
-              reasoning_options: [],
-              tool_call: true,
-            },
-          },
-          name: "DeepSeek",
-        },
-      }),
+  it("asks models.dev about the DeepSeek models that came without limits", async () => {
+    const fetch = createRoutedFetch({
+      [DEEPSEEK_URL]: jsonResponse({ data: [{ id: "bare" }, deepSeekEntry(), { id: "unknown" }] }),
+      [MODELS_DEV_URL]: jsonResponse({ deepseek: { models: { bare: description } } }),
     });
+    const onSkipped = vi.fn();
 
-    const models = await fetchProviderCatalog({
-      apiKey: "deepseek-secret",
-      fetch,
-      providerId: "deepseek",
-      timeoutMs: REQUEST_TIMEOUT_MS,
-    });
-
-    expect(fetch).toHaveBeenCalledWith("https://api.deepseek.com/models", {
-      headers: { authorization: "Bearer deepseek-secret" },
-      method: "GET",
-      signal: expect.any(AbortSignal),
-    });
-    expect(fetch).toHaveBeenCalledWith(MODELS_DEV_URL, {
-      headers: {},
-      method: "GET",
-      signal: expect.any(AbortSignal),
-    });
-    expect(models).toEqual<ProviderCatalogModel[]>([
-      {
-        contextWindowTokens: 1_000_000,
-        defaultReasoningOption: null,
-        displayName: "DeepSeek V4 Flash",
-        id: "deepseek-v4-flash",
-        maxOutputTokens: 128_000,
-        protocol: "openai-chat-completions",
-        reasoningOptions: [
-          { type: "none" },
-          { effort: "low", type: "effort" },
-          { effort: "high", type: "effort" },
-          { effort: "max", type: "effort" },
-        ],
-        supportsImageInput: false,
-        supportsTools: true,
-      },
+    await expect(load("deepseek", fetch, onSkipped)).resolves.toMatchObject([
+      { displayName: "Described by models.dev", id: "bare" },
+      { id: "deepseek-flash" },
     ]);
+    expect(onSkipped).toHaveBeenCalledWith([{ id: "unknown", kind: "unsuitable" }]);
   });
 
-  it("maps a MiniMax toggle only to the mode expressible by its Anthropic transport", async () => {
-    const fetch = createCatalogFetch({
-      "https://api.minimax.io/v1/models": jsonResponse({
-        object: "list",
-        data: [{ id: "MiniMax-M3", object: "model", owned_by: "minimax" }],
-      }),
-      [MODELS_DEV_URL]: jsonResponse({
-        minimax: {
-          id: "minimax",
-          models: {
-            "MiniMax-M3": {
-              id: "MiniMax-M3",
-              limit: { context: 1_000_000, output: 128_000 },
-              modalities: { input: ["text", "image", "video"], output: ["text"] },
-              name: "MiniMax M3",
-              reasoning_options: [{ type: "toggle" }],
-              tool_call: true,
-            },
-          },
-          name: "MiniMax",
-        },
-      }),
+  it("lives without models.dev while DeepSeek described at least one model", async () => {
+    const fetch = createRoutedFetch({
+      [DEEPSEEK_URL]: jsonResponse({ data: [{ id: "bare" }, deepSeekEntry()] }),
+      [MODELS_DEV_URL]: jsonResponse({}, 503),
     });
 
-    const models = await fetchProviderCatalog({
-      apiKey: "minimax-secret",
-      fetch,
-      providerId: "minimax",
-      timeoutMs: REQUEST_TIMEOUT_MS,
-    });
+    await expect(load("deepseek", fetch)).resolves.toMatchObject([{ id: "deepseek-flash" }]);
+  });
 
-    expect(fetch).toHaveBeenCalledWith("https://api.minimax.io/v1/models", {
-      headers: { authorization: "Bearer minimax-secret" },
-      method: "GET",
-      signal: expect.any(AbortSignal),
+  it("describes MiniMax models from models.dev without sending it the key", async () => {
+    const fetch = createRoutedFetch({
+      [MINIMAX_URL]: jsonResponse({ data: [{ id: "MiniMax-M4" }, { id: "" }] }),
+      [MODELS_DEV_URL]: jsonResponse({ minimax: { models: { "MiniMax-M4": description } } }),
     });
-    expect(models).toEqual<ProviderCatalogModel[]>([
-      {
-        contextWindowTokens: 1_000_000,
-        defaultReasoningOption: null,
-        displayName: "MiniMax M3",
-        id: "MiniMax-M3",
-        maxOutputTokens: 128_000,
-        protocol: "anthropic-messages",
-        reasoningOptions: [
-          { type: "none" },
-          { mode: "adaptive", type: "enabled" },
-        ],
-        supportsImageInput: true,
-        supportsTools: true,
-      },
+    const onSkipped = vi.fn();
+
+    await expect(load("minimax", fetch, onSkipped)).resolves.toMatchObject([
+      { id: "MiniMax-M4", protocol: "anthropic-messages" },
     ]);
+    expect(fetch).toHaveBeenCalledWith(MODELS_DEV_URL, expect.objectContaining({ headers: {} }));
+    expect(onSkipped).toHaveBeenCalledWith([{ id: "#1", kind: "unreadable" }]);
   });
 
-  it("keeps only OpenCode Go IDs with an exact maintained supported protocol", async () => {
-    const fetch = createCatalogFetch({
-      "https://opencode.ai/zen/go/v1/models": jsonResponse({
-        object: "list",
-        data: [
-          { id: "minimax-m3", object: "model", created: 1, owned_by: "opencode" },
-          { id: "deepseek-v4-flash", object: "model", created: 1, owned_by: "opencode" },
-          { id: "gpt-5.6-luna", object: "model", created: 1, owned_by: "opencode" },
-          { id: "future-unknown-model", object: "model", created: 1, owned_by: "opencode" },
-        ],
-      }),
-      [MODELS_DEV_URL]: jsonResponse({
-        "opencode-go": {
-          id: "opencode-go",
-          models: {
-            "deepseek-v4-flash": {
-              id: "deepseek-v4-flash",
-              limit: { context: 1_000_000, output: 384_000 },
-              modalities: { input: ["text"], output: ["text"] },
-              name: "DeepSeek V4 Flash (2x usage)",
-              reasoning_options: [{ type: "effort", values: ["low", "high", "max"] }],
-              tool_call: true,
-            },
-            "gpt-5.6-luna": {
-              id: "gpt-5.6-luna",
-              limit: { context: 1_000_000, output: 128_000 },
-              modalities: { input: ["text"], output: ["text"] },
-              name: "GPT 5.6 Luna",
-              reasoning_options: [{ type: "effort", values: ["high"] }],
-              tool_call: true,
-            },
-            "minimax-m3": {
-              id: "minimax-m3",
-              limit: { context: 1_000_000, output: 128_000 },
-              modalities: { input: ["text", "image"], output: ["text"] },
-              name: "MiniMax M3",
-              reasoning_options: [{ type: "toggle" }],
-              tool_call: true,
-            },
-          },
-          name: "OpenCode Go",
-        },
-      }),
+  it.each<[string, Response, string]>([
+    ["is down", jsonResponse({}, 503), "AGENT_PROVIDER_METADATA_UNAVAILABLE"],
+    ["changed", jsonResponse({ minimax: { models: [] } }), "AGENT_PROVIDER_METADATA_RESPONSE_INVALID"],
+  ])("says that models.dev %s when MiniMax cannot be described", async (_case, response, code) => {
+    const fetch = createRoutedFetch({
+      [MINIMAX_URL]: jsonResponse({ data: [{ id: "MiniMax-M4" }] }),
+      [MODELS_DEV_URL]: response,
     });
 
-    const models = await fetchProviderCatalog({
-      fetch,
-      providerId: "opencode-go",
-      timeoutMs: REQUEST_TIMEOUT_MS,
-    });
-
-    expect(fetch).toHaveBeenCalledWith("https://opencode.ai/zen/go/v1/models", {
-      headers: {},
-      method: "GET",
-      signal: expect.any(AbortSignal),
-    });
-    expect(models.map(({ id, protocol, reasoningOptions }) => ({
-      id,
-      protocol,
-      reasoningOptions,
-    }))).toEqual([
-      {
-        id: "minimax-m3",
-        protocol: "anthropic-messages",
-        reasoningOptions: [
-          { type: "none" },
-          { mode: "adaptive", type: "enabled" },
-        ],
-      },
-      {
-        id: "deepseek-v4-flash",
-        protocol: "openai-chat-completions",
-        reasoningOptions: [
-          { effort: "low", type: "effort" },
-          { effort: "high", type: "effort" },
-          { effort: "max", type: "effort" },
-        ],
-      },
-    ]);
-    expect(models[0]).toMatchObject({
-      contextWindowTokens: 1_000_000,
-      defaultReasoningOption: null,
-      displayName: "MiniMax M3",
-      maxOutputTokens: 128_000,
-      supportsImageInput: true,
-      supportsTools: true,
-    });
+    await expect(load("minimax", fetch)).rejects.toMatchObject({ code });
   });
-
-  it("sends optional bearer authentication to OpenCode Go", async () => {
-    const fetch = createCatalogFetch({
-      "https://opencode.ai/zen/go/v1/models": jsonResponse({ object: "list", data: [] }),
-      [MODELS_DEV_URL]: jsonResponse({
-        "opencode-go": { id: "opencode-go", models: {}, name: "OpenCode Go" },
-      }),
-    });
-
-    await fetchProviderCatalog({
-      apiKey: "go-secret",
-      fetch,
-      providerId: "opencode-go",
-      timeoutMs: REQUEST_TIMEOUT_MS,
-    });
-
-    expect(fetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
-      headers: { authorization: "Bearer go-secret" },
-    }));
-  });
-
 });
