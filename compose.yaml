@@ -156,7 +156,10 @@ services:
     # Two threads peak at 870 MB under a saturating load. The CPU budget is separate and cheap:
     # tokenization and request handling use the third core without touching that peak, and it buys
     # 45% more indexing throughput and a third off the wait when a search queues behind a batch.
-    cpus: 3.0
+    # Three cores as a quota, not as `cpus`: Docker refuses to create a container promised more cores
+    # than the server has, and most small servers have two (#647).
+    cpu_period: 100000
+    cpu_quota: 300000
     mem_limit: 1024m
     command:
       - --model-id

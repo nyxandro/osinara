@@ -29,8 +29,10 @@ services:
       POSTGRES_USER: osinara
     healthcheck:
       # No shell between Docker and pg_isready, and pg_isready gives up on its own first: Docker's
-      # timeout only backs up a check that could not even start on a stalled host.
-      test: ["CMD", "pg_isready", "-U", "osinara", "-d", "osinara", "-t", "3"]
+      # timeout only backs up a check that could not even start on a stalled host. Over TCP on purpose:
+      # while a new database is being created the server answers on its socket only, and "ready" then
+      # let the migrations start against a server that was about to restart (#647).
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "osinara", "-d", "osinara", "-t", "3"]
       interval: 5s
       timeout: 10s
       retries: 20
@@ -50,7 +52,10 @@ services:
     # Two threads peak at 870 MB under a saturating load. The CPU budget is separate and cheap:
     # tokenization and request handling use the third core without touching that peak, and it buys
     # 45% more indexing throughput and a third off the wait when a search queues behind a batch.
-    cpus: 3.0
+    # Three cores as a quota, not as `cpus`: Docker refuses to create a container promised more cores
+    # than the server has, and most small servers have two (#647).
+    cpu_period: 100000
+    cpu_quota: 300000
     # The peak above is a short burst; hours of ordinary traffic settle higher. At 1024 MB the
     # service held 808 MB and had pushed 295 MB of its own pages to swap with the host idle, and
     # the first search after a quiet half hour spent 7 to 18 seconds paging the tokenizer back in —

@@ -3,6 +3,8 @@
  *
  * Exports:
  * - Fixed paths shared by the installer, operator commands, and the release controller.
+ * - `InstallationPaths` / `INSTALLATION_PATHS`: the few roots that tests move to a temporary place.
+ * - `relocate`: one of the fixed paths inside another base directory.
  * - `releaseDirectory`: the directory one release version occupies.
  * - `resolveCurrentRelease`: the release `current` selects, resolved once per command.
  *
@@ -10,7 +12,7 @@
  * `releases/vX.Y.Z`, `current` selects one, and the controller switches it on every update.
  */
 import { lstat, realpath } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 
 import { InstallerError } from "./errors.js";
 
@@ -21,7 +23,12 @@ export const RELEASES_DIR = `${BASE_DIR}/releases`;
 export const CURRENT_LINK = `${BASE_DIR}/current`;
 // The controller keeps this copy of the current release's image references up to date.
 export const RELEASE_ENV_PATH = `${BASE_DIR}/release.env`;
-export const ATTEMPT_DIR = `${BASE_DIR}/.install-attempt`;
+export const BACKUPS_DIR = `${BASE_DIR}/backups`;
+// Written only by this installer: how far the installation got. Kept forever once it is finished.
+export const INSTALL_STATE_DIR = `${BASE_DIR}/.install`;
+export const INSTALL_STATE_PATH = `${INSTALL_STATE_DIR}/state.json`;
+// Exists while an unfinished installation is being removed.
+export const REMOVAL_MARKER_PATH = `${INSTALL_STATE_DIR}/removing`;
 export const TLS_DIR = `${BASE_DIR}/tls`;
 export const TLS_ENV_PATH = `${TLS_DIR}/.env`;
 export const TLS_COMPOSE_PATH = `${TLS_DIR}/compose.yaml`;
@@ -31,6 +38,7 @@ export const BIN_DIR = `${BASE_DIR}/bin`;
 export const LAUNCHER_PATH = `${BIN_DIR}/production-deploy.sh`;
 export const CONTROLLER_ROOT = `${BIN_DIR}/controller`;
 export const SYSTEMD_UNIT_DIR = "/etc/systemd/system";
+export const INSTALL_LOCK_PATH = "/run/osinara-install.lock";
 export const DEPLOY_LOCK_PATH = "/run/lock/osinara-production-deploy.lock";
 // The released graph, the same file production runs; see `release_compose_path`.
 export const RELEASE_COMPOSE_NAME = "compose.production.yaml";
@@ -38,6 +46,29 @@ export const MANIFEST_NAME = "osinara-deployment.json";
 export const RELEASE_ENV_NAME = "release.env";
 
 const RELEASE_DIRECTORY_PATTERN = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/u;
+
+export interface InstallationPaths {
+  /** The whole installation: appears by one rename and disappears by one rename. */
+  readonly baseDir: string;
+  /** Where the installation is moved before it is deleted. */
+  readonly discardedDir: string;
+  /** Where the installation is prepared before it appears. */
+  readonly stagingDir: string;
+  readonly systemdDir: string;
+}
+
+// Neighbours of the base directory: a rename is atomic only inside one filesystem.
+export const INSTALLATION_PATHS: InstallationPaths = Object.freeze({
+  baseDir: BASE_DIR,
+  discardedDir: `${dirname(BASE_DIR)}/.osinara-discarded`,
+  stagingDir: `${dirname(BASE_DIR)}/.osinara-staging`,
+  systemdDir: SYSTEMD_UNIT_DIR,
+});
+
+/** The same place inside another base directory: a staging copy or a test tree. */
+export function relocate(path: string, baseDir: string): string {
+  return join(baseDir, relative(BASE_DIR, path));
+}
 
 export interface CurrentRelease {
   readonly composePath: string;
@@ -77,7 +108,7 @@ export async function resolveCurrentRelease(
 function invalidCurrentRelease(currentLink: string, cause: unknown): InstallerError {
   return new InstallerError(
     "OSINARA_OPERATION_RELEASE_INVALID",
-    `Ссылка ${currentLink} не указывает на установленный релиз. Проверьте журнал обновлений: journalctl -u osinara-deploy.service`,
-    { cause },
+    `Ссылка ${currentLink} не указывает на установленную версию Osinara`,
+    { cause, hint: "Посмотрите, чем закончилось последнее обновление: journalctl -u osinara-deploy.service" },
   );
 }

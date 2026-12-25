@@ -62,7 +62,8 @@ async function openTrustedLock(path: string, security: InstallationLockSecurity)
   ) {
     throw new InstallerError(
       "OSINARA_INSTALL_LOCK_UNTRUSTED",
-      `Lock-файл ${path} имеет небезопасные права, владельца или тип`,
+      `Служебный файл ${path}, который не даёт двум установкам работать сразу, создан не Osinara: у него другой владелец, права или тип`,
+      { hint: `Удалите его командой rm ${path} и повторите ту же команду` },
     );
   }
   return await open(path, constants.O_RDWR | constants.O_NOFOLLOW);
@@ -70,6 +71,7 @@ async function openTrustedLock(path: string, security: InstallationLockSecurity)
 
 interface LockBusyError {
   readonly code: string;
+  readonly hint: string;
   readonly message: string;
 }
 
@@ -82,7 +84,8 @@ export async function acquireInstallationLock(
 ): Promise<() => Promise<void>> {
   return await acquireHostProcessLock(path, {
     code: "OSINARA_INSTALL_LOCKED",
-    message: "Другая установка уже выполняется",
+    hint: "Дождитесь её окончания в том окне, где она запущена. Если окно закрылось, подождите минуту и повторите ту же команду",
+    message: "На этом сервере уже идёт другая установка Osinara",
   }, null, security);
 }
 
@@ -93,7 +96,8 @@ export async function acquireDeployLock(
 ): Promise<() => Promise<void>> {
   return await acquireHostProcessLock(path, {
     code: "OSINARA_OPERATION_DEPLOY_IN_PROGRESS",
-    message: "Сейчас устанавливается обновление Osinara. Повторите команду через несколько минут",
+    hint: "Повторите команду через несколько минут",
+    message: "Сейчас устанавливается обновление Osinara",
   }, waitSeconds, security);
 }
 
@@ -128,18 +132,22 @@ async function acquireHostProcessLock(
   const child = spawn(
     FLOCK_PATH,
     ["--exclusive", ...waitArgs, "--no-fork", LOCK_FILE_DESCRIPTOR_PATH, SHELL_PATH, "-c", LOCK_HOLDER_SOURCE],
-    { stdio: ["pipe", "pipe", "ignore", handle.fd] },
+    // In a group of its own: Ctrl+C reaches the whole group of the terminal and would drop the lock before
+    // the work has stopped. The holder still ends by itself when this program does, by losing its stdin.
+    { detached: true, stdio: ["pipe", "pipe", "ignore", handle.fd] },
   );
+  const ended = new Promise<number | null>((resolve) => child.once("close", (code) => resolve(code)));
 
   try {
     await new Promise<void>((resolve, reject) => {
       let settled = false;
-      child.once("error", () => {
+      child.once("error", (error) => {
         if (settled) return;
         settled = true;
         reject(new InstallerError(
           "OSINARA_INSTALL_LOCK_FAILED",
-          `Не удалось запустить ${FLOCK_PATH}; установите util-linux и повторите операцию`,
+          `Не удалось запустить программу ${FLOCK_PATH}, которая не даёт двум установкам работать сразу`,
+          { cause: error, hint: "Поставьте пакет util-linux (в Ubuntu и Debian: apt-get install util-linux) и повторите ту же команду" },
         ));
       });
       child.stdout?.once("data", (bytes: Buffer) => {
@@ -151,10 +159,14 @@ async function acquireHostProcessLock(
         if (settled) return;
         settled = true;
         reject(code === 1
-          ? new InstallerError(busy.code, busy.message)
+          ? new InstallerError(busy.code, busy.message, { hint: busy.hint })
           : new InstallerError(
             "OSINARA_INSTALL_LOCK_FAILED",
-            `Процесс ${FLOCK_PATH} завершился с кодом ${String(code)} до получения lock`,
+            "Не удалось проверить, не идёт ли на сервере другая установка",
+            {
+              cause: new Error(`${FLOCK_PATH} exited with code ${String(code)} before it took the lock`),
+              hint: "Повторите ту же команду",
+            },
           ));
       });
     });
@@ -168,18 +180,14 @@ async function acquireHostProcessLock(
 
   return async () => {
     try {
-      await new Promise<void>((resolve, reject) => {
-        child.once("error", reject);
-        child.once("exit", (code) => code === 0
-          ? resolve()
-          : reject(new Error(`lock holder exited with code ${String(code)}`)));
-        child.stdin?.end();
-      });
+      child.stdin?.end();
+      const code = await ended;
+      if (code !== 0) throw new Error(`lock holder exited with code ${String(code)}`);
     } catch (error) {
       throw new InstallerError(
         "OSINARA_INSTALL_LOCK_RELEASE_FAILED",
-        "Операция завершена, но блокировку не удалось освободить; проверьте процесс-владелец",
-        { cause: error },
+        "Работа выполнена, но отметка «идёт установка» могла остаться на сервере",
+        { cause: error, hint: "Если следующая команда ответит, что установка уже идёт, перезагрузите сервер" },
       );
     }
   };

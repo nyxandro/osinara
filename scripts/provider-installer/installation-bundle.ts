@@ -26,7 +26,10 @@ const ALLOWED_ENTRIES = new Map<string, { mode: number; type: "directory" | "fil
 ]);
 
 function bundleEntryError(message: string, cause?: unknown): InstallerError {
-  return new InstallerError("OSINARA_INSTALL_BUNDLE_ENTRY_INVALID", message, { cause });
+  return new InstallerError("OSINARA_INSTALL_BUNDLE_ENTRY_INVALID", message, {
+    cause,
+    hint: "Повторите команду установки: она скачает файлы заново",
+  });
 }
 
 /** Validates all headers and consumes all bytes before root extraction is allowed. */
@@ -45,7 +48,7 @@ export async function readInstallationBundle(
       settled = true;
       reject(error instanceof InstallerError
         ? error
-        : bundleEntryError("Не удалось разобрать installation bundle", error));
+        : bundleEntryError("Не удалось прочитать скачанные файлы установки", error));
       extract.destroy();
     };
 
@@ -54,7 +57,7 @@ export async function readInstallationBundle(
       const mode = header.mode === undefined ? undefined : header.mode & 0o777;
       if (!expected || seen.has(header.name) || header.type !== expected.type || mode !== expected.mode) {
         stream.resume();
-        fail(bundleEntryError(`Недопустимая запись installation bundle: ${header.name}`));
+        fail(bundleEntryError(`В файлах установки есть лишнее: ${header.name}`));
         return;
       }
       seen.add(header.name);
@@ -64,7 +67,7 @@ export async function readInstallationBundle(
         if (expected.type === "file") chunks.push(Buffer.from(chunk));
         if (totalBytes > MAX_UNCOMPRESSED_BYTES) {
           fail(bundleEntryError(
-            `Распакованный installation bundle превышает ${MAX_UNCOMPRESSED_BYTES} байт`,
+            `Файлы установки больше допустимых ${MAX_UNCOMPRESSED_BYTES} байт`,
           ));
         }
       });
@@ -79,7 +82,7 @@ export async function readInstallationBundle(
     extract.on("finish", () => {
       if (settled) return;
       if (seen.size !== ALLOWED_ENTRIES.size) {
-        fail(bundleEntryError("Installation bundle не содержит полный обязательный набор файлов"));
+        fail(bundleEntryError("В файлах установки не хватает обязательных частей"));
         return;
       }
       settled = true;
@@ -88,7 +91,9 @@ export async function readInstallationBundle(
 
     const gunzip = createGunzip();
     gunzip.on("error", fail);
-    Readable.from(archive).pipe(gunzip).pipe(extract);
+    // As one chunk: `Readable.from` walks a bare Uint8Array, which is what the download returns, number by
+    // number, and no released installer could read its own archive because of that (#647).
+    Readable.from([archive]).pipe(gunzip).pipe(extract);
   });
 }
 

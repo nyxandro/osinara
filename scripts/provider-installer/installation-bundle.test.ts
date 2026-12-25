@@ -40,7 +40,9 @@ describe("installation bundle", () => {
     const secondBytes = await readFile(second);
     expect(firstBytes.equals(secondBytes)).toBe(true);
     await expect(validateInstallationBundle(firstBytes)).resolves.toBeUndefined();
-    const files = await readInstallationBundle(firstBytes);
+    // The download arrives as a bare Uint8Array and not as a Buffer. Reading only the latter kept this
+    // test green while every released installer failed on its own archive (#647).
+    const files = await readInstallationBundle(new Uint8Array(firstBytes));
     // The server runs the released graph byte for byte, as production does.
     expect(files.get("installation/compose.production.yaml")!.toString("utf8")).toBe(releasedCompose);
     const tlsCompose = files.get("installation/traefik-compose.yaml")!.toString("utf8");
