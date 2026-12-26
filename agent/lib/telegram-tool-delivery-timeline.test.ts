@@ -4,6 +4,7 @@
  * Constructs covered:
  * - A group delivery is recorded in the group journal and bound to a reply route.
  * - A private delivery stands for the answer itself and is recorded like a delivered answer.
+ * - What a wake-up sent counts as something its person got (#638).
  * - Once Telegram has confirmed the message, no history failure is thrown, not even a missing
  *   conversation context: an error there would read as an unsent message and invite a duplicate.
  */
@@ -13,11 +14,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const repositories = vi.hoisted(() => ({
   conversation: vi.fn(),
   group: vi.fn(),
+  reached: vi.fn(),
   routes: vi.fn(),
 }));
 
 vi.mock("./conversation-timeline-repository.js", () => ({
   conversationTimelineRepository: { recordAgentResponse: repositories.conversation },
+}));
+vi.mock("./conversation-wakeups/conversation-wakeup-run-repository.js", () => ({
+  conversationWakeupRunRepository: { markReachedPerson: repositories.reached },
 }));
 vi.mock("./telegram-group-journal-repository.js", () => ({
   telegramGroupJournalRepository: { recordAgentResponse: repositories.group },
@@ -105,6 +110,23 @@ describe("tool delivery history", () => {
       conversationId: "conversation-1",
       telegramMessageIds: ["93"],
     }));
+  });
+
+  it("counts what a wake-up sent as something the person got, and records it whether that count is saved or not", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const wakeup = context({ ...PRIVATE, conversationScheduleRunId: "run-1" });
+    repositories.reached.mockRejectedValueOnce(new Error("connection lost")).mockResolvedValue(undefined);
+
+    for (const attempt of [1, 2]) {
+      await expect(recordToolDeliveryInTimeline(wakeup, toolDeliveryTimelineTarget(wakeup), DELIVERY)).resolves.toBe(true);
+      expect(repositories.conversation).toHaveBeenCalledTimes(attempt);
+    }
+    expect(repositories.reached).toHaveBeenCalledWith("run-1");
+    expect(error).toHaveBeenCalledTimes(1);
+
+    const ordinary = context(PRIVATE);
+    await recordToolDeliveryInTimeline(ordinary, toolDeliveryTimelineTarget(ordinary), DELIVERY);
+    expect(repositories.reached).toHaveBeenCalledTimes(2);
   });
 
   it("reports a missing conversation context after delivery instead of throwing", async () => {

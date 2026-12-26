@@ -36,13 +36,14 @@ import { isScheduledSession } from "../agent-schedules/scheduled-session.js";
 import { database } from "../database.js";
 import { isMemoryReviewSession } from "../memory-review/memory-review-session.js";
 import { isRestrictedChildTurn } from "../restricted-child-turn.js";
+import { describeScheduleWatch, SCHEDULE_CHECK_JSON, scheduleWatch, type ScheduleWatch, type StoredScheduleCheck } from "../schedule-checks/schedule-watch.js";
 import { escapeUntrustedContextJson } from "../untrusted-context-json.js";
 import { CONVERSATION_CHANGED_CODE, WAKEUP_HANDOFF_FAILED_CODE, WAKEUP_NOT_STARTED_CODE } from "./conversation-wakeup-transitions.js";
 
 export const LONG_TASK_CARDS_OPEN_TAG = "<long_task_cards>";
 export const LONG_TASK_CARDS_CLOSE_TAG = "</long_task_cards>";
 
-/** Three open wake-ups fit a chat; the rest are paused or recently ended ones. */
+/** Four open wake-ups fit a chat; the rest are paused or recently ended ones. */
 const LONG_TASK_CARDS_LIMIT = 8;
 /** How long a task that ended stays on its chat's cards. */
 const ENDED_TASK_VISIBLE_DAYS = 7;
@@ -53,7 +54,7 @@ const CARDS_GUIDE =
   "a new message: \"assignment\" is the person's request with their limits, \"state\" is your own note of the task, " +
   "\"nextCheckLocal\" is the next check already set and \"repeats\" the rhythm that goes on after it. A running check " +
   "without nextCheckLocal has set no time yet: unless it sets one, the next comes by the rhythm if runs are left. A task " +
-  "with neither has no check ahead. The cards were read as this turn began: after your own update, go by its answer. " +
+  "with neither has no check ahead. \"watch\" is what the server looks for between those checks without you, and wakes you when it finds it. The cards were read as this turn began: after your own update, go by its answer. " +
   "Answer questions about a task from its card, and keep its state current with manage_agent_schedule update, passing its scheduleId as `id`.";
 
 export const LONG_TASK_CARDS_UNAVAILABLE_BLOCK = [
@@ -83,6 +84,7 @@ export interface LongTaskCard {
   title: string;
   updatedAt: Date;
   userRequest: string;
+  watch: ScheduleWatch | null;
 }
 
 export type LongTaskCardsChat =
@@ -125,12 +127,13 @@ export const longTaskCardsRepository = {
       pause_requested: boolean; recurrence_days_of_week: number[] | null; recurrence_interval: number;
       recurrence_kind: AgentScheduleRecurrenceKind; requested_next_run_at: Date | null; rhythm_anchor_local: string;
       scenario_prompt: string; status: LongTaskCard["status"]; timezone: string; title: string; updated_at: Date;
-      user_request: string;
+      user_request: string; watch: StoredScheduleCheck | null;
     }>(
       `SELECT id::text, title, status::text AS status, next_run_at, timezone, completed_runs, max_runs, last_error_code,
               pause_requested, user_request, scenario_prompt, updated_at, recurrence_kind, recurrence_interval,
               recurrence_days_of_week, requested_next_run_at,
-              to_char(recurrence_anchor_local, 'YYYY-MM-DD HH24:MI') AS rhythm_anchor_local
+              to_char(recurrence_anchor_local, 'YYYY-MM-DD HH24:MI') AS rhythm_anchor_local,
+              ${SCHEDULE_CHECK_JSON("agent_schedules")} AS watch
          FROM agent_schedules
         WHERE family_id = $1 AND telegram_chat_id = $2 AND execution_context = 'conversation'
           AND (CASE WHEN $3::boolean
@@ -167,6 +170,7 @@ export const longTaskCardsRepository = {
       title: row.title,
       updatedAt: row.updated_at,
       userRequest: row.user_request,
+      watch: scheduleWatch(row.watch),
     }));
   },
 };
@@ -202,6 +206,7 @@ export function formatLongTaskCards(cards: readonly LongTaskCard[]): string | nu
     state: card.state,
     status: statusOf(card),
     title: card.title,
+    ...(card.watch === null ? {} : { watch: describeScheduleWatch(card.watch, card.timezone) }),
   }));
   return [LONG_TASK_CARDS_OPEN_TAG, CARDS_GUIDE, escapeUntrustedContextJson({ tasks }), LONG_TASK_CARDS_CLOSE_TAG].join("\n");
 }

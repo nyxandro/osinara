@@ -5,6 +5,7 @@
  * - `handleTelegramEnrollmentBoundary`: accepts exact bootstrap commands without model dispatch.
  * - Ordinary private text cannot consume a bootstrap attempt.
  * - Existing identities cannot turn invitation deep links into conversation content.
+ * - A removed person reads that their access was closed; a guest link does not take a former member (#642).
  * - A returning guest's API keys go back to the sandbox proxy (#474); a failed publication is logged and the
  *   guest is still let in.
  */
@@ -64,6 +65,36 @@ describe("handleTelegramEnrollmentBoundary", () => {
     );
   });
 
+  it.each([
+    [true, "AGENT_ACCESS_CLOSED: Владелец закрыл вам доступ. Вернуть его может только он — новым приглашением."],
+    [false, "AGENT_ACCESS_DENIED: У вас нет доступа. Попросите владельца отправить приглашение."],
+  ])("tells a removed person from a stranger (%s)", async (closed, text) => {
+    const repository = repositories();
+    repository.telegram.hasOwner.mockResolvedValue(true);
+    repository.formerPeople.accessWasClosed.mockResolvedValue(closed);
+    const { context, sendMessage } = telegramContext();
+
+    await expect(handleTelegramEnrollmentBoundary({
+      ctx: context, identity: null, invitationCode: null, message: privateMessage("привет"), repositories: repository,
+    })).resolves.toBe(true);
+
+    expect(repository.formerPeople.accessWasClosed).toHaveBeenCalledWith("telegram-101");
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith(text);
+  });
+
+  it("sends a former member who opened a guest link back to the owner", async () => {
+    const repository = repositories();
+    repository.telegram.hasOwner.mockResolvedValue(true);
+    repository.family.claimInvitation.mockResolvedValue("former_member");
+    const { context, sendMessage } = telegramContext();
+
+    await expect(handleTelegramEnrollmentBoundary({
+      ctx: context, identity: null, invitationCode: "g".repeat(32), message: privateMessage(`/start ${"g".repeat(32)}`), repositories: repository,
+    })).resolves.toBe(true);
+
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("AGENT_INVITATION_FORMER_MEMBER"));
+  });
+
   it("welcomes a guest who opened a guest link and tells the inviting owner", async () => {
     const repository = repositories();
     repository.telegram.hasOwner.mockResolvedValue(true);
@@ -110,7 +141,7 @@ describe("handleTelegramEnrollmentBoundary", () => {
 
     expect(consumed).toBe(true);
     expect(sendMessage).toHaveBeenCalledWith(
-      "С возвращением! Доступ к агенту снова открыт: ваша память и файлы на месте, а напоминания и сценарии стоят на паузе — попросите меня их возобновить.",
+      "С возвращением! Доступ к агенту снова открыт: ваша память и файлы на месте, а напоминания и сценарии стоят на паузе — попросите меня их возобновить. Сервисы, которые вы подключали, нужно подключить заново.",
     );
     expect(logged.mock.calls.some(([line]) => String(line).includes("AGENT_GUEST_JOIN_OWNER_NOTICE_FAILED"))).toBe(true);
     expect(repository.apiKeys.publish).toHaveBeenCalledOnce();

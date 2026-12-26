@@ -33,6 +33,7 @@ const EXPECTED_TOOL_MODULES = [
   "manage_behavior_preference.ts",
   "manage_external_group_schedule.ts",
   "manage_family_invitation.ts",
+  "manage_family_member.ts",
   "manage_guest_access.ts",
   "manage_memory.ts",
   "manage_memory_thread.ts",

@@ -223,7 +223,7 @@ export const externalAgentScheduleRepository = {
     const recurrence = requireAgentScheduleRecurrence(input.recurrence);
     const recurrenceValue = recurrenceValues(recurrence);
     const maxRuns = requireAgentScheduleMaxRuns(input.maxRuns);
-    requireScheduleLimitConsistency(maxRuns === undefined ? null : maxRuns, 0, recurrence.kind);
+    requireScheduleLimitConsistency(maxRuns === undefined ? null : maxRuns, 0, { hasCheck: false, kind: recurrence.kind });
     const historyWindowDays = requireHistoryWindowDays(input.historyWindowDays);
     const client = await database().connect();
     try {

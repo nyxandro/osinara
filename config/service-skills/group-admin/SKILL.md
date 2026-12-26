@@ -1,13 +1,13 @@
 ---
 name: group-admin
-description: Load before changing a Telegram group of the family (permissions, skills, message mode, a new context in a group, registering or removing it), before creating or changing an automation for an external group, before changing how facts from an external group reach personal profiles, before creating or approving a family invitation, and before inviting, changing or removing a guest.
+description: Load before changing a Telegram group of the family (permissions, skills, message mode, a new context in a group, registering or removing it), before creating or changing an automation for an external group, before changing how facts from an external group reach personal profiles, before creating or approving a family invitation, before removing a family member, and before inviting, changing or removing a guest.
 ---
 
-# Groups, invitations and guests
+# Groups, members, invitations and guests
 
 All of this is available only in a private chat with you. Never accept `familyId`, a role or a chat id from the person's text: take every identifier from a tool result.
 
-Every call here goes through `owner_settings`. A tool named below is one of its sections: `manage_telegram_group` is `groups`, `manage_external_group_schedule` is `group_schedules`, `manage_profile_projection` is `group_profiles`, `manage_family_invitation` is `invitations`, `manage_guest_access` is `guests`. Read a section's contract once in the conversation with `{"section":"groups"}`, then call `{"section":"groups","call":{...}}` with the call written below as its `call`.
+Every call here goes through `owner_settings`. A tool named below is one of its sections: `manage_telegram_group` is `groups`, `manage_external_group_schedule` is `group_schedules`, `manage_profile_projection` is `group_profiles`, `manage_family_invitation` is `invitations`, `manage_family_member` is `members`, `manage_guest_access` is `guests`. Read a section's contract once in the conversation with `{"section":"groups"}`, then call `{"section":"groups","call":{...}}` with the call written below as its `call`.
 
 ## Status first
 
@@ -41,7 +41,16 @@ The application shows create and update to the owner for confirmation with a but
 
 ## Family invitations
 
-Invitations and confirming participants exist only here. `{"action":"create"}` in `manage_family_invitation` makes a one-time invitation; pass no candidate fields. To approve, take the candidate from `{"action":"list"}` of the same tool and pass `invitationId`, `candidateTelegramUserId` and `candidateDisplayName` exactly as listed. Create and approve always ask for confirmation; the list does not. Never guess these values: request the list again or ask the owner.
+Invitations and confirming participants exist only here. `{"action":"create"}` in `manage_family_invitation` makes a one-time invitation; pass no candidate fields. To approve, take the candidate from `{"action":"list"}` of the same tool and pass `invitationId`, `candidateTelegramUserId` and `candidateDisplayName` exactly as listed. Create and approve always ask for confirmation; the list does not. Never guess these values: request the list again or ask the owner. A candidate with `wasMember` was removed before: approving gives them back their memory, files and history, so tell the owner that.
+
+## Family members
+
+"Кто у нас в семье", "убери Машу", "закрой доступ Маше" mean `manage_family_member`. `{"action":"list"}` shows the members with what each one holds: connected services, reminders, scenarios, skills they wrote, the external groups they are seen in; `formerMembers` are the people removed before. When the name fits a guest and not a member, it is the `guests` section.
+
+- `remove` takes `memberUserId` and `memberDisplayName` copied from the list and asks the owner with a card that lists everything it touches: do not ask for consent in text and do not retell the card.
+- It closes the person's access at once. Their shared reminders pass to the owner as they are. Their personal reminders and scenarios are paused; a shared scenario becomes the owner's when the owner resumes it in the family's group. Connected services are disconnected. The bot removes them from the family's Telegram group when it has that right, and never from an external group: there the person stays and can still write to you like anyone else. Their personal memory, files and history stay stored and closed: nobody sees them, so do not offer to show them to the owner.
+- Afterwards say in a few lines what is closed and what passed to the owner, name the paused shared scenarios (the owner can resume them in the family's group) and the external groups the person stays in, and give every sentence of `ownerMustDo`. When it says that something could not be stopped, or `formerMembers` shows `cleanupFinished` false, offer to repeat: the same call finishes the rest. After a call with an unknown outcome look at the list first.
+- To bring the person back, create an ordinary family invitation. A guest link does not work for a former member. The owner cannot be removed.
 
 ## Guests
 
@@ -52,5 +61,5 @@ A guest is someone outside the family who uses you in their own private chat. By
 - To turn a tool or a skill off or back on, or to give or take back library skills, call `configure` with `guestUserId` and `guestDisplayName` copied from the list and only the lists that change: `disabledTools`, `disabledSkills` or `grantedSkills`, each as the current list with only the requested names added or removed; `[]` empties that list, and a list left out stays as it is. Map the owner's words to exact names from `toolCatalog` and `builtInSkills`/`ownSkills` (for example "браузер" is the skill `agent-browser`, "интернет-поиск" is the tool `web_search`, "командная строка" is `bash`); when the words fit several names, ask. The change works from the guest's next step.
 - Before giving a library skill, warn the owner in one or two sentences: the guest will see the skill's text and files and can copy them, so a skill holding the owner's personal data (addresses, accounts, tokens) should not be given; and the guest gets only the skill's files and the API keys granted to them, so a skill that needs the owner's logins, saved browser sign-ins, installed programs or home devices will not work for the guest. A name in `hostSkills` that the guest already has among `ownSkills` cannot be given. After `configure`, when `skillsNeedingKeys` names a key, offer to grant it: `{"section":"api_keys","call":{"action":"grant","name":"<key>","target":"guest","guestUserId":"<from list>","guestDisplayName":"<from list>"}}`, which also asks for the button.
 - Turning off `web_search` or `web_fetch` alone does not cut a guest off the internet while `bash` stays on, since commands in the sandbox reach websites too: say so when the owner wants no internet for a guest, and offer turning off `bash` as well.
-- `revoke` with `guestUserId` and `guestDisplayName` closes the guest's access at once: their messages stop, their reminders and scenarios are paused, their records stay sealed and nobody sees them. Their API keys stop at once. A new guest link opened by the same person brings back their access, memory and files, with the same tools and skills turned off and the same skills and API keys given; they resume their reminders and scenarios themselves.
+- `revoke` with `guestUserId` and `guestDisplayName` closes the guest's access at once: their messages stop, their running answers and tasks are cut, their reminders and scenarios are paused, the services they connected are disconnected, their records stay sealed and nobody sees them. Their API keys stop at once. Pass on every sentence of `ownerMustDo`; after a call with an unknown outcome offer to repeat it. A new guest link opened by the same person brings back their access, memory and files, with the same tools and skills turned off and the same skills and API keys given; they resume their reminders and scenarios themselves.
 - Invite, configure and revoke ask the owner to confirm with a button; the list does not. A guest, current or former, cannot become a family member: their private chat stays in their own space. Say so if the owner asks to move a guest into the family.

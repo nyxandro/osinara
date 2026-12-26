@@ -12,13 +12,16 @@ import { describe, expect, it, vi } from "vitest";
 
 import { EMPTY_DELIVERY_MARKER } from "../../runtime/turn/step-history.js";
 import { createAgentScheduleDispatcher } from "./agent-schedule-dispatcher.js";
-import type { ClaimedAgentSchedule } from "./agent-schedule-dispatch-repository.js";
+import type { ClaimedAgentSchedule } from "./claimed-agent-schedule.js";
 
 const job: ClaimedAgentSchedule = {
   completedRuns: 0,
   executionContext: "isolated",
   maxRuns: null,
-  monitor: false,
+  found: null,
+  idleReview: null,
+  ownDay: null,
+  watch: null,
   authorUserId: "user-1",
   capabilityAllowlist: [],
   familyId: "family-1",

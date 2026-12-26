@@ -126,6 +126,9 @@ export function createTelegramMessageHandler(repositories: TelegramMessageReposi
     const hasLazyGroupAttachment = group !== null && message.attachments.length > 0;
     if (message.chat.type !== "private") {
       if (!group) return null;
+      // A person the owner removed may still sit in the family's group: nothing they write joins its history (#642).
+      if (group.type === "family_private" && actor.kind === "telegram_user" &&
+        await repositories.formerPeople.isFormerMember(actor.id, group.familyId)) return null;
       // Every registered group shares one timeline independently of whether this message starts a turn.
       inboundTimeline = await repositories.journal.record(group.groupId, message, actor);
       if (inboundTimeline.status === "duplicate") {

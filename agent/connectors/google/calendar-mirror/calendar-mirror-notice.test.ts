@@ -77,20 +77,20 @@ describe("calendar mirror notices", () => {
     const run = setup();
     await run.notices.send(PROFILE, notice, NOW);
     expect(run.delivered[0]!.text).toBe(text);
-    expect(run.delivered[0]).not.toHaveProperty("button");
+    expect(run.delivered[0]).not.toHaveProperty("buttons");
   });
 
   it("offers a deleted calendar back with one button", async () => {
     const run = setup();
     await run.notices.send(PROFILE, { kind: "calendar_deleted" }, NOW);
-    expect(run.delivered[0]!.button).toBe("Вернуть календарь");
+    expect(run.delivered[0]!.buttons).toEqual(["Вернуть календарь"]);
     expect(run.delivered[0]!.text).toContain("напишите мне «верни календарь»");
   });
 
   it("tells the family groups that the family owner may restore a deleted calendar", async () => {
     const run = setup();
     await run.notices.send(FAMILY, { kind: "calendar_deleted" }, NOW);
-    expect(run.delivered[0]!.button).toBe("Вернуть календарь");
+    expect(run.delivered[0]!.buttons).toEqual(["Вернуть календарь"]);
     expect(run.delivered[0]!.text).toContain("владелец семьи может нажать «Вернуть календарь»");
   });
 });

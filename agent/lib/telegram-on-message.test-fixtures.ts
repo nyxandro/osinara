@@ -102,6 +102,10 @@ export function repositories() {
     family: {
       claimInvitation: vi.fn(),
     },
+    formerPeople: {
+      accessWasClosed: vi.fn().mockResolvedValue(false),
+      isFormerMember: vi.fn().mockResolvedValue(false),
+    },
     groupContext: {
       prepare: vi.fn().mockResolvedValue({
         cursorSequence: "1",

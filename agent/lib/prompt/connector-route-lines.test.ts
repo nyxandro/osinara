@@ -36,9 +36,9 @@ const { trustedRouteRules } = await import("./trusted-fragments.js");
 const { FIXTURE_DECLARATION } = await import("../../connectors/test-support/fixture/connector.js");
 const { modeInstructions } = await import("./mode-instructions.js");
 
-const OWNER = trustedRouteRules({ guest: false, owner: true, scope: "personal" });
-const MEMBER = trustedRouteRules({ guest: false, owner: false, scope: "personal" });
-const GUEST = trustedRouteRules({ guest: true, owner: false, scope: "personal" });
+const OWNER = trustedRouteRules({ guest: false, openMatters: true, owner: true, scope: "personal" });
+const MEMBER = trustedRouteRules({ guest: false, openMatters: true, owner: false, scope: "personal" });
+const GUEST = trustedRouteRules({ guest: true, openMatters: true, owner: false, scope: "personal" });
 const FAMILY = trustedRouteRules({ scope: "family" });
 
 function external(options: { scheduledRun?: boolean; subagentTurn?: boolean } = {}): string {

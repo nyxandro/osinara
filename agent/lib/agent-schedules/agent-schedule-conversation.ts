@@ -106,14 +106,14 @@ function isScheduleChat(auth: AgentScheduleAuthorization, schedule: ScheduleChat
 }
 
 /**
- * A monitor's check runs in its own chat's sandbox, so only a turn of that chat may change it: from
- * another chat the script would be written by one conversation and run with another's files.
+ * A schedule's check looks with its own chat's rights, into its mailbox or its sandbox, so only a turn of that chat may
+ * change it: from another chat it would be tried on one person's or group's things and then look into another's.
  */
 export function requireCheckChangedInScheduleChat(auth: AgentScheduleAuthorization, schedule: ScheduleChat): void {
   if (!isScheduleChat(auth, schedule)) {
     throw new AppError(
       "AGENT_SCHEDULE_CHECK_CHAT_MISMATCH",
-      "Проверку монитора можно менять только в том чате, за которым он следит",
+      "Проверку расписания можно менять только в том чате, где оно поставлено: оттуда же берутся почта и файлы",
     );
   }
 }

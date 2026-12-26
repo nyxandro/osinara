@@ -1,5 +1,5 @@
 /**
- * Whether the conversation a wake-up or a monitor belongs to is still the chat's live one.
+ * Whether the conversation a wake-up belongs to is still the chat's live one, and the chat's sandbox with it.
  *
  * Export:
  * - `loadLiveConversationSession`: the live canonical session at the chat's route, if it is still
@@ -8,7 +8,7 @@
  * A session that the next message will replace, because it failed or a rotation was requested, is still the chat's
  * conversation (#618) and is reported with `rotationRequested`: a wake-up does not run a turn there — a failure
  * that broke it would repeat at the model's cost — but goes to its next time, and the replacement moves the chat's
- * wake-ups along (`conversation-wakeup-rebind.ts`). A monitor's check still runs in its sandbox meanwhile.
+ * wake-ups along (`conversation-wakeup-rebind.ts`). A schedule's script still runs in its sandbox meanwhile.
  */
 import type { PoolClient } from "pg";
 
@@ -25,7 +25,8 @@ export interface LiveConversationSession {
 
 export async function loadLiveConversationSession(
   client: PoolClient,
-  route: { baseContinuationToken: string; conversationSessionId: string | null },
+  // Without `conversationSessionId` any live conversation of the chat will do; with null there is none.
+  route: { baseContinuationToken: string; conversationSessionId?: string | null },
 ): Promise<LiveConversationSession | null> {
   const session = await client.query<{
     agent_session_id: string | null;
@@ -39,8 +40,8 @@ export async function loadLiveConversationSession(
        FROM conversation_session_routes route
        JOIN conversation_sessions session ON session.id = route.session_id
       WHERE route.base_continuation_token = $1 AND session.retired_at IS NULL AND session.kind = 'canonical'
-        AND session.id = $2::uuid`,
-    [route.baseContinuationToken, route.conversationSessionId],
+        AND ($3::boolean OR session.id = $2::uuid)`,
+    [route.baseContinuationToken, route.conversationSessionId ?? null, route.conversationSessionId === undefined],
   );
   const live = session.rows[0];
   if (!live || live.agent_session_id === null) return null;

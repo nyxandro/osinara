@@ -60,6 +60,8 @@ export function requireWakeupScheduleUpdate(input: {
   readonly recurrence: AgentScheduleInputRecurrence | undefined;
   readonly schedule: {
     readonly completedRuns: number;
+    /** Its server check goes on after this run, so a one-time day does not end it (#638). */
+    readonly hasCheck: boolean;
     readonly maxRuns: number | null;
     readonly recurrenceKind: AgentScheduleRecurrenceKind;
     readonly status: string;
@@ -86,7 +88,7 @@ export function requireWakeupScheduleUpdate(input: {
   }
   if (input.nextRunAt === undefined) return { deferNextRun: false };
   if (input.nextRunAt.getTime() < input.now.getTime() + AGENT_SCHEDULE_WAKEUP_MIN_INTERVAL_MILLISECONDS) throw tooSoon();
-  if ((input.recurrence?.kind ?? input.schedule.recurrenceKind) === "once") {
+  if (!input.schedule.hasCheck && (input.recurrence?.kind ?? input.schedule.recurrenceKind) === "once") {
     throw new AppError(
       "AGENT_SCHEDULE_WAKEUP_ONCE_ENDS",
       "Однократное пробуждение заканчивается этим запуском. Чтобы продолжить дело, передайте вместе с nextRunAt " +

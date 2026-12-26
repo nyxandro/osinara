@@ -206,13 +206,14 @@ describeWithDatabase("a long task that does not stop by itself", () => {
     expect((await database().query("SELECT count(*)::int AS count FROM operational_incidents")).rows[0]).toEqual({ count: 1 });
   });
 
-  it("still ends when its author is gone", async () => {
+  it("waits paused, without an alert, when the owner took its author out of the family (#642)", async () => {
     const schedule = await createWakeup();
     await queueDue();
     await database().query("DELETE FROM family_memberships WHERE user_id = $1", [userId]);
     const claim = await conversationWakeupRepository.claimNext(LEASE);
 
     expect(await conversationWakeupRepository.prepare(claim!, conversationCanonicalRouteToken)).toEqual({ kind: "withdrawn" });
-    expect(await state(schedule.id)).toMatchObject({ last_error_code: "AGENT_SCHEDULE_DESTINATION_REVOKED", status: "failed" });
+    expect(await state(schedule.id)).toMatchObject({ last_error_code: null, status: "paused" });
+    expect((await database().query("SELECT count(*)::int AS count FROM operational_incidents")).rows[0]).toEqual({ count: 0 });
   });
 });

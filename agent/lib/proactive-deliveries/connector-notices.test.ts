@@ -88,14 +88,14 @@ describe("connector notices", () => {
   it("speaks and records in the topic the words belong to (#637)", async () => {
     const run = setup();
     await run.notices.deliver({ ...NOTICE, messageThreadId: "7", recipients: [GROUP_A] });
-    await run.notices.deliver({ ...NOTICE, button: "Вернуть", messageThreadId: "7", recipients: [GROUP_A] });
+    await run.notices.deliver({ ...NOTICE, buttons: ["Вернуть"], messageThreadId: "7", recipients: [GROUP_A] });
     expect(run.sent.map(({ body }) => body.message_thread_id)).toEqual([7, 7]);
     expect(run.recorded.map((delivery) => delivery.messageThreadId)).toEqual(["7", "7"]);
   });
 
   it("offers a button pressed by its addressee", async () => {
     const run = setup();
-    await run.notices.deliver({ ...NOTICE, button: "Вернуть", recipients: [PRIVATE], scope: "personal" });
+    await run.notices.deliver({ ...NOTICE, buttons: ["Вернуть"], recipients: [PRIVATE], scope: "personal" });
     expect(run.staged).toEqual([expect.objectContaining({ addresseeTelegramUserId: "111", buttons: [[{ text: "Вернуть" }]], telegramChatType: "private" })]);
     expect(run.sent[0]!.method).toBe("sendRichMessage");
     expect(run.activated).toEqual(["set-1:501"]);
@@ -104,7 +104,7 @@ describe("connector notices", () => {
 
   it("sends the words without the button when Telegram refuses the message with it", async () => {
     const run = setup({ refuseRich: 400 });
-    await expect(run.notices.deliver({ ...NOTICE, button: "Вернуть", recipients: [GROUP_A] })).resolves.toEqual({ delivered: 1, failed: 0 });
+    await expect(run.notices.deliver({ ...NOTICE, buttons: ["Вернуть"], recipients: [GROUP_A] })).resolves.toEqual({ delivered: 1, failed: 0 });
     expect(run.discarded).toEqual(["set-1"]);
     expect(run.sent.map((entry) => entry.method)).toEqual(["sendRichMessage", "sendMessage"]);
   });
@@ -112,7 +112,7 @@ describe("connector notices", () => {
   it("sends the words when the button cannot be prepared or the chat's type is unknown", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const run = setup({ stageFails: true });
-    await run.notices.deliver({ ...NOTICE, button: "Вернуть", recipients: [GROUP_A, { ...GROUP_B, chatType: null }] });
+    await run.notices.deliver({ ...NOTICE, buttons: ["Вернуть"], recipients: [GROUP_A, { ...GROUP_B, chatType: null }] });
     expect(run.sent.map((entry) => entry.method)).toEqual(["sendMessage", "sendMessage"]);
     const codes = error.mock.calls.map((call) => JSON.parse(String(call[0])).code);
     expect(codes).toEqual(["AGENT_CONNECTOR_NOTICE_BUTTON_FAILED", "AGENT_CONNECTOR_NOTICE_BUTTON_UNAVAILABLE"]);
@@ -133,7 +133,7 @@ describe("connector notices", () => {
   it("counts a refused plain message as failed", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const run = setup({ refuseRich: 403 });
-    await expect(run.notices.deliver({ ...NOTICE, button: "Вернуть", recipients: [GROUP_A] })).resolves.toEqual({ delivered: 0, failed: 1 });
+    await expect(run.notices.deliver({ ...NOTICE, buttons: ["Вернуть"], recipients: [GROUP_A] })).resolves.toEqual({ delivered: 0, failed: 1 });
     expect(run.recorded).toEqual([]);
   });
 });

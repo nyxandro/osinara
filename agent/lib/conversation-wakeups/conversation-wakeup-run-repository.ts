@@ -14,6 +14,7 @@
 import { AppError } from "../app-error.js";
 import { database } from "../database.js";
 import { finishActiveAgentScheduleRun } from "../agent-schedules/agent-schedule-run-completion.js";
+import type { WakeupTurnEnd } from "./conversation-wakeup-events.js";
 import { inTransaction, WAKEUP_NOT_STARTED_CODE, withdrawUnstartedRun } from "./conversation-wakeup-transitions.js";
 
 interface WakeupTurn {
@@ -36,8 +37,13 @@ export const conversationWakeupRunRepository = {
     }
   },
 
+  /** A tool of the wake-up's turn has just sent the person something: the run counts as one that reached them (#638). */
+  async markReachedPerson(runId: string): Promise<void> {
+    await database().query("UPDATE agent_schedule_runs SET reached_person = true, updated_at = now() WHERE id = $1", [runId]);
+  },
+
   /** Returns false when the run was already closed, which a replayed terminal event may observe. */
-  async finishTurn(turn: WakeupTurn & { completedAt: Date; failureCode: string | null }): Promise<boolean> {
+  async finishTurn(turn: WakeupTurn & { completedAt: Date; end: WakeupTurnEnd }): Promise<boolean> {
     return await inTransaction(async (client) => {
       const run = await client.query<{ agent_turn_id: string | null; schedule_id: string }>(
         `SELECT agent_turn_id, schedule_id::text FROM agent_schedule_runs
@@ -49,7 +55,7 @@ export const conversationWakeupRunRepository = {
       const row = run.rows[0];
       if (!row) return false;
       if (row.agent_turn_id === null) {
-        return await withdrawUnstartedRun(client, row.schedule_id, turn.runId, WAKEUP_NOT_STARTED_CODE);
+        return await withdrawUnstartedRun(client, row.schedule_id, turn.runId, turn.end.kind === "withdrawn" ? null : WAKEUP_NOT_STARTED_CODE);
       }
       if (row.agent_turn_id !== turn.agentTurnId) return false;
       // An answer whose send broke in the network was kept for a resend its chat can ask for (#589).
@@ -66,9 +72,10 @@ export const conversationWakeupRunRepository = {
         applicationSessionId: turn.applicationSessionId,
         completedAt: turn.completedAt,
         agentSessionId: turn.agentSessionId,
-        outcome: turn.failureCode !== null
-          ? { errorCode: turn.failureCode, kind: "failed" }
-          : delivered ? { kind: "delivered" } : offered ? { kind: "offered" } : { kind: "silent" },
+        outcome: turn.end.kind === "failed"
+          ? { errorCode: turn.end.code, kind: "failed" }
+          : turn.end.kind === "withdrawn" ? { kind: "withdrawn" }
+          : delivered || turn.end.askedPerson ? { kind: "delivered" } : offered ? { kind: "offered" } : { kind: "silent" },
         runId: turn.runId,
       });
     });

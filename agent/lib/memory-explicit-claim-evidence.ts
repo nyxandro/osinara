@@ -109,6 +109,11 @@ export async function prepareExplicitClaimEvidence(
             SELECT 1 FROM family_memberships AS membership
             WHERE membership.family_id = conversation.family_id
               AND membership.user_id = participant.linked_user_id
+          ) OR EXISTS (
+            -- Written while the person was a member: nothing of theirs is recorded after a removal (#642).
+            SELECT 1 FROM former_family_members AS former
+            WHERE former.family_id = conversation.family_id
+              AND former.user_id = participant.linked_user_id
           )
         )
         AND (

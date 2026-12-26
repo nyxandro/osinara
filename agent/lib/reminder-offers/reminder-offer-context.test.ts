@@ -2,7 +2,7 @@
  * The block a person's message brings before a reminder may be offered (#636).
  *
  * Constructs covered:
- * - The person's clock and weekday are theirs, not UTC's; nothing else is said when there is nothing to say.
+ * - The person's clock, zone and weekday are theirs, not UTC's; nothing else is said when there is nothing to say.
  * - Reminders and offers come with their local times, long texts are cut, and a cut list says so.
  * - A reminder's text cannot close the block.
  */
@@ -25,7 +25,7 @@ describe("formatReminderOffersContext", () => {
   });
 
   it("names the person's own day", () => {
-    expect(dataOf(formatReminderOffersContext(FACTS))).toEqual({ localTimeNow: "2026-12-25T01:30", weekday: "FR" });
+    expect(dataOf(formatReminderOffersContext(FACTS))).toEqual({ localTimeNow: "2026-12-25T01:30", timezone: "Europe/Moscow", weekday: "FR" });
   });
 
   it("lists what is set and what was offered, by the person's clock", () => {

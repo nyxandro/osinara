@@ -83,7 +83,7 @@ describeWithDatabase("resuming an interrupted turn (#542)", () => {
   it("resumes the turn a real wake-up builds, in a private chat and a family group", async () => {
     const f = await fixture();
     const wakeup = {
-      applicationConversationId: crypto.randomUUID(), applicationSessionId: crypto.randomUUID(), authorUserId: f.memberId, check: null,
+      applicationConversationId: crypto.randomUUID(), applicationSessionId: crypto.randomUUID(), authorUserId: f.memberId, found: null, idleReview: null, ownDay: null, recurrenceKind: "daily" as const, watch: null,
       completedRuns: 0, agentSessionId: "wrun_test", familyId: f.familyId, forumTopicId: null, groupId: null, maxRuns: 1,
       messageThreadId: null, role: "member" as const, runId: crypto.randomUUID(), sandboxSessionId: crypto.randomUUID(),
       scenarioPrompt: "", scheduledFor: new Date(), scheduleId: crypto.randomUUID(), scope: "personal" as const, skillAllowlist: [],

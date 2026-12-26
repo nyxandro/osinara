@@ -6,7 +6,7 @@
  * - `googleIntegrationRepository`: one-time OAuth state, profile persistence, lookup, and removal.
  */
 import { lockWorkspace, recordAuditEvent, workspaceGrant } from "../../host/access.js";
-import { connectorDatabase, withConnectorLock, withTransaction } from "../../host/database.js";
+import { connectorDatabase, type PoolClient, withConnectorLock, withTransaction } from "../../host/database.js";
 import { AppError } from "../../host/tools.js";
 import { calendarMirrorRepository } from "../calendar-mirror/calendar-mirror-repository.js";
 import { assertGoogleWorkspaceAccess } from "./google-integration-access.js";
@@ -341,32 +341,10 @@ export const googleIntegrationRepository = {
     try {
       await client.query("BEGIN");
       await assertGoogleWorkspaceAccess(client, auth, true);
-      await lockWorkspace(client, auth.workspaceId);
-      // Explicit disconnect also revokes every not-yet-completed consent link for this profile.
-      await client.query(
-        `UPDATE oauth_authorizations
-         SET status = 'failed', completed_at = now(), error_code = 'AGENT_GOOGLE_OAUTH_DISCONNECTED'
-         WHERE workspace_id = $1 AND provider = $2 AND status IN ('pending', 'processing')`,
-        [auth.workspaceId, GOOGLE_WORKSPACE_PROVIDER],
-      );
-      const deleted = await client.query<{ id: string }>(
-        `DELETE FROM integration_accounts
-         WHERE workspace_id = $1 AND provider = $2
-         RETURNING id`,
-        [auth.workspaceId, GOOGLE_WORKSPACE_PROVIDER],
-      );
-      for (const account of deleted.rows) {
-        await recordAuditEvent(client, {
-          actorUserId: auth.userId,
-          eventType: "integration.disconnected",
-          familyId: auth.familyId,
-          metadata: { provider: GOOGLE_WORKSPACE_PROVIDER, scope: auth.scope, workspaceId: auth.workspaceId },
-          subjectId: account.id,
-        });
-      }
+      const deleted = await deleteConnection(client, auth, auth.userId);
       await removeProfile();
       await client.query("COMMIT");
-      return deleted.rowCount !== 0;
+      return deleted;
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;
@@ -374,4 +352,57 @@ export const googleIntegrationRepository = {
       client.release();
     }
   },
+
+  /** Whether the profile holds an account, expired or not: its tokens are here either way. */
+  async hasAccount(workspaceId: string): Promise<boolean> {
+    const accounts = await connectorDatabase().query(
+      "SELECT 1 FROM integration_accounts WHERE workspace_id = $1 AND provider = $2 LIMIT 1",
+      [workspaceId, GOOGLE_WORKSPACE_PROVIDER],
+    );
+    return accounts.rowCount !== 0;
+  },
+
+  /** `disconnect` for a person whose access is closed already: they have no right left to check (#642). */
+  async disconnectFormerPerson(
+    person: Pick<GoogleIntegrationAuthorization, "familyId" | "userId" | "workspaceId">,
+    removeProfile: () => Promise<void>,
+  ): Promise<boolean> {
+    return await withTransaction(async (client) => {
+      const deleted = await deleteConnection(client, { ...person, scope: "personal" }, null);
+      await removeProfile();
+      return deleted;
+    });
+  },
 };
+
+/** Ends every consent link in flight and deletes the account with its tokens; the caller owns the transaction. */
+async function deleteConnection(
+  client: PoolClient,
+  profile: Pick<GoogleIntegrationAuthorization, "familyId" | "scope" | "workspaceId">,
+  actorUserId: string | null,
+): Promise<boolean> {
+  await lockWorkspace(client, profile.workspaceId);
+  // Explicit disconnect also revokes every not-yet-completed consent link for this profile.
+  await client.query(
+    `UPDATE oauth_authorizations
+     SET status = 'failed', completed_at = now(), error_code = 'AGENT_GOOGLE_OAUTH_DISCONNECTED'
+     WHERE workspace_id = $1 AND provider = $2 AND status IN ('pending', 'processing')`,
+    [profile.workspaceId, GOOGLE_WORKSPACE_PROVIDER],
+  );
+  const deleted = await client.query<{ id: string }>(
+    `DELETE FROM integration_accounts
+     WHERE workspace_id = $1 AND provider = $2
+     RETURNING id`,
+    [profile.workspaceId, GOOGLE_WORKSPACE_PROVIDER],
+  );
+  for (const account of deleted.rows) {
+    await recordAuditEvent(client, {
+      actorUserId,
+      eventType: "integration.disconnected",
+      familyId: profile.familyId,
+      metadata: { provider: GOOGLE_WORKSPACE_PROVIDER, scope: profile.scope, workspaceId: profile.workspaceId },
+      subjectId: account.id,
+    });
+  }
+  return deleted.rowCount !== 0;
+}

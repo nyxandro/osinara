@@ -4,7 +4,7 @@
  * Exports:
  * - `OWNER_SETTINGS_TOOL_NAME`, `OWNER_SETTINGS_SECTION_TOOLS`, `OwnerSettingsSection`.
  * - `OWNER_SETTINGS_SECTIONS`, `OWNER_SETTINGS_SCHEDULED_SECTIONS`: a live turn of the owner, and a scheduled
- *   run, which has had neither network access nor API keys (nobody is there to confirm or send one).
+ *   run, which has had neither network access nor API keys nor the members (nobody is there to confirm or send one).
  * - `ownerSettingsCardAction`: a call through the door as the call it carries, for its confirmation card.
  *
  * Kept free of the tools themselves, so the confirmation card can read it without loading them.
@@ -15,6 +15,7 @@ export const OWNER_SETTINGS_SECTION_TOOLS = {
   groups: "manage_telegram_group",
   group_schedules: "manage_external_group_schedule",
   invitations: "manage_family_invitation",
+  members: "manage_family_member",
   guests: "manage_guest_access",
   group_profiles: "manage_profile_projection",
   network: "manage_network_access",

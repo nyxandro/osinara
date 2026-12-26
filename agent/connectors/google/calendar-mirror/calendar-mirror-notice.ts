@@ -74,7 +74,7 @@ export function createCalendarMirrorNotices(dependencies: NoticeDependencies): M
         sourceId: profile.workspaceId,
         text: noticeText(profile, notice),
         title: DELIVERY_TITLE,
-        ...(notice.kind === "calendar_deleted" ? { button: RESTORE_BUTTON_TEXT } : {}),
+        ...(notice.kind === "calendar_deleted" ? { buttons: [RESTORE_BUTTON_TEXT] } : {}),
       });
     },
   };

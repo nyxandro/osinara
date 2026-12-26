@@ -50,7 +50,7 @@ class ConnectorRejected extends Error {
 }
 
 // A skill and a service skill share one namespace: a turn holds both under their names.
-type NameKind = "notice kind" | "reminder copy" | "route" | "schedule" | "skill" | "tool";
+type NameKind = "mail check" | "notice kind" | "reminder copy" | "route" | "schedule" | "skill" | "tool";
 
 function routeKey(route: { readonly method: string; readonly path: string }): string {
   return `${route.method} ${route.path}`;
@@ -100,6 +100,15 @@ function checkRuntime(declaration: ConnectorDeclaration, runtime: ConnectorRunti
   if ((declaration.secretPatterns.length > 0) !== (runtime.capture !== undefined)) {
     throw new ConnectorRejected("invalid_runtime", "secretPatterns and capture must come together");
   }
+  if ((declaration.holdsPersonalConnections === true) !== (runtime.personalConnection !== undefined)) {
+    throw new ConnectorRejected("invalid_runtime", "holdsPersonalConnections and personalConnection must come together");
+  }
+  if ((declaration.mailCheckTool !== undefined) !== (runtime.mailCheck !== undefined)) {
+    throw new ConnectorRejected("invalid_runtime", "mailCheckTool and mailCheck must come together");
+  }
+  if (declaration.mailCheckTool !== undefined && !own.has(declaration.mailCheckTool)) {
+    throw new ConnectorRejected("invalid_runtime", `mailCheckTool "${declaration.mailCheckTool}" is not its own tool`);
+  }
   const schedules = (runtime.schedules ?? []).map((schedule) => schedule.name);
   const serviceSkills = (runtime.serviceSkills ?? []).map((skill) => skill.name);
   uniqueWithin("schedule", schedules);
@@ -110,6 +119,7 @@ function checkRuntime(declaration: ConnectorDeclaration, runtime: ConnectorRunti
   }
   uniqueWithin("notice kind", declaration.noticeKinds);
   return new Map<NameKind, string[]>([
+    ["mail check", runtime.mailCheck === undefined ? [] : ["mailCheck"]],
     ["notice kind", [...declaration.noticeKinds]],
     ["reminder copy", runtime.reminderCopy === undefined ? [] : ["reminderCopy"]],
     ["route", handledRoutes],

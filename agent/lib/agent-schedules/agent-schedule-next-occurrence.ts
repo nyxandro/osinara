@@ -1,4 +1,8 @@
-/** Calendar-preserving next occurrence shared by completion and explicit reactivation. */
+/**
+ * Calendar-preserving next occurrence shared by completion, explicit reactivation and the days that pass without a run.
+ *
+ * Exports: `nextAgentScheduleOccurrence`, `advanceReactivatedSchedule`, `passAgentScheduleOccurrence`.
+ */
 import type { PoolClient } from "pg";
 import { AppError } from "../app-error.js";
 import { nextAnchoredOccurrence } from "../scheduling/next-occurrence.js";
@@ -43,8 +47,46 @@ export async function nextAgentScheduleOccurrence(
   return result.rows[0] ?? null;
 }
 
-/** A finished limited schedule still points at its last occurrence; never dispatch it twice. */
+/**
+ * A due occurrence passes without a run; the first one after `after` is next. "Run it now" keeps the day it stood in front of
+ * apart (`requested_next_run_at`): when that run does not take place, the day comes back.
+ */
+export async function passAgentScheduleOccurrence(
+  client: PoolClient, schedule: { readonly id: string; readonly recurrence_kind: AgentScheduleRecurrenceKind }, after: Date, now: Date,
+): Promise<void> {
+  const kept = (await client.query<{ next_index: number; next_run_at: Date }>(
+    "SELECT occurrence_index AS next_index, requested_next_run_at AS next_run_at FROM agent_schedules WHERE id = $1 AND requested_next_run_at > $2",
+    [schedule.id, after],
+  )).rows[0];
+  const next = kept ?? await nextAgentScheduleOccurrence(client, schedule.id, schedule.recurrence_kind, after);
+  await client.query(
+    `UPDATE agent_schedules
+        SET status = CASE WHEN $2::timestamptz IS NULL THEN 'completed'::agent_schedule_status ELSE status END,
+            next_run_at = coalesce($2, next_run_at), occurrence_index = coalesce($3, occurrence_index), requested_next_run_at = NULL,
+            attempts = 0, last_error_code = NULL, updated_at = $4
+      WHERE id = $1`,
+    [schedule.id, next?.next_run_at ?? null, next?.next_index ?? null, now],
+  );
+}
+
+/**
+ * The next day of a schedule started again after a pause, a failure or its end. A finished one still points at its last
+ * occurrence, which is never dispatched twice; one stopped after "run it now" goes back to the day it stood in front of.
+ */
 export async function advanceReactivatedSchedule(client: PoolClient, scheduleId: string, kind: AgentScheduleRecurrenceKind): Promise<void> {
+  const kept = (await client.query<{ ahead: boolean }>(
+    `UPDATE agent_schedules SET next_run_at = requested_next_run_at, requested_next_run_at = NULL
+      WHERE id = $1 AND requested_next_run_at IS NOT NULL RETURNING next_run_at > now() AS ahead`,
+    [scheduleId],
+  )).rows[0];
+  if (kept !== undefined) {
+    // That day passed meanwhile: a repeating schedule goes on from the next one, a one-time one still has it to come.
+    const following = kept.ahead ? null : await nextAgentScheduleOccurrence(client, scheduleId, kind, new Date());
+    if (following !== null) {
+      await client.query("UPDATE agent_schedules SET next_run_at=$2,occurrence_index=$3 WHERE id=$1", [scheduleId, following.next_run_at, following.next_index]);
+    }
+    return;
+  }
   // Run timestamps pass through pg's JavaScript Date parser; compare at that same precision.
   const terminal = await client.query<{ after: Date }>(`SELECT greatest(now(),run.scheduled_for,run.completed_at) AS after
     FROM agent_schedule_runs run JOIN agent_schedules schedule ON schedule.id=run.schedule_id
@@ -54,6 +96,5 @@ export async function advanceReactivatedSchedule(client: PoolClient, scheduleId:
     "Попытка этого однократного расписания уже завершена. Укажите новое время или выберите «запустить сейчас»");
   const next = await nextAgentScheduleOccurrence(client, scheduleId, kind, terminal.rows[0]!.after);
   if (!next) return;
-  // A monitor's next check never lands after its window.
-  await client.query("UPDATE agent_schedules SET next_run_at=least($2::timestamptz,check_until),occurrence_index=$3 WHERE id=$1", [scheduleId, next.next_run_at, next.next_index]);
+  await client.query("UPDATE agent_schedules SET next_run_at=$2,occurrence_index=$3 WHERE id=$1", [scheduleId, next.next_run_at, next.next_index]);
 }

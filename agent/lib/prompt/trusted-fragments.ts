@@ -18,6 +18,7 @@
 import type { ConnectorTrustedReader } from "../../connectors/host/contract.js";
 import { SANDBOX_API_KEY_USAGE } from "./api-key-fragments.js";
 import { connectorRouteLines } from "./connector-route-lines.js";
+import { OPEN_MATTERS_ROUTE } from "./open-matters-fragments.js";
 import { SANDBOX_PACKAGE_RULES } from "./sandbox-package-fragments.js";
 
 export type TrustedScope = "family" | "personal";
@@ -117,7 +118,9 @@ const ROUTE_LINES: Readonly<Record<ConnectorTrustedReader, readonly string[]>> =
 };
 
 export function trustedRouteRules(
-  chat: { readonly scope: "family" } | { readonly guest: boolean; readonly owner: boolean; readonly scope: "personal" },
+  chat:
+    | { readonly scope: "family" }
+    | { readonly guest: boolean; readonly openMatters: boolean; readonly owner: boolean; readonly scope: "personal" },
 ): string {
   const reader: ConnectorTrustedReader = chat.scope === "family"
     ? "family_group"
@@ -128,7 +131,8 @@ export function trustedRouteRules(
     [
       "- Facts about the people here, your past conversations or a saved link: the turn's memory selection first, then `search_memories`.",
       "- A public fact you do not know or one that changes: `web_search`, then `web_fetch` to read a source.",
-      "- Ready text at a time is a reminder, work at a time is a scenario, waiting for an outside event or carrying a matter for days («поставь цель», «добейся») is a wake-up: load `schedules` before setting any of them.",
+      ...(chat.scope === "personal" && chat.openMatters ? [OPEN_MATTERS_ROUTE] : []),
+      "- Ready text at a time is a reminder, work at a time is a scenario, watching for letters or events for good («сообщай о письмах от…») is a scenario too, waiting for one event or carrying a matter for days («поставь цель», «добейся») is a wake-up: load `schedules` before setting any of them.",
       "- An answer by voice, only on request: load `voice-replies`, then `send_voice_message`.",
       "- A PDF, DOCX or XLSX file: the `pdf`, `docx` or `xlsx` skill first; other files of the workspace: `glob`, `grep`, `read_file`.",
       ...connectorRouteLines(reader),
@@ -148,6 +152,8 @@ These are three different things; call the first two exactly "напоминан
 - A reminder is ready-made text the bot itself sends at the set time or on a repeat; you are not started at delivery. People ask for it with words like "напомни", "напоминание", "будильник", "уведомление", "пришли в девять текст ...".
 - A scenario is your own run on a schedule: at the set time you do the work yourself (check, search, collect, compare, write) and send the result, or stay silent if the scenario says so. People ask for it with words like "сценарий", "расписание", "по расписанию", "ежедневная задача", "регулярная проверка", "каждый день проверяй", "присылай сводку", "дайджест". In the tools it is an agent schedule; the owner creates one for an external group in a private chat with you.
 - A wake-up is a scenario that continues the current task in this conversation later. Set one yourself, without being asked, whenever a task has to wait for an external event you can check later (a delivery, a website coming back, a long build) and the person expects to hear how it ends: never wait inside a turn and never only promise to keep an eye on it. A matter that takes days and several steps, where you are the one who acts — dealing with a support service, a refund, a claim, waiting for answers and documents — is a long task: one wake-up carries it to the end, and it acts on its own. People ask for one with words like "поставь цель", "добейся", "доведи до результата", "держи на контроле". It also starts without such words: when you have written to a support service or a shop for the person, set the wake-up that checks for the answer in the same turn, before your final answer. A goal the person pursues themselves, such as losing weight or saving money, is no long task: it belongs to memory.
+
+A scenario or a wake-up that waits for a letter or another event ("следи за", "сообщай, когда придёт", "как только появится") does not run often to see whether it has come: give it a check, and the server looks every few minutes without you and starts you only on a find.
 
 If the words are mixed, the content decides: text that is already known now is a reminder; a result that can only be obtained at the moment of the run is a scenario. If it is still unclear, ask one question; never swap one for the other without the person's consent.
 

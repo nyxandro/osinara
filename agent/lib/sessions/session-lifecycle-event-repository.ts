@@ -77,6 +77,23 @@ export const sessionLifecycleEventRepository = {
     }
   },
 
+  /**
+   * Closes the session of a one-off piece of work, a scheduled run or a parked action, whose turn was cancelled with its
+   * person's access (#642). Left open, a scheduled one reads as work under way and holds back every deployment. A
+   * personal one is closed already, by the end of the membership, and a repeat finds nothing: neither is a failure.
+   */
+  async retireCancelledSession(id: string): Promise<void> {
+    await applyTerminalMutation({
+      id,
+      sql:
+      `UPDATE conversation_sessions
+          SET pending_operation = false, task_state = 'failed', retired_at = now(),
+              delete_after = now() + $2 * interval '1 day'
+        WHERE id = $1 AND retired_at IS NULL AND kind <> 'canonical'`,
+      parameters: [id, SESSION_RETENTION_DAYS],
+    });
+  },
+
   async hasPendingOperation(id: string, agentSessionId: string): Promise<boolean> {
     const result = await database().query<{ pending: boolean }>(
       `SELECT EXISTS (

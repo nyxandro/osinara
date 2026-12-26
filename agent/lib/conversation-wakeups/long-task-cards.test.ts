@@ -39,6 +39,7 @@ function card(overrides: Partial<LongTaskCard> = {}): LongTaskCard {
     title: "Возврат за наушники",
     updatedAt: NOW,
     userRequest: "Вернуть деньги за наушники; на бонусы — спросить",
+    watch: null,
     ...overrides,
   };
 }

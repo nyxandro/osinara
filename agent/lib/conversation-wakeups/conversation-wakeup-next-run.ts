@@ -7,8 +7,8 @@
  *
  * Before #618 a turn that never started paused the wake-up and a failure before the hand-off ended it, so a long task
  * stopped until someone noticed. A missed run now costs one check: the next comes at its time, and what went wrong
- * stays in `last_error_code`, the audit trail and the log. A wake-up the person asked to pause, one whose watch is
- * over, one that used up its runs and a one-time one are parked as before.
+ * stays in `last_error_code`, the audit trail and the log. A wake-up the person asked to pause, one that used up
+ * its runs and a one-time one whose day came are parked as before.
  */
 import type { PoolClient } from "pg";
 
@@ -16,22 +16,22 @@ import { nextAgentScheduleOccurrence } from "../agent-schedules/agent-schedule-n
 import type { AgentScheduleRecurrenceKind } from "../agent-schedules/agent-schedule-record.js";
 
 interface LeasedScheduleRow {
-  check_until: Date | null;
   completed_runs: number;
   family_id: string;
   max_runs: number | null;
+  next_run_at: Date;
   occurrence_index: number;
   pause_requested: boolean;
   recurrence_kind: AgentScheduleRecurrenceKind;
   requested_next_run_at: Date | null;
 }
 
+/** Its run never started, so a time set apart is the day "run it now" stood in front of: it stays for the resumption. */
 async function park(client: PoolClient, scheduleId: string, code: string | null): Promise<void> {
   await client.query(
     `UPDATE agent_schedules
         SET status = 'paused', pause_requested = false, lease_token = NULL, lease_expires_at = NULL,
-            dispatch_started_at = NULL, attempts = 0, last_error_code = $2, updated_at = now(),
-            requested_next_run_at = NULL
+            dispatch_started_at = NULL, attempts = 0, last_error_code = $2, updated_at = now()
       WHERE id = $1 AND status = 'leased'`,
     [scheduleId, code],
   );
@@ -41,11 +41,12 @@ export async function moveLeasedScheduleToNextRun(
   client: PoolClient,
   scheduleId: string,
   code: string,
+  // `keepsOwnDay`: the run was started by the schedule's check, so its own day has not come yet (#638).
   // A routine move (the conversation waits to be replaced) is information, not a failure.
-  options: { readonly routine: boolean },
+  options: { readonly keepsOwnDay: boolean; readonly routine: boolean },
 ): Promise<void> {
   const leased = await client.query<LeasedScheduleRow>(
-    `SELECT family_id, recurrence_kind, requested_next_run_at, occurrence_index, max_runs, completed_runs, check_until,
+    `SELECT family_id, recurrence_kind, requested_next_run_at, occurrence_index, max_runs, completed_runs, next_run_at,
             pause_requested
        FROM agent_schedules WHERE id = $1 AND status = 'leased'
       FOR UPDATE`,
@@ -56,17 +57,18 @@ export async function moveLeasedScheduleToNextRun(
   const now = new Date();
   // The person's pause is theirs, not a stop by itself.
   if (row.pause_requested) return await park(client, scheduleId, null);
-  const watchOver = row.check_until !== null && row.check_until <= now;
   const runsUsed = row.max_runs !== null && row.completed_runs >= row.max_runs;
-  const next = watchOver || runsUsed
+  const next = runsUsed
     ? null
     : row.requested_next_run_at !== null
       ? { next_index: row.occurrence_index, next_run_at: row.requested_next_run_at }
-      : await nextAgentScheduleOccurrence(client, scheduleId, row.recurrence_kind, now);
+      : options.keepsOwnDay
+        ? { next_index: row.occurrence_index, next_run_at: row.next_run_at }
+        : await nextAgentScheduleOccurrence(client, scheduleId, row.recurrence_kind, now);
   if (next === null) return await park(client, scheduleId, code);
   await client.query(
     `UPDATE agent_schedules
-        SET status = 'active', next_run_at = least($2::timestamptz, check_until), occurrence_index = $3,
+        SET status = 'active', next_run_at = $2, occurrence_index = $3,
             lease_token = NULL, lease_expires_at = NULL, dispatch_started_at = NULL, attempts = 0,
             last_error_code = $4, pause_requested = false, requested_next_run_at = NULL, updated_at = now()
       WHERE id = $1`,
