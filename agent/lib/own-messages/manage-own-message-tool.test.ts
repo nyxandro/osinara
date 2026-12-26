@@ -183,6 +183,15 @@ describe("manage_own_message edit", () => {
     expect(deps.messages.recordDeletion).toHaveBeenCalledWith(ANSWER, "-1001");
   });
 
+  it("does not call an answer gone when only one of its parts was removed", async () => {
+    const deps = dependencies({ ...ANSWER, telegramMessageIds: ["8430", "8431"] });
+    deps.telegram.edit.mockRejectedValue(new AppError("AGENT_OWN_MESSAGE_GONE", "нет"));
+
+    await expect(execute(deps, { action: "edit", message: "4966", text: "Первое\n[[split]]\nВторое" }))
+      .rejects.toMatchObject({ contract: { code: "AGENT_OWN_MESSAGE_GONE" } });
+    expect(deps.messages.recordDeletion).not.toHaveBeenCalled();
+  });
+
   it("refuses a text that makes another number of messages before touching any", async () => {
     const deps = dependencies({ ...ANSWER, telegramMessageIds: ["8430", "8431"] });
 

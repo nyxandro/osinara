@@ -300,8 +300,9 @@ async function editMessage(dependencies: ManageOwnMessageDependencies, input: In
       }));
     } catch (error) {
       if (index > 0) throw partlyChanged(index, error);
-      // A person removed it: the history must not offer it as the last message again.
-      if (isAppError(error) && error.code === "AGENT_OWN_MESSAGE_GONE") {
+      // A person removed it: the history must not offer it as the last message again. Other parts of a long answer
+      // may still stand in the chat, so such a record stays and can be deleted.
+      if (isAppError(error) && error.code === "AGENT_OWN_MESSAGE_GONE" && parts === 1) {
         await recorded(ctx, async () => await dependencies.messages.recordDeletion(found, chatId));
       }
       throw error;
@@ -339,7 +340,7 @@ async function deleteMessage(dependencies: ManageOwnMessageDependencies, input: 
 }
 
 const CORRECTIONS: Readonly<Record<string, string>> = {
-  AGENT_OWN_MESSAGE_GONE: "Не повторяй вызов. Сообщения в чате уже нет: если нужно, напиши новое.",
+  AGENT_OWN_MESSAGE_GONE: "Не повторяй вызов. Этого сообщения или его части в чате уже нет: если нужно, напиши новое.",
   AGENT_OWN_MESSAGE_NOT_TEXT: "Не повторяй вызов. Это не текстовое сообщение: его можно только удалить и прислать новое.",
   AGENT_OWN_MESSAGE_TOO_OLD: "Не повторяй вызов. Скажи, что Telegram даёт удалять сообщения только первые 48 часов, и предложи исправить текст.",
 };
