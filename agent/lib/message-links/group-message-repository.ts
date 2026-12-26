@@ -9,9 +9,14 @@
  * - The group comes from the caller's verified context, never from the model, and a number is unique
  *   only inside one group: the same number elsewhere is never reached.
  * - A long answer of the agent is one record and several Telegram messages, in sending order.
+ * - A record without a message in Telegram, such as a tapped button, which the journal keeps under a
+ *   number of its own, can be neither linked nor forwarded, so it is not found.
  */
 import { database } from "../database.js";
 import type { TelegramTimelineActorKind } from "../telegram-inbound-actor.js";
+
+/** Telegram numbers the messages of a chat with 32-bit integers. */
+const TELEGRAM_MESSAGE_ID_MAX = 2 ** 31 - 1;
 
 export interface GroupMessage {
   readonly actorKind: TelegramTimelineActorKind;
@@ -33,7 +38,7 @@ export const groupMessageRepository = {
       actor_kind: TelegramTimelineActorKind;
       content_text: string | null;
       id: string;
-      message_ids: string[];
+      message_ids: string[] | null;
       message_thread_id: string | null;
       sender_display_name: string | null;
       sender_username: string | null;
@@ -43,12 +48,13 @@ export const groupMessageRepository = {
       `SELECT message.id, message.sequence_id::text, message.actor_kind, message.content_text,
               message.message_thread_id::text, message.sender_display_name, message.sender_username, message.sent_at,
               (SELECT array_agg(alias.telegram_message_id::text ORDER BY alias.telegram_message_id)
-                 FROM telegram_group_message_ids alias WHERE alias.entry_id = message.id) AS message_ids
+                 FROM telegram_group_message_ids alias
+                WHERE alias.entry_id = message.id AND alias.telegram_message_id <= $3) AS message_ids
          FROM telegram_group_messages message
         WHERE message.group_id = $1 AND message.sequence_id = ANY($2::bigint[])`,
-      [groupId, [...new Set(numbers)]],
+      [groupId, [...new Set(numbers)], TELEGRAM_MESSAGE_ID_MAX],
     );
-    return new Map(result.rows.map((row) => [row.sequence_id, {
+    return new Map(result.rows.flatMap((row) => row.message_ids === null ? [] : [[row.sequence_id, {
       actorKind: row.actor_kind,
       contentText: row.content_text,
       entryId: row.id,
@@ -57,6 +63,6 @@ export const groupMessageRepository = {
       senderUsername: row.sender_username,
       sentAt: row.sent_at.toISOString(),
       telegramMessageIds: row.message_ids,
-    }]));
+    }] as const]));
   },
 };

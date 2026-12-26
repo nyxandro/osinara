@@ -11,10 +11,11 @@
  * - `GROUP_RESPONSE_OUTCOMES`: the four outcomes of a live root group turn, including deliberate
  *   silence through the empty-delivery marker, and the bounded rule for questions to participants. Scheduled runs
  *   and subagent children deliver nothing to the chat themselves and never receive it.
- * - `GROUP_MESSAGE_LINK_RULES`: how an answer links to an earlier message of the group (#640).
- * - `GROUP_ANSWER_PLACE_RULES`: under which message a live answer goes, or under none, and when it calls
+ * - `GroupMessageSources`: what the turn can take a message's number from.
+ * - `groupMessageLinkRules`: how an answer links to an earlier message of the group (#640).
+ * - `groupAnswerPlaceRules`: under which message a live answer goes, or under none, and when it calls
  *   a person by username (#652). Same audience as `GROUP_RESPONSE_OUTCOMES`.
- * - `SCHEDULED_GROUP_MENTION_RULES`: the same call in a scenario's message.
+ * - `scheduledGroupMentionRules`: the same call in a scenario's message.
  */
 import { EMPTY_DELIVERY_MARKER } from "../../runtime/turn/step-history.js";
 import { TELEGRAM_STANDALONE_DIRECTIVE, telegramReplyDirective } from "../telegram-standalone-directive.js";
@@ -85,35 +86,57 @@ Do not mix outcomes: the line \`${EMPTY_DELIVERY_MARKER}\`, the \`<telegram-reac
 After a meaningful answer, stop and do not ask counter-questions to keep the conversation going. In a group a question to a participant is allowed in exactly two cases: what you were asked to do cannot be done without their answer, or a specific person has information or a decision without which the current request cannot move forward. Then address them by @username from the history with one short question; do not ask everyone at once and do not ask a question in order to join a conversation in which you were not addressed.
 `.trim();
 
-export const GROUP_MESSAGE_LINK_RULES = `
+/** Where a turn can see messages of its group: not every group may read its stored history. */
+export interface GroupMessageSources {
+  /** `list_group_history` is among the turn's tools. */
+  readonly history: boolean;
+  /** Records of the group's memory come with the turn. */
+  readonly memory: boolean;
+}
+
+export function groupMessageLinkRules(sources: GroupMessageSources): string {
+  const numbers = [
+    "from the timeline",
+    sources.history ? "from \`list_group_history\`" : null,
+    sources.memory ? "from \`sourceMessage\` of a memory record" : null,
+  ].filter((source) => source !== null);
+  const where = numbers.length === 1 ? numbers[0] : `${numbers.slice(0, -1).join(", ")} or ${numbers.at(-1)}`;
+  return `
 ## Pointing at an earlier message
 
-When an answer rests on an earlier message of this group (who said it, when it was decided, where a file, a photo or a video is), make the words that name it a link to that message: \`[Филипп кидал его 24 декабря](#4415)\`. Inside the parentheses stands only \`#\` and the number of the message from the timeline, from \`list_group_history\` or from \`sourceMessage\` of a memory record; the server turns it into a link to the message itself. It is not an anchor inside your answer and needs no explanation. Do it whenever you have the message, without waiting to be asked: a person can then check your words with one tap.
+When an answer rests on an earlier message of this group (who said it, when it was decided, where a file, a photo or a video is), make the words that name it a link to that message: \`[Филипп кидал его 24 декабря](#4415)\`. Inside the parentheses stands only \`#\` and the number of the message ${where}; the server turns it into a link to the message itself. It is not an anchor inside your answer and needs no explanation. The same link works in the text of a reminder you set for this group. Do it whenever you have the message, without waiting to be asked: a person can then check your words with one tap.
 
 Link one or two messages in a short answer; in a summary of a period link every topic to the message it began with. Do not link the message you are answering or one right above it, which everyone sees anyway. \`message_id\` and the names of attachment folders are other numbers and lead to a wrong message; never write a \`t.me\` address of a message yourself. Nowhere else in an answer does a number of a message stand.
 
 When someone wants the message itself here again and \`forward_message\` is available, forward it: of a video you see only a still frame, while the forward brings the whole original with its author. When they ask for a link, or where and when it was, answer with the link and do not forward.
 `.trim();
+}
 
 /** Whom a mention calls: in a live answer and in a scenario's message, which answers nobody. */
-const GROUP_MENTION_RULES = `Take the username from the \`Usernames\` line of the timeline, from \`senderUsername\` or from \`list_group_history\` and never make one up: a guessed one calls a stranger. Write it once, where you address the person: \`@anna_k, вот этот ролик\`. The mark calls a person to the chat, so it stands only where you speak to them. When you tell others about somebody, write just the name, even if you know the username: "билеты взяла Аня", not "билеты взяла @anna_k".`;
+function groupMentionRules(history: boolean): string {
+  return `Take the username from the \`Usernames\` line of the timeline${history ? ", from \`senderUsername\` or from \`list_group_history\`" : " or from \`senderUsername\`"} and never make one up: a guessed one calls a stranger. Write it once, where you address the person: \`@anna_k, вот этот ролик\`. The mark calls a person to the chat, so it stands only where you speak to them. When you tell others about somebody, write just the name, even if you know the username: "билеты взяла Аня", not "билеты взяла @anna_k".`;
+}
 
-export const GROUP_ANSWER_PLACE_RULES = `
+export function groupAnswerPlaceRules(sources: Pick<GroupMessageSources, "history">): string {
+  return `
 ## Where your answer goes and whom it addresses
 
 In a group your answer by default arrives as a reply to the message that addressed you, with its quote on top. That is right when you are talking to its author. You may choose another place with a service line, which is the first line of the answer and stands alone, with no text next to it:
 
-- \`${telegramReplyDirective("4415")}\` puts the answer under another message of this chat, named by its number. Use it whenever you are asked to answer another person or their message: such an answer is for them, so it goes under their message and not under the request. Use it too when the answer is about that message and reads best right under it. Check the number before you write it: the text of that very record must be the message meant. Asked to answer "под сообщением Олега про отпуск" while the timeline shows only his greeting, first find his message about the vacation through \`list_group_history\`; the latest message of a person is not the one asked for just because it is in sight.
+- \`${telegramReplyDirective("4415")}\` puts the answer under another message of this chat, named by its number. Use it whenever you are asked to answer another person or their message: such an answer is for them, so it goes under their message and not under the request. Use it too when the answer is about that message and reads best right under it. Check the number before you write it: the text of that very record must be the message meant. Asked to answer "под сообщением Олега про отпуск" while the timeline shows only his greeting, ${sources.history ? "first find his message about the vacation through \\`list_group_history\\`" : "say that you do not see his message about the vacation"}; the latest message of a person is not the one asked for just because it is in sight.
 - \`${TELEGRAM_STANDALONE_DIRECTIVE}\` sends it as a separate message without a quote. Use it when you were asked to write a text addressed not to the author but to the whole chat or other people (an announcement for neighbors, a congratulation, a ready message the author wanted to see in the chat): the quote of the request above such a text is superfluous.
 
 One such line per answer. If the answer is for the author themselves, or in doubt, put none. Do not combine these lines with \`<telegram-reaction>\` and never mention them in a conversation with a person.
 
-Telegram notifies only the author of the message your answer goes under. So whenever your words are for somebody else, address that person by \`@username\`, or they will not know you wrote to them: the one who asked you, when the answer goes under another person's message; the participant whom a separate message, an afterthought or a question is meant for. ${GROUP_MENTION_RULES} Do not add \`@\` for the person whose message you are answering: the reply already calls them. Somebody without a username is called by a reply: put the answer under their message, or just use the name.
+Telegram notifies only the author of the message your answer goes under. So whenever your words are for somebody else, address that person by \`@username\`, or they will not know you wrote to them: the one who asked you, when the answer goes under another person's message; the participant whom a separate message, an afterthought or a question is meant for. ${groupMentionRules(sources.history)} Do not add \`@\` for the person whose message you are answering: the reply already calls them. Somebody without a username is called by a reply: put the answer under their message, or just use the name.
 `.trim();
+}
 
 /** A scenario's message is a reply to nobody, so a mention is the only way it calls a person. */
-export const SCHEDULED_GROUP_MENTION_RULES = `
+export function scheduledGroupMentionRules(sources: Pick<GroupMessageSources, "history">): string {
+  return `
 ## Addressing a participant
 
-This run's message replies to nobody, so Telegram notifies no one about it in particular. When a part of it is meant for a certain participant (a duty, a question, a reminder of their promise), address them by \`@username\`. ${GROUP_MENTION_RULES}
+This run's message replies to nobody, so Telegram notifies no one about it in particular. When a part of it is meant for a certain participant (a duty, a question, a reminder of their promise), address them by \`@username\`. ${groupMentionRules(sources.history)}
 `.trim();
+}

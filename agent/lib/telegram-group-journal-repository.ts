@@ -112,7 +112,7 @@ async function listRows(input: TimelinePageInput): Promise<TelegramGroupJournalE
      ), ${anchorChain("$5")}
      SELECT ${TIMELINE_COLUMNS}
      FROM telegram_group_messages message
-     WHERE (message.id IN (SELECT id FROM ancestry) OR message.id IN (SELECT id FROM chain))
+     WHERE message.id IN (SELECT id FROM ancestry UNION ALL SELECT id FROM chain)
        AND ($5::uuid IS NULL OR message.id <> $5)
      ORDER BY message.sequence_id`,
     [input.groupId, input.messageThreadId, input.beforeSequence, input.limit, input.anchorEntryId],
@@ -162,10 +162,13 @@ export const telegramGroupJournalRepository: TelegramGroupJournalRepository = {
               (SELECT count(*)::text FROM eligible) AS selected_count,
               (SELECT min(sequence_id)::text FROM eligible) AS selected_boundary
          FROM telegram_group_messages message
-         WHERE (message.id IN (SELECT id FROM ancestry)
-             OR message.id IN (SELECT id FROM chain WHERE step <= ${NEAR_ANCESTRY_STEPS})
+         -- One list, not conditions joined by OR: those make PostgreSQL read the whole table every turn.
+         WHERE message.id IN (
+             SELECT id FROM ancestry
+             UNION ALL
              -- What this session wrote itself is in its history already: a far answer is not repeated.
-             OR message.id IN (SELECT id FROM chain) AND message.application_session_id IS DISTINCT FROM $5::uuid)
+             SELECT chain.id FROM chain JOIN telegram_group_messages link ON link.id = chain.id
+              WHERE chain.step <= ${NEAR_ANCESTRY_STEPS} OR link.application_session_id IS DISTINCT FROM $5::uuid)
            AND message.id <> $7::uuid
          ORDER BY message.sequence_id`,
       [input.groupId, input.messageThreadId, input.afterSequence, input.beforeSequence,

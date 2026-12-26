@@ -153,6 +153,21 @@ describe("group final-delivery reply binding", () => {
     }));
   });
 
+  it("sends the address of the message in a supergroup", async () => {
+    dependencies.findMessages.mockResolvedValue(new Map([["4415", video]]));
+    const chatId = "-1003141219398";
+    const attributes = { ...context.session.auth.current.attributes, telegramChatId: chatId };
+    const session = { ...context.session, auth: { ...context.session.auth, current: { ...context.session.auth.current, attributes } } };
+
+    await (telegramTurnEvents as Record<string, any>)["message.completed"](
+      { finishReason: "stop", message: "[Филипп кидал его](#4415)" },
+      { state: { chatId, chatType: "supergroup" }, telegram: { chatId } },
+      { session },
+    );
+
+    expect(dependencies.deliverFinalOutput.mock.calls[0]?.[0].answer.markdown).toBe("[Филипп кидал его](https://t.me/c/3141219398/7877)");
+  });
+
   it("keeps the reply-context integrity check for a standalone answer", async () => {
     const handler = (telegramTurnEvents as Record<string, any>)["message.completed"];
     const foreignChannel = { ...channel, state: { chatId: "-100999", chatType: "supergroup" } };

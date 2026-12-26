@@ -12,6 +12,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
 import { closeDatabase, database } from "../database.js";
 import { groupMessageRepository } from "../message-links/group-message-repository.js";
+import { REPLY_BUTTON_PRESS_MESSAGE_ID_BASE } from "../reply-buttons/reply-button-press.js";
 import { recordVerifiedHumanTelegramMessage } from "../telegram-group-journal.integration-fixtures.js";
 import { telegramGroupJournalRepository } from "../telegram-group-journal-repository.js";
 import { listGroupHistoryTopics } from "./group-history-topics.js";
@@ -145,5 +146,14 @@ describeWithDatabase("group history beyond one page", () => {
     expect([...found.keys()].sort()).toEqual([asked.number, answer.sequenceId].sort());
     expect(found.get(asked.number)).toMatchObject({ actorKind: "user", senderUsername: "anna", telegramMessageIds: [asked.messageId] });
     expect(found.get(answer.sequenceId)?.telegramMessageIds).toEqual(["9001", "9002"]);
+  });
+
+  it("does not find a tapped button: its record has no message in Telegram", async () => {
+    const group = await createGroup("-1001");
+    nextMessageId = REPLY_BUTTON_PRESS_MESSAGE_ID_BASE + 7;
+    const press = await say(group, { at: "2026-12-20T10:00:00Z", text: "[Tapped button «Суббота»]" });
+    nextMessageId = 100;
+
+    expect((await groupMessageRepository.find(group, [press.number])).size).toBe(0);
   });
 });

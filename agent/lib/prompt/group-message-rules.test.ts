@@ -8,10 +8,11 @@
 import { describe, expect, it } from "vitest";
 
 import { modeInstructions } from "./mode-instructions.js";
-import { GROUP_ANSWER_PLACE_RULES, GROUP_MESSAGE_LINK_RULES, SCHEDULED_GROUP_MENTION_RULES } from "./group-fragments.js";
 
-const RULES = { links: GROUP_MESSAGE_LINK_RULES, mentions: SCHEDULED_GROUP_MENTION_RULES, place: GROUP_ANSWER_PLACE_RULES };
-const rulesOf = (instructions: string) => Object.entries(RULES).filter(([, text]) => instructions.includes(text)).map(([name]) => name);
+const RULES = {
+  links: "## Pointing at an earlier message", mentions: "## Addressing a participant", place: "## Where your answer goes and whom it addresses",
+};
+const rulesOf = (instructions: string) => Object.entries(RULES).filter(([, heading]) => instructions.includes(heading)).map(([name]) => name);
 
 describe.each([
   ["family", { environment: "family" }],
@@ -25,6 +26,15 @@ describe.each([
   ])("gives %s only what it can use", (_turn, turn, expected) => {
     expect(rulesOf(modeInstructions({ ...mode, ...turn } as never))).toEqual(expected);
   });
+});
+
+it("does not send a group without the right to its history to a tool it does not have", () => {
+  for (const turn of [{}, { scheduledRun: true }, { includeApplicationCore: false }]) {
+    const instructions = modeInstructions({ capabilities: new Set(), environment: "external", ...turn } as never);
+    expect(rulesOf(instructions)).toContain("links");
+    expect(instructions).not.toContain("list_group_history");
+  }
+  expect(modeInstructions({ capabilities: new Set(), environment: "external", includeApplicationCore: false } as never)).not.toContain("sourceMessage");
 });
 
 it("says nothing about group messages in a private chat", () => {

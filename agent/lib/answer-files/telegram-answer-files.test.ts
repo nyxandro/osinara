@@ -167,4 +167,19 @@ describe("answer file check scope", () => {
     expect(await checkTelegramAnswer({ channel: { kind: "subagent" }, session: session as never, text, timesReturned: 0 })).toBeUndefined();
     expect(resolve).not.toHaveBeenCalled();
   });
+
+  it("does not lose a finished answer when the messages it names cannot be looked up", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const attributes = { groupId: "group-1", telegramChatId: "-1003141219398", telegramChatType: "supergroup" };
+
+    // No database in a unit test: the lookup itself fails.
+    expect(await checkTelegramAnswer({
+      channel: { kind: "telegram" },
+      session: { ...session, auth: { current: { attributes }, initiator: null } } as never,
+      text: "[вот он](#4415)",
+      timesReturned: 0,
+    })).toBeUndefined();
+    expect(String(log.mock.calls[0]?.[0])).toContain("AGENT_ANSWER_MESSAGES_CHECK_FAILED");
+    log.mockRestore();
+  });
 });

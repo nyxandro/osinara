@@ -23,7 +23,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import { parseTelegramUpdate, type TelegramCallbackQuery } from "../../runtime/telegram/inbound.js";
 import { AppError } from "../app-error.js";
-import { createReplyButtonPressHandler, REPLY_BUTTON_PRESS_MESSAGE_ID_BASE } from "./reply-button-press.js";
+import {
+  createReplyButtonPressHandler,
+  REPLY_BUTTON_PRESS_MESSAGE_ID_BASE,
+  replyButtonPressText,
+} from "./reply-button-press.js";
 import type { ReplyButtonSet } from "./reply-button-repository.js";
 
 const TOKEN = "AbCdEfGhIjKlMnOpQrStUv";
@@ -284,6 +288,11 @@ describe("reply button press in the chat queue", () => {
 
     expect(repository.claimPress).not.toHaveBeenCalled();
     expect(telegram.answerPress).not.toHaveBeenCalled();
+  });
+
+  it("quotes a linked message by its words, without Telegram's address (#640)", () => {
+    expect(replyButtonPressText("Да", "Берём то, что [предлагал Кирилл](https://t.me/c/3141219398/8001)?"))
+      .toBe("[Tapped button «Да» under your message: «Берём то, что предлагал Кирилл?»]");
   });
 
   it("turns a private press under a message no conversation owns into a message of the main one", async () => {

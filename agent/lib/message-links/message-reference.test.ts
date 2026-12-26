@@ -14,6 +14,7 @@ import {
   messageReferenceNumbers,
   telegramMessageAddress,
   withMessageAddresses,
+  withoutMessageAddresses,
 } from "./message-reference.js";
 
 const ADDRESS = "https://t.me/c/3141219398/7877";
@@ -69,6 +70,13 @@ describe("withMessageAddresses", () => {
         if (messageReferenceNumbers(markdown).length === 0) expect(result).toBe(markdown);
       },
     ));
+  });
+});
+
+describe("withoutMessageAddresses", () => {
+  it("leaves the words of a sent link to a message and every other link", () => {
+    expect(withoutMessageAddresses(`[тот ролик](${ADDRESS}) и [сайт](https://example.com/c/1/2)`))
+      .toBe("тот ролик и [сайт](https://example.com/c/1/2)");
   });
 });
 

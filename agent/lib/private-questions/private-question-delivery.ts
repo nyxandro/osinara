@@ -162,7 +162,12 @@ export function createPrivateQuestionObserver(dependencies: PrivateQuestionDeliv
           }));
           await close(row, PRIVATE_QUESTION_TEXTS.failed, "AGENT_PRIVATE_ANSWER_REJECTED", "failed");
         } else {
-          await dependencies.store.changeById(row.id, { answer: answer.markdown, state: "answered" });
+          // The person's next private question brings this answer back to the model: it keeps the record
+          // numbers of linked messages, not the addresses the person saw.
+          const written = privateAnswerContent(outcome.text);
+          await dependencies.store.changeById(row.id, {
+            answer: written.kind === "answer" ? written.markdown : answer.markdown, state: "answered",
+          });
           console.info(JSON.stringify({
             code: "AGENT_PRIVATE_QUESTION_ANSWERED", durationMs: Date.now() - row.receivedAt.getTime(), privateQuestionId: row.id,
           }));

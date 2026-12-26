@@ -89,7 +89,13 @@ function joinedNotices(notices: ReadonlyArray<string | undefined>): string | und
 }
 
 async function messagesNotice(context: FinalAnswerContext): Promise<string | undefined> {
-  return await answerMessagesNotice({ attributes: context.session.auth.current?.attributes, text: context.text });
+  try {
+    return await answerMessagesNotice({ attributes: context.session.auth.current?.attributes, text: context.text });
+  } catch (error) {
+    // A finished answer is not lost over its links: the delivery looks the messages up again.
+    console.error(JSON.stringify({ code: "AGENT_ANSWER_MESSAGES_CHECK_FAILED", turnId: context.session.turn.id, ...errorCauseFields(error) }));
+    return undefined;
+  }
 }
 
 export async function checkTelegramAnswer(context: FinalAnswerContext): Promise<string | undefined> {

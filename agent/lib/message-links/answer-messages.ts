@@ -85,7 +85,7 @@ export async function answerMessagesNotice(
   const problems = [
     unknown.length === 0
       ? null
-      : `it points at messages this group does not hold: ${unknown.map((number) => `#${number}`).join(", ")}. The number after \`#\` is the one in the timeline, in \`list_group_history\` or in \`sourceMessage\` of a memory record; \`message_id\` and the names of attachment folders are other numbers`,
+      : `it points at messages this group does not hold: ${unknown.map((number) => `#${number}`).join(", ")}. The number after \`#\` is the one a message has in the history of this group or in \`sourceMessage\` of a memory record; \`message_id\` and the names of attachment folders are other numbers`,
     target === undefined || target.messageThreadId === place.topic
       ? null
       : `message #${replyTo} is in another topic of this group, and an answer cannot be placed under it: link to it instead`,

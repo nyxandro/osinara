@@ -5,6 +5,7 @@
  * - `MESSAGE_NUMBER_PATTERN`: the number of a timeline record, as the model sees it after `#`.
  * - `messageReferenceNumbers`: the numbers an answer links to.
  * - `withMessageAddresses`: the answer with addresses in place of the numbers.
+ * - `withoutMessageAddresses`: a sent text with only the words of such links, for text the model reads back.
  * - `telegramMessageAddress`: where a message of a supergroup opens for its members.
  * - `isTelegramMessageAddress`: whether a link is exactly such an address.
  *
@@ -22,6 +23,7 @@ export const MESSAGE_NUMBER_PATTERN = /^[1-9]\d{0,17}$/u;
 
 // The words may hold one level of brackets, as Markdown allows; an image mark is not a link.
 const REFERENCE_PATTERN = /(?<![!\\])\[((?:[^[\]]|\[[^[\]]*\])+)\]\(#([1-9]\d{0,17})\)/gu;
+const ADDRESSED_REFERENCE_PATTERN = /\[((?:[^[\]]|\[[^[\]]*\])+)\]\(https:\/\/t\.me\/c\/[1-9]\d*\/[1-9]\d*\)/gu;
 const MESSAGE_ADDRESS_PATTERN = /^https:\/\/t\.me\/c\/[1-9]\d*\/[1-9]\d*$/u;
 // Bot API writes a supergroup as minus this number minus the id its links use.
 const SUPERGROUP_ID_OFFSET = 1_000_000_000_000n;
@@ -48,6 +50,10 @@ export function withMessageAddresses(markdown: string, addresses: ReadonlyMap<st
     const address = addresses.get(number);
     return address === undefined ? words : `[${words}](${address})`;
   });
+}
+
+export function withoutMessageAddresses(markdown: string): string {
+  return markdown.replace(ADDRESSED_REFERENCE_PATTERN, "$1");
 }
 
 export function telegramMessageAddress(telegramChatId: string, telegramMessageId: string): string | null {

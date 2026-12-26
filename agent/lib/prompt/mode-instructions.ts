@@ -58,12 +58,12 @@ import {
 import {
   FAMILY_APPROVAL_UNAVAILABLE,
   GROUP_ADDRESSING,
-  GROUP_ANSWER_PLACE_RULES,
   GROUP_HISTORY_PROTOCOL,
-  GROUP_MESSAGE_LINK_RULES,
   GROUP_RESPONSE_OUTCOMES,
   GROUP_TIMELINE_TRUST,
-  SCHEDULED_GROUP_MENTION_RULES,
+  groupAnswerPlaceRules,
+  groupMessageLinkRules,
+  scheduledGroupMentionRules,
 } from "./group-fragments.js";
 import {
   GUEST_CHILD_MEMORY,
@@ -368,9 +368,9 @@ function familyInstructions(
     scheduledRun || subagentTurn ? null : GROUP_RESPONSE_OUTCOMES,
     scheduledRun || subagentTurn ? null : SPOKEN_ASIDE_RULES,
     // A child answers its parent, who links the messages it names.
-    subagentTurn ? null : GROUP_MESSAGE_LINK_RULES,
-    scheduledRun || subagentTurn ? null : GROUP_ANSWER_PLACE_RULES,
-    scenarioRun ? SCHEDULED_GROUP_MENTION_RULES : null,
+    subagentTurn ? null : groupMessageLinkRules({ history: true, memory: true }),
+    scheduledRun || subagentTurn ? null : groupAnswerPlaceRules({ history: true }),
+    scenarioRun ? scheduledGroupMentionRules({ history: true }) : null,
     scheduledRun || subagentTurn ? null : reactionRules(reactions),
     liveGifReplies(scheduledRun, subagentTurn) ? GIF_REPLY_RULES : null,
     scheduledRun || subagentTurn ? null : TELEGRAM_NATIVE_SEND_RULES,
@@ -533,9 +533,9 @@ API keys the owner granted to this group are the one exception. ${SANDBOX_API_KE
     scheduledRun || subagentTurn ? null : GROUP_RESPONSE_OUTCOMES,
     scheduledRun || subagentTurn ? null : SPOKEN_ASIDE_RULES,
     // A child answers its parent, who links the messages it names.
-    subagentTurn ? null : GROUP_MESSAGE_LINK_RULES,
-    scheduledRun || subagentTurn ? null : GROUP_ANSWER_PLACE_RULES,
-    scenarioRun ? SCHEDULED_GROUP_MENTION_RULES : null,
+    subagentTurn ? null : groupMessageLinkRules({ history: capabilities.has("list_group_history"), memory: includeApplicationCore }),
+    scheduledRun || subagentTurn ? null : groupAnswerPlaceRules({ history: capabilities.has("list_group_history") }),
+    scenarioRun ? scheduledGroupMentionRules({ history: capabilities.has("list_group_history") }) : null,
     scheduledRun || subagentTurn ? null : reactionRules(reactions),
     // GIF replies need no grant but belong to the application core of a live turn.
     includeApplicationCore && liveGifReplies(scheduledRun, subagentTurn) ? GIF_REPLY_RULES : null,

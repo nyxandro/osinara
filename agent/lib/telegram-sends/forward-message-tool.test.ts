@@ -88,6 +88,8 @@ describe("forward_message", () => {
     const deps = dependencies({ 4415: VIDEO, 4320: ANSWER });
 
     expect(await execute(deps, { messages: ["4415", "4320"] })).toMatchObject({ delivered: true, notForwarded: 2 });
+    // Later the history must not claim that all of it was forwarded.
+    expect(deps.recordTimeline.mock.calls[0]?.[2].contentText).toContain("[Telegram переслал 1 из 3 сообщений, какие именно — неизвестно]");
   });
 
   it("refuses when Telegram forwarded nothing", async () => {

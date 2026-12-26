@@ -37,7 +37,7 @@ const MAX_MESSAGES = 10;
 
 const inputSchema = z.object({
   messages: z.array(z.string()).min(1).max(MAX_MESSAGES)
-    .describe("Numbers of the messages as the timeline or list_group_history shows them after #, for example [\"4415\"]; an album is several numbers in a row"),
+    .describe("Numbers of the messages as the history of this group shows them after #, for example [\"4415\"]; an album is several numbers in a row"),
 }).strict();
 
 const TOOL = {
@@ -56,7 +56,7 @@ function parseNumbers(input: unknown): string[] {
   if (!parsed.success || !numbers.every((number) => MESSAGE_NUMBER_PATTERN.test(number))) {
     throw telegramSendInputError({
       code: "AGENT_FORWARD_INPUT_INVALID",
-      correction: `Передай messages: от 1 до ${MAX_MESSAGES} номеров сообщений этой группы из ленты или из list_group_history, например ["4415"]. Других полей не передавай. Затем повтори вызов один раз.`,
+      correction: `Передай messages: от 1 до ${MAX_MESSAGES} номеров сообщений этой группы, как они стоят после # в её истории, например ["4415"]. Других полей не передавай. Затем повтори вызов один раз.`,
       reason: "Номера сообщений не прошли проверку.",
     });
   }
@@ -98,7 +98,7 @@ async function forwardMessages(
   if (unknown.length > 0) {
     throw telegramSendInputError({
       code: "AGENT_FORWARD_MESSAGE_NOT_FOUND",
-      correction: "Возьми номера после # из ленты или из ответа list_group_history: message_id и номера папок с вложениями не подходят. Затем повтори вызов один раз.",
+      correction: "Возьми номера после # из истории этой группы: message_id и номера папок с вложениями не подходят. Затем повтори вызов один раз.",
       reason: `В истории этой группы нет сообщений ${unknown.map((number) => `#${number}`).join(", ")}.`,
     });
   }
@@ -125,16 +125,19 @@ async function forwardMessages(
       sideEffectStatus: "not_started",
     });
   }
+  const notForwarded = messageIds.length - telegramMessageIds.length;
   const projectionCompleted = await dependencies.recordTimeline(ctx, timelineTarget, {
-    contentText: messages.map(({ message, number }) => forwardedText(number, message)).join("\n"),
+    contentText: [
+      ...messages.map(({ message, number }) => forwardedText(number, message)),
+      // Telegram does not say which ones it left out, and the history must not claim they were sent.
+      ...(notForwarded > 0 ? [`[Telegram переслал ${telegramMessageIds.length} из ${messageIds.length} сообщений, какие именно — неизвестно]`] : []),
+    ].join("\n"),
     failureCode: "AGENT_FORWARD_PROJECTION_FAILED",
     telegramMessageIds: [first, ...rest],
   });
-  const notForwarded = messageIds.length - telegramMessageIds.length;
   return {
     delivered: true,
     nextStep: DELIVERED_NEXT_STEP,
-    // Telegram does not say which ones it left out, so the model only learns how many.
     ...(notForwarded > 0 ? { notForwarded } : {}),
     projectionCompleted,
     retryable: false,
