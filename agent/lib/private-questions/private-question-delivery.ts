@@ -15,6 +15,7 @@
  *   True even when the person never sees an edit, so `answered` means "Telegram took it".
  */
 import { AppError } from "../app-error.js";
+import { withGroupMessageLinks } from "../message-links/answer-messages.js";
 import { formatTelegramRichMessages } from "../telegram-rich-markdown.js";
 import { stripTelegramAsideDirectives } from "../telegram-authored-split.js";
 import { telegramOutputWithoutMemoryDirective } from "../telegram-progress.js";
@@ -131,7 +132,13 @@ export function createPrivateQuestionObserver(dependencies: PrivateQuestionDeliv
         await dependencies.recordSessionTurn(applicationSessionId, turn.sessionId, "failed");
         return;
       }
-      const answer = privateAnswerContent(outcome.text);
+      const groupId = turn.auth.current?.attributes.groupId;
+      const answer = privateAnswerContent(outcome.text === null ? null : await withGroupMessageLinks({
+        groupId: typeof groupId === "string" ? groupId : null,
+        markdown: outcome.text,
+        telegramChatId: row.telegramChatId,
+        turnId: turn.id,
+      }));
       if (answer.kind === "empty") {
         await close(row, PRIVATE_QUESTION_TEXTS.emptyAnswer, PRIVATE_QUESTION_CODES.emptyAnswer, "failed");
       } else if (answer.kind === "too_long") {

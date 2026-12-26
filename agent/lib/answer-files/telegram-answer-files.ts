@@ -5,7 +5,7 @@
  * - `answerWorkspaceAuthorization`: workspace rights from the verified session, or null where the
  *   chat has no workspace at all.
  * - `checkTelegramAnswer`: the runtime's pre-delivery check of a final answer: its Telegram tags,
- *   its buttons, its files and, in a group, foreign letters in its Russian text, named together: a
+ *   its buttons, its files and, in a group, the messages it links to or answers (#640, #652) and foreign letters in its Russian text, named together: a
  *   corrected answer goes back once more only over foreign letters left inside a Russian word.
  * - `prepareTelegramAnswerFiles`: the answer laid out for delivery, files that cannot go logged.
  *
@@ -20,6 +20,7 @@ import type { FinalAnswerContext } from "../../runtime/agent-definition.js";
 import { containsEmptyDeliveryMarker } from "../../runtime/turn/step-history.js";
 
 import { isAppError } from "../app-error.js";
+import { answerMessagesNotice } from "../message-links/answer-messages.js";
 import { REMINDER_OFFERS_ATTRIBUTE, settledReminderOffer } from "../reminder-offers/reminder-offer.js";
 import { reminderOfferContextRepository } from "../reminder-offers/reminder-offer-context.js";
 import { readReplyButtonMarkup } from "../reply-buttons/reply-button-markup.js";
@@ -81,12 +82,22 @@ async function replyButtonsProblem(context: FinalAnswerContext): Promise<string 
   return `Кнопка-напоминание называет прошедшее время ${offer.at}, а у человека сейчас ${instantToLocal(now, timezone).slice(0, 16)}: проверьте дату и год в at`;
 }
 
+function joinedNotices(notices: ReadonlyArray<string | undefined>): string | undefined {
+  const told = notices.filter((notice) => notice !== undefined);
+  return told.length === 0 ? undefined : told.join("\n\n");
+}
+
+async function messagesNotice(context: FinalAnswerContext): Promise<string | undefined> {
+  return await answerMessagesNotice({ attributes: context.session.auth.current?.attributes, text: context.text });
+}
+
 export async function checkTelegramAnswer(context: FinalAnswerContext): Promise<string | undefined> {
   if (isRestrictedChildTurn(context.session)) return undefined;
   // What a correction left of its tags, buttons and files is shown to the person as it is.
   if (context.timesReturned > 0) return context.channel.kind === "telegram" ? groupTextNotice(context) : undefined;
   // A private question's answer is one Rich Message too (#467): only its tags can be wrong, it has no files or buttons.
-  if (context.channel.kind === "private-question") return telegramRichTagsNotice(context.text);
+  // It may link to messages of its group, though: a wrong number is told beside the tags.
+  if (context.channel.kind === "private-question") return joinedNotices([telegramRichTagsNotice(context.text), await messagesNotice(context)]);
   if (context.channel.kind !== "telegram") return undefined;
   // Telegram refuses a whole message over one wrong tag; the model fixes it like a missing file.
   const tags = telegramRichTagsNotice(context.text);
@@ -100,8 +111,7 @@ export async function checkTelegramAnswer(context: FinalAnswerContext): Promise<
     resolver: answerFileResolver,
     text: context.text,
   });
-  const notices = [tags, buttons, files, groupTextNotice(context)].filter((notice) => notice !== undefined);
-  return notices.length === 0 ? undefined : notices.join("\n\n");
+  return joinedNotices([tags, buttons, files, await messagesNotice(context), groupTextNotice(context)]);
 }
 
 export async function prepareTelegramAnswerFiles(input: {

@@ -16,7 +16,7 @@
  * - Scheduled final delivery bound to its owner-approved Telegram chat and forum topic.
  * - An open group never hears of the bot's own failure: neither a notice nor a resend button.
  * - Verified group replies anchored to the triggering member message, unless the model marked the
- *   answer as a standalone message.
+ *   answer as a standalone message or names another message of the chat to answer (#652).
  * - Successfully delivered final group output persisted as one logical timeline entry.
  * - A wake-up turn runs as an ordinary turn of its conversation without progress notices or
  *   reactions, closes its schedule run on completion, and spends no conversation turn budget.
@@ -45,6 +45,7 @@ import { sessionRepository } from "../lib/sessions/session-repository.js";
 import { authorizeTelegramHitlCallback } from "../lib/telegram-hitl/callback-authorization.js";
 import { handleTelegramInputRequested } from "../lib/telegram-hitl/input-request.js";
 import { telegramHitlApprovalRepository } from "../lib/telegram-hitl/approval-repository.js";
+import { answerReplyTarget } from "../lib/message-links/answer-messages.js";
 import { telegramTurnReplyParameters } from "../lib/telegram-reply.js";
 import { agentScheduleDispatchRepository } from "../lib/agent-schedules/agent-schedule-dispatch-repository.js";
 import {
@@ -188,7 +189,13 @@ export const telegramTurnEvents: TelegramTurnEvents = {
     const turnReplyParameters = isScheduledSession(ctx)
       ? undefined
       : telegramTurnReplyParameters(channel.state, ctx);
-    const replyParameters = output.standalone ? undefined : turnReplyParameters;
+    // A message the model chose to answer (#652) is looked up in this very group and topic.
+    const replyTarget = output.replyTo === undefined || isScheduledSession(ctx)
+      ? null
+      : await answerReplyTarget({ attributes: currentAttributes, number: output.replyTo, turnId: ctx.session.turn.id });
+    const replyParameters = replyTarget !== null
+      ? { allow_sending_without_reply: true as const, message_id: Number(replyTarget.telegramMessageId) }
+      : output.standalone ? undefined : turnReplyParameters;
     const plan = telegramAnswerPlan({
       applicationSessionId: sessionId,
       channel,
@@ -197,6 +204,7 @@ export const telegramTurnEvents: TelegramTurnEvents = {
       message,
       replyButtonRows: output.replyButtons?.rows ?? null,
       replyParameters,
+      ...(replyTarget === null ? {} : { replyToEntryId: replyTarget.entryId }),
       scheduled: scheduledDelivery,
     });
     // Buttons the model wrote go out inside the last message of its final answer.
