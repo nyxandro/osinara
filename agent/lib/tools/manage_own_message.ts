@@ -236,7 +236,6 @@ async function editMessage(dependencies: ManageOwnMessageDependencies, input: In
     if (set !== null) await dependencies.buttons.replaceMessage(set.id, last.text, media);
     await dependencies.messages.recordEdit(found.record, stripTelegramAsideDirectives(output.message));
   });
-  console.info(JSON.stringify({ code: "AGENT_OWN_MESSAGE_CHANGED", change: "edit", parts: chunks.length, turnId: ctx.session.turn.id }));
   const previous = Array.from(found.contentText);
   return {
     changed: "edited",
@@ -256,7 +255,6 @@ async function deleteMessage(dependencies: ManageOwnMessageDependencies, input: 
     await dependencies.buttons.dismissForMessage(chatId, found.telegramMessageIds.at(-1)!);
     await dependencies.messages.recordDeletion(found.record);
   });
-  console.info(JSON.stringify({ code: "AGENT_OWN_MESSAGE_CHANGED", change: "delete", parts: found.telegramMessageIds.length, turnId: ctx.session.turn.id }));
   return { changed: "deleted", ...(found.number === null ? {} : { message: `#${found.number}` }), nextStep: DELETED_NEXT_STEP, projectionCompleted };
 }
 
