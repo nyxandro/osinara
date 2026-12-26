@@ -78,14 +78,17 @@ describeWithDatabase("proactive delivery repository", () => {
       ...authorization,
       applicationSessionId: session.rows[0]!.id,
       now: new Date("2026-07-17T07:00:00.000Z"),
+      timezone: "Europe/Moscow",
     });
     expect(pending?.context).toContain("Сводка по искусственному интеллекту");
+    expect(pending?.context).toContain("2026-07-17T09:01:00+03:00");
 
     await proactiveDeliveryRepository.advanceSessionCursor(session.rows[0]!.id, pending!.cursor);
     await expect(proactiveDeliveryRepository.listPendingContext({
       ...authorization,
       applicationSessionId: session.rows[0]!.id,
       now: new Date("2026-07-17T07:01:00.000Z"),
+      timezone: "Europe/Moscow",
     })).resolves.toBeNull();
 
     await expect(proactiveDeliveryRepository.list({

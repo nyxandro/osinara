@@ -161,6 +161,9 @@ export function repositories() {
       findIdentity: vi.fn().mockResolvedValue(null),
       hasOwner: vi.fn(),
     },
+    chatClock: {
+      timezoneOf: vi.fn().mockResolvedValue("Europe/Moscow"),
+    },
     turnInterjections: {
       findDeliveredContentKind: vi.fn().mockResolvedValue(null),
     },

@@ -151,7 +151,7 @@ describe("Telegram group history", () => {
   });
 
   describe("beyond a page of messages (#640)", () => {
-    const group = context({ groupId: "group-1", groupType: "family_private" });
+    const group = context({ familyId: "family-1", groupId: "group-1", groupType: "external" });
     const period = { from: "2026-12-20T00:00:00Z", to: "2026-12-22T00:00:00Z", view: "topics" as const };
 
     it("tells the full number of matches and where a discussion began", async () => {
@@ -176,9 +176,9 @@ describe("Telegram group history", () => {
       const result = await searchTelegramGroupHistory({ search: vi.fn() }, period, group, readTopics);
 
       expect(readTopics).toHaveBeenCalledWith({
-        from: new Date(period.from), groupId: "group-1", limit: 15, to: new Date(period.to),
+        from: new Date(period.from), groupId: "group-1", limit: 15, timezone: "Europe/Moscow", to: new Date(period.to),
       });
-      expect(result).toMatchObject({ messages: 3, topics: [{ messages: 3, participants: 2, start: { sequence: "12", username: "anna" } }] });
+      expect(result).toMatchObject({ daysTimezone: "Europe/Moscow", messages: 3, topics: [{ messages: 3, participants: 2, start: { sequence: "12", username: "anna" } }] });
       expect(JSON.stringify(result)).not.toContain("8400");
       expect((result as { topics: Array<{ start: { content: string } }> }).topics[0]!.start.content).toBe(`${"ф".repeat(300)}…`);
     });

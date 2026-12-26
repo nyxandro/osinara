@@ -27,6 +27,7 @@ import { recoverModelWaitingReviews } from "./memory-review-model-recovery.js";
 import { modelProviderConfig } from "../model-provider-config.js";
 import { modelRouteKey } from "../model-route.js";
 import { recoverReviewDispatches } from "./memory-review-dispatch-recovery.js";
+import { GROUP_REMINDER_TIMEZONE } from "../reminders/reminder-config.js";
 
 interface SourceRow {
   actor_id: string;
@@ -143,6 +144,7 @@ export const memoryReviewDispatchRepository = {
         conversation_id: string; family_id: string; group_id: string;
         group_type: "external" | "family_private"; id: string; lease_token: string;
         message_thread_id: string | null; owner_telegram_user_id: string; owner_user_id: string;
+        owner_timezone: string | null;
         predecessor_sequence: string;
         scope: "family" | "group"; telegram_chat_id: string;
         source_count: number;
@@ -183,7 +185,9 @@ export const memoryReviewDispatchRepository = {
                    telegram_group.telegram_chat_type::text AS telegram_chat_type,
                    telegram_group.tool_allowlist,
                    owner.id AS owner_user_id,
-                   owner.telegram_user_id AS owner_telegram_user_id`,
+                   owner.telegram_user_id AS owner_telegram_user_id,
+                   (SELECT settings.timezone FROM user_notification_settings AS settings
+                     WHERE settings.user_id = owner.id) AS owner_timezone`,
         [input.now, input.limit, input.leaseMilliseconds],
       );
       const claims: MemoryReviewClaim[] = [];
@@ -214,14 +218,16 @@ export const memoryReviewDispatchRepository = {
           sourceEntryIds: sources.rows.map((source) => source.id),
         });
         const contextBlocks = formatMemoryReviewContext(context);
+        // A group's day is its own: a night message must not be filed under the UTC day before.
+        const timezone = row.group_type === "external" ? GROUP_REMINDER_TIMEZONE : row.owner_timezone;
         claims.push({
           batchId: row.id, conversationId: row.conversation_id, entries,
           familyId: row.family_id, groupId: row.group_id, groupType: row.group_type,
           leaseToken: row.lease_token, messageThreadId: row.message_thread_id,
           ownerTelegramUserId: row.owner_telegram_user_id, ownerUserId: row.owner_user_id,
           prompt: contextBlocks
-            ? `${contextBlocks}\n${formatMemoryReviewBatchPrompt(entries)}`
-            : formatMemoryReviewBatchPrompt(entries),
+            ? `${contextBlocks}\n${formatMemoryReviewBatchPrompt(entries, timezone)}`
+            : formatMemoryReviewBatchPrompt(entries, timezone),
           scope: row.scope,
           sourceCount: entries.length, sourceEntryIds: sources.rows.map((source) => source.id),
           status: "pending", telegramChatId: row.telegram_chat_id,

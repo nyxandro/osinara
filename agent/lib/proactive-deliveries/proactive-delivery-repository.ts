@@ -156,7 +156,8 @@ export const proactiveDeliveryRepository = {
   },
 
   async listPendingContext(
-    input: ProactiveDeliveryAuthorization & { applicationSessionId: string; now: Date },
+    /** `timezone` is the chat's (`chatTimezone`); null while it is unknown. */
+    input: ProactiveDeliveryAuthorization & { applicationSessionId: string; now: Date; timezone: string | null },
   ): Promise<{ context: string; cursor: string } | null> {
     requireAuthorization(input);
     if (!(input.now instanceof Date) || Number.isNaN(input.now.getTime())) {
@@ -215,6 +216,7 @@ export const proactiveDeliveryRepository = {
     if (records.length === 0) return null;
     const context = formatProactiveDeliveryContext(
       records,
+      input.timezone,
       PROACTIVE_DELIVERY_CONTEXT_MAX_CHARACTERS,
     );
     if (!context) return null;

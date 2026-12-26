@@ -22,6 +22,7 @@ import type { JournalDatabase } from "../../runtime/turn/journal-repository.js";
 import { conversationRepository } from "../conversation-repository.js";
 import { database } from "../database.js";
 import { sessionRepository } from "../sessions/session-repository.js";
+import { chatTimezoneOf } from "../chat-clock/chat-timezone.js";
 import { selectTelegramGroupJournalContext } from "../telegram-group-journal-context.js";
 import { telegramGroupJournalRepository } from "../telegram-group-journal-repository.js";
 import { telegramRepository } from "../telegram-repository.js";
@@ -103,7 +104,7 @@ export function createPrivateQuestionIngress(runtime: {
       });
     },
     store: privateQuestionStore,
-    async timeline(groupId, threadId) {
+    async timeline(groupId, threadId, timezone) {
       const entries = await telegramGroupJournalRepository.listRecent({
         anchorEntryId: null,
         beforeSequence: null,
@@ -112,9 +113,10 @@ export function createPrivateQuestionIngress(runtime: {
         messageThreadId: threadId === null ? null : String(threadId),
       });
       return selectTelegramGroupJournalContext(
-        entries, PRIVATE_QUESTION_TIMELINE_LIMITS.characters, null, null, PRIVATE_QUESTION_TIMELINE_LIMITS.messages,
+        entries, timezone, PRIVATE_QUESTION_TIMELINE_LIMITS.characters, null, null, PRIVATE_QUESTION_TIMELINE_LIMITS.messages,
       ).context;
     },
+    timezoneOf: chatTimezoneOf,
   });
 
   return {

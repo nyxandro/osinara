@@ -134,7 +134,7 @@ describe("conversationWakeupMessage", () => {
     expect(message).not.toContain("Проверь статус заказа 6426132");
     expect(message).not.toContain("Скажи, когда привезут кофе");
     expect(message).toContain("scheduled_for_local: 2026-09-25 12:59:00 Europe/Moscow");
-    expect(context.join("\n")).toContain("captured_at_utc: 2026-09-25T10:00:00.000Z");
+    expect(context.join("\n")).toContain("now: 2026-09-25T13:00:00+03:00");
     // Silence is offered in the wake-up itself, never in the rules every mode reads.
     expect(message).toContain(EMPTY_DELIVERY_MARKER);
     expect(message).toContain("pause");

@@ -14,7 +14,7 @@
  *   makes that seconds of the whole assistant's database.
  * - A message nobody answered is counted in its day and is no discussion: a summary still has to
  *   read the messages themselves for what was only said.
- * - Days are UTC, like every date the model sees in the timeline.
+ * - Days are the chat's, like every date the model sees in the timeline.
  */
 import { database } from "../database.js";
 import type { TelegramGroupJournalEntry } from "../telegram-group-journal-context.js";
@@ -37,6 +37,8 @@ export async function listGroupHistoryTopics(input: {
   readonly from: Date;
   readonly groupId: string;
   readonly limit: number;
+  /** The chat's clock (`chatTimezone`); null while it is unknown, and the days are UTC then. */
+  readonly timezone: string | null;
   readonly to: Date;
 }): Promise<GroupHistoryTopics> {
   const period = [input.groupId, input.from, input.to];
@@ -46,11 +48,11 @@ export async function listGroupHistoryTopics(input: {
     // PostgreSQL takes the recursion for a huge query and compiles it, which costs more than running it.
     await client.query("SET LOCAL jit = off");
     const days = await client.query<{ date: string; messages: string }>(
-      `SELECT to_char(sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS date, count(*)::text AS messages
+      `SELECT to_char(sent_at AT TIME ZONE $4, 'YYYY-MM-DD') AS date, count(*)::text AS messages
          FROM telegram_group_messages
         WHERE group_id = $1 AND sent_at >= $2 AND sent_at <= $3
         GROUP BY 1 ORDER BY 1`,
-      period,
+      [...period, input.timezone ?? "UTC"],
     );
     const topics = await client.query<TimelineRow & { last_at: Date; messages: string; participants: string }>(
       `WITH RECURSIVE period AS MATERIALIZED (

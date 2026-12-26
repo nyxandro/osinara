@@ -42,6 +42,7 @@ function harness(overrides: Partial<PrivateQuestionTurnDependencies> = {}) {
       recentExchanges: recent,
     },
     timeline: async () => "<untrusted_telegram_group_timeline>\n#1 [Павел] сроки сдвигаем\n</untrusted_telegram_group_timeline>",
+    timezoneOf: async () => "Europe/Moscow",
     ...overrides,
   };
   return { changes, dependencies, recent, run: createPrivateQuestionTurns(dependencies), started };

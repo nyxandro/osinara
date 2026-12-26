@@ -17,6 +17,7 @@ import {
   type ToolDefinition,
   type ToolModelOutput,
 } from "../../runtime/tool.js";
+import { projectToolOutput } from "../tool-output-projection.js";
 
 type AnyToolDefinition = ToolDefinition<any, any>;
 
@@ -44,14 +45,6 @@ function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
   return typeof value === "object" && value !== null && Symbol.asyncIterator in value;
 }
 
-// Mirrors the runtime (`runtime/turn/tool-calls.ts`) for a tool without its own projection: text
-// stays text, everything else is JSON.
-function defaultModelOutput(output: unknown): ToolModelOutput {
-  return typeof output === "string"
-    ? { type: "text", value: output }
-    : { type: "json", value: output ?? null };
-}
-
 function appendBlock(output: ToolModelOutput, block: string): ToolModelOutput {
   if (output.type === "content") {
     return { type: "content", value: [...output.value, { text: block, type: "text" }] };
@@ -64,8 +57,6 @@ export function withTurnInterjection(
   definition: AnyToolDefinition,
   interjection: TurnInterjection,
 ): AnyToolDefinition {
-  const project = async (output: unknown): Promise<ToolModelOutput> =>
-    definition.toModelOutput ? await definition.toModelOutput(output) : defaultModelOutput(output);
   return defineTool({
     ...definition,
     async execute(input: unknown, ctx: ToolContext) {
@@ -95,8 +86,8 @@ export function withTurnInterjection(
       return block === null ? result : { [OUTPUT_KEY]: block, result } satisfies InterjectedOutput;
     },
     async toModelOutput(output: unknown) {
-      if (!isInterjectedOutput(output)) return await project(output);
-      return appendBlock(await project(output.result), output[OUTPUT_KEY]);
+      if (!isInterjectedOutput(output)) return await projectToolOutput(definition, output);
+      return appendBlock(await projectToolOutput(definition, output.result), output[OUTPUT_KEY]);
     },
   } as AnyToolDefinition) as AnyToolDefinition;
 }

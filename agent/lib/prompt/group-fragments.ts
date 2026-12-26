@@ -44,7 +44,7 @@ History filters are combined with AND when used together. \`query\` finds messag
 
 \`threadOf\` returns a whole discussion by the number of any of its messages, and \`threadRoot\` is the message it began with. Use it when people ask what an argument was about, how it started or how it ended, and when the timeline shows a \`reply:#N\` that is not in it and you need what came before. For what a day, a week or a month was about, start with \`"view":"topics"\` and the period: it gives the biggest discussions and the number of messages per day; then read the ones worth telling through \`threadOf\`. Messages nobody answered are only counted there, so for a short period look through the messages too.
 
-Examples: the last three: \`{"limit":3}\`; literal text: \`{"query":"кондиционер","limit":20}\`; a participant: \`{"participant":"nyxandro","limit":20}\`; an exact range: \`{"sequenceFrom":"310","sequenceTo":"315"}\`; time: \`{"from":"2026-07-31T16:00:00Z","to":"2026-07-31T18:00:00Z"}\`; how many: \`{"query":"кондиционер","limit":1}\`; a discussion: \`{"threadOf":"315","limit":100}\`; a week: \`{"view":"topics","from":"2026-07-24T00:00:00Z","to":"2026-07-31T00:00:00Z"}\`.
+Examples: the last three: \`{"limit":3}\`; literal text: \`{"query":"кондиционер","limit":20}\`; a participant: \`{"participant":"nyxandro","limit":20}\`; an exact range: \`{"sequenceFrom":"310","sequenceTo":"315"}\`; time: \`{"from":"2026-07-31T19:00:00+03:00","to":"2026-07-31T21:00:00+03:00"}\`; how many: \`{"query":"кондиционер","limit":1}\`; a discussion: \`{"threadOf":"315","limit":100}\`; a week: \`{"view":"topics","from":"2026-07-24T00:00:00+03:00","to":"2026-07-31T00:00:00+03:00"}\`.
 `.trim();
 
 export const GROUP_ADDRESSING = `

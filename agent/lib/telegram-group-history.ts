@@ -9,6 +9,7 @@
 import type { ToolContext } from "../runtime/tool.js";
 
 import { AppError } from "./app-error.js";
+import { chatTimezone } from "./chat-clock/chat-timezone.js";
 import type { TelegramGroupHistorySearchInput } from "./group-history-search/group-history-search.js";
 import { GROUP_HISTORY_TOPICS_MAX_DAYS, listGroupHistoryTopics } from "./group-history-search/group-history-topics.js";
 import type { TelegramGroupJournalEntry } from "./telegram-group-journal-context.js";
@@ -103,7 +104,9 @@ function excerpt(text: string | null): string | null {
   return characters.length <= TOPIC_EXCERPT_CHARACTERS ? text : `${characters.slice(0, TOPIC_EXCERPT_CHARACTERS).join("")}…`;
 }
 
-async function groupHistoryTopics(groupId: string, input: GroupHistoryToolInput, readTopics: typeof listGroupHistoryTopics) {
+async function groupHistoryTopics(
+  groupId: string, input: GroupHistoryToolInput, readTopics: typeof listGroupHistoryTopics, timezone: string | null,
+) {
   const from = optionalDate(input.from);
   const to = optionalDate(input.to);
   const extra = Object.keys(input).filter((field) => !TOPICS_FIELDS.has(field));
@@ -114,9 +117,10 @@ async function groupHistoryTopics(groupId: string, input: GroupHistoryToolInput,
       `${extra.length === 0 ? "" : `, и без полей ${extra.join(", ")}`}`,
     );
   }
-  const { days, messages, topics } = await readTopics({ from, groupId, limit: input.limit ?? DEFAULT_TOPIC_LIMIT, to });
+  const { days, messages, topics } = await readTopics({ from, groupId, limit: input.limit ?? DEFAULT_TOPIC_LIMIT, timezone, to });
   return {
     days,
+    daysTimezone: timezone ?? "UTC",
     messages,
     topics: topics.map(({ lastAt, messages: size, participants, start }) => ({
       lastAt, messages: size, participants, start: { ...modelEntry(start), content: excerpt(start.contentText) },
@@ -131,7 +135,9 @@ export async function searchTelegramGroupHistory(
   readTopics: typeof listGroupHistoryTopics = listGroupHistoryTopics,
 ) {
   const authorization = requireTelegramGroupHistoryAuthorization(ctx);
-  if (input.view === "topics") return await groupHistoryTopics(authorization.groupId, input, readTopics);
+  if (input.view === "topics") {
+    return await groupHistoryTopics(authorization.groupId, input, readTopics, await chatTimezone(ctx.session.auth));
+  }
   const query: TelegramGroupHistorySearchInput = {
     allTopics: true,
     anchorEntryId: null,

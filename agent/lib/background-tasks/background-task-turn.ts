@@ -23,6 +23,7 @@ import { runTurn, type TurnOutcome, type TurnRuntime } from "../../runtime/turn/
 import { storedTurnOutcome } from "../../runtime/turn/turn-observation.js";
 import { startTurnWithClient } from "../../runtime/turn/turn-start.js";
 import { formatCurrentTimeContext } from "../current-time.js";
+import { currentTimeRepository } from "../current-time-repository.js";
 import { escapeUntrustedContextJson } from "../untrusted-context-json.js";
 import { backgroundTaskAuth, type BackgroundTaskAccess } from "./background-task-access.js";
 import {
@@ -121,6 +122,7 @@ export async function createBackgroundTaskTurn(
 ): Promise<{ readonly turnId: string }> {
   const { now, purpose, task } = input;
   const token = backgroundTaskToken(task.id);
+  const timezone = await currentTimeRepository.findUserTimezone(task.authorUserId, task.familyId);
   return await inJournalTransaction(database, async (client) => {
     const applicationSessionId = await ensureApplicationSession(client, task, now);
     const auth = backgroundTaskAuth({ access: input.access, applicationSessionId, now, summary: purpose.kind === "summary", task });
@@ -134,7 +136,7 @@ export async function createBackgroundTaskTurn(
     const turn = await startTurnWithClient(client, {
       auth: { current: auth, initiator: await loadInitiatorAuth(client, sessionId) },
       channel: { continuationToken: token, kind: BACKGROUND_TASK_CHANNEL_KIND },
-      input: { context: [formatCurrentTimeContext(now)], message },
+      input: { context: [formatCurrentTimeContext(now, timezone)], message },
       kind: "background",
       parent: null,
       sessionId,

@@ -14,7 +14,7 @@
  * - Group name mentions start a turn and project the verified dynamic skill allowlist.
  * - Foreign replies to pending HITL prompts stop before turn dispatch.
  * - Forum replies inherit routing from the referenced bot message, not a newly assigned thread.
- * - Each accepted turn receives one trusted UTC clock snapshot shared by repository reads.
+ * - Each accepted turn receives one trusted clock snapshot, on the chat's clock, shared by repository reads.
  */
 import type { TelegramMessage } from "../runtime/telegram/inbound.js";
 import { describe, expect, it, vi } from "vitest";
@@ -28,7 +28,7 @@ import {
 } from "./telegram-on-message.test-fixtures.js";
 import { createTelegramMessageHandler } from "./telegram-on-message.js";
 describe("createTelegramMessageHandler", () => {
-  it("adds one trusted UTC snapshot and reuses it across turn preparation", async () => {
+  it("adds one trusted snapshot of the clock and reuses it across turn preparation", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-07-30T15:24:18.000Z"));
     const repository = repositories();
@@ -43,7 +43,9 @@ describe("createTelegramMessageHandler", () => {
 
       expect(result?.context).toContain([
         "<current_time>",
-        "captured_at_utc: 2026-07-30T15:24:18.000Z",
+        "now: 2026-07-30T18:24:18+03:00",
+        "weekday: Thursday",
+        "timezone: Europe/Moscow",
         "precision: turn_start",
         "</current_time>",
       ].join("\n"));
@@ -82,7 +84,9 @@ describe("createTelegramMessageHandler", () => {
       ownerUserId: "user-1",
       scope: "personal",
       telegramChatId: "telegram-101",
+      timezone: "Europe/Moscow",
     });
+    expect(repository.chatClock.timezoneOf).toHaveBeenCalledWith({ familyId: "family-1", groupType: null, userId: "user-1" });
     expect(result?.context).toContain(
       "<recent_proactive_deliveries>digest</recent_proactive_deliveries>",
     );

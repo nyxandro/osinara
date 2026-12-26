@@ -90,7 +90,6 @@ function scheduledRunPrompt(job: ClaimedAgentSchedule): string {
     `schedule_id: ${job.id}`,
     `run_id: ${job.runId}`,
     `title: ${job.title}`,
-    `scheduled_for: ${job.nextRunAt}`,
     `scheduled_for_local: ${localScheduledTime(job.nextRunAt, job.timezone)}`,
     `timezone: ${job.timezone}`,
     ...historyWindowLines(job),

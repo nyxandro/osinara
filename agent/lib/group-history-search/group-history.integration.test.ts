@@ -117,7 +117,7 @@ describeWithDatabase("group history beyond one page", () => {
     await say(group, { at: "2026-12-21T11:00:00Z", replyTo: old.messageId, text: "давайте" });
     await say(group, { at: "2026-12-30T10:00:00Z", replyTo: big.messageId, text: "после периода" });
 
-    const period = { from: new Date("2026-12-20T00:00:00Z"), groupId: group, to: new Date("2026-12-22T00:00:00Z") };
+    const period = { from: new Date("2026-12-20T00:00:00Z"), groupId: group, timezone: null, to: new Date("2026-12-22T00:00:00Z") };
     const result = await listGroupHistoryTopics({ ...period, limit: 10 });
 
     expect(result.days).toEqual([{ date: "2026-12-20", messages: 3 }, { date: "2026-12-21", messages: 3 }]);
@@ -128,6 +128,10 @@ describeWithDatabase("group history beyond one page", () => {
       { messages: 2, number: old.number, participants: 2, text: "старая тема" },
       { messages: 3, number: big.number, participants: 2, text: "фабрики или bb" },
     ]);
+    // On the clock of Moscow a message of 21:30 UTC belongs to the next day.
+    await say(group, { at: "2026-12-20T21:30:00Z", text: "за полночь" });
+    expect((await listGroupHistoryTopics({ ...period, limit: 1, timezone: "Europe/Moscow" })).days)
+      .toEqual([{ date: "2026-12-20", messages: 3 }, { date: "2026-12-21", messages: 4 }]);
     expect((await listGroupHistoryTopics({ ...period, limit: 1 })).topics.map((topic) => topic.start.sequenceId)).toEqual([big.number]);
   });
 

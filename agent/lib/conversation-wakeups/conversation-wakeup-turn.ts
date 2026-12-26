@@ -122,7 +122,7 @@ function monitorCheckBlock(check: PreparedMonitorCheck, timezone: string): strin
 
 export function conversationWakeupMessage(wakeup: PreparedConversationWakeup, now: Date): { context: string[]; message: string } {
   return {
-    context: [formatCurrentTimeContext(now)],
+    context: [formatCurrentTimeContext(now, wakeup.timezone)],
     message: [
       "<conversation_wakeup>",
       "This is your own scheduled wake-up in this conversation, not a message from a person. Its task's card — the person's assignment with their limits and your own state of the task — is in the `<long_task_cards>` block of this turn under this schedule_id. The long-task rules are in the `schedules` skill.",

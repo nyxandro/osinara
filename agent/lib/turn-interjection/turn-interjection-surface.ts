@@ -12,6 +12,7 @@
 import type { ToolDefinition } from "../../runtime/tool.js";
 import { bash, glob, grep, readFile, writeFile } from "../../runtime/tools/defaults.js";
 
+import { chatTimezone } from "../chat-clock/chat-timezone.js";
 import { transcribeTelegramVoice } from "../groq-voice-transcription.js";
 import { createTelegramVoiceAuthorizer } from "../telegram-voice-authorization.js";
 import { telegramRepository } from "../telegram-repository.js";
@@ -35,6 +36,7 @@ const turnInterjection = createTurnInterjectionCollector({
   authorizeVoice: createTelegramVoiceAuthorizer(telegramRepository),
   botUsername: process.env.TELEGRAM_BOT_USERNAME,
   repository: turnInterjectionRepository,
+  timezone: async (ctx) => await chatTimezone(ctx.session.auth),
   transcribeVoice: transcribeTelegramVoice,
 });
 

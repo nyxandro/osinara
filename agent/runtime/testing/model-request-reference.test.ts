@@ -63,6 +63,9 @@ describe("golden model request normalization", () => {
     const [normalized] = normalizeReferenceCalls([call({ text: timeline })]);
 
     expect(normalized!.request).toEqual({ text: "<group_timeline>\n-- <timeline-day-1> UTC --\n#5 [user] \"Owner\" <timeline-clock-1> \"привет\"\n#6 [telegram:bot] \"Peer \\\"bot\\\"\" reply:#5 <timeline-clock-2> \"ok\"\nМосква это UTC+03:00, напоминание в 09:00" });
+
+    const [local] = normalizeReferenceCalls([call({ text: "-- 2026-10-02 Friday, Europe/Moscow --\n#5 [user] \"Owner\" 07:22 \"привет\"" })]);
+    expect(local!.request).toEqual({ text: "-- <timeline-day-1>, Europe/Moscow --\n#5 [user] \"Owner\" <timeline-clock-1> \"привет\"" });
   });
 
   it("leaves stable content untouched", () => {
