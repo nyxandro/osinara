@@ -5,8 +5,9 @@
  * - `answerWorkspaceAuthorization`: workspace rights from the verified session, or null where the
  *   chat has no workspace at all.
  * - `checkTelegramAnswer`: the runtime's pre-delivery check of a final answer: its Telegram tags,
- *   its buttons, its files and, in a group, the messages it links to or answers (#640, #652) and foreign letters in its Russian text, named together: a
- *   corrected answer goes back once more only over foreign letters left inside a Russian word.
+ *   its buttons, its files and, in a group, the messages it links to or answers (#640, #652) and
+ *   foreign letters in its Russian text, named together: a corrected answer goes back once more only
+ *   over foreign letters left inside a Russian word.
  * - `prepareTelegramAnswerFiles`: the answer laid out for delivery, files that cannot go logged.
  *
  * Key construct:
