@@ -3,14 +3,14 @@
  *
  * Constructs covered:
  * - End-to-end token round trip through a proxy that forwards to the loopback edge port.
- * - Gateway errors accepted as "upstream not created yet".
- * - Anything else answering for the hostname fails closed before migration.
+ * - Gateway errors accepted as "upstream not created yet", and told apart from a full proof.
+ * - Anything else answering for the hostname fails with ready proxy settings, and can be repeated.
  */
 import { createServer } from "node:net";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { probeExternalProxy } from "./external-proxy-probe.js";
+import { externalProxySnippets, probeExternalProxy } from "./external-proxy-probe.js";
 
 async function freeLoopbackPort(): Promise<number> {
   return await new Promise((resolve, reject) => {
@@ -37,14 +37,14 @@ describe("probeExternalProxy", () => {
   it("passes when the proxy forwards the hostname to the edge port end to end", async () => {
     const port = await freeLoopbackPort();
     await expect(probeExternalProxy({ fetch: forwardingFetch(port), hostname: "bot.example.com", listenPort: port }))
-      .resolves.toBeUndefined();
+      .resolves.toBe("forwarding");
   });
 
   it.each([502, 503, 504])("accepts gateway status %i from a proxy whose upstream does not exist yet", async (status) => {
     const port = await freeLoopbackPort();
     const proxy = vi.fn(async () => new Response("bad gateway", { status }));
     await expect(probeExternalProxy({ fetch: proxy as unknown as typeof fetch, hostname: "bot.example.com", listenPort: port }))
-      .resolves.toBeUndefined();
+      .resolves.toBe("upstream-missing");
     expect(proxy).toHaveBeenCalledWith("https://bot.example.com/v1/health", expect.objectContaining({ redirect: "manual" }));
   });
 
@@ -64,8 +64,36 @@ describe("probeExternalProxy", () => {
     const proxy = vi.fn(async () => { throw new TypeError("fetch failed"); });
     await expect(probeExternalProxy({ fetch: proxy as unknown as typeof fetch, hostname: "bot.example.com", listenPort: port }))
       .rejects.toMatchObject({ code: "OSINARA_INSTALL_EXTERNAL_PROXY_UNREACHABLE" });
-    // The port must be free again for the real edge container.
+    // The port must be free again for the next check and for the real edge container.
     await expect(probeExternalProxy({ fetch: forwardingFetch(port), hostname: "bot.example.com", listenPort: port }))
-      .resolves.toBeUndefined();
+      .resolves.toBe("forwarding");
+  });
+
+  it("gives settings with the person's own name and port, whatever the failure", async () => {
+    const port = await freeLoopbackPort();
+    const certificateError = Object.assign(new Error("self-signed"), { code: "DEPTH_ZERO_SELF_SIGNED_CERT" });
+    for (const proxy of [
+      vi.fn(async () => { throw new TypeError("fetch failed", { cause: certificateError }); }),
+      vi.fn(async () => new Response("welcome", { status: 200 })),
+    ]) {
+      const failure: unknown = await probeExternalProxy({
+        fetch: proxy as unknown as typeof fetch, hostname: "bot.example.com", listenPort: port,
+      }).catch((error: unknown) => error);
+      expect(failure).toMatchObject({ hint: expect.stringContaining(externalProxySnippets("bot.example.com", port)) });
+    }
+    expect(externalProxySnippets("bot.example.com", port)).toContain(`proxy_pass http://127.0.0.1:${port};`);
+    expect(externalProxySnippets("bot.example.com", port)).toContain(`reverse_proxy 127.0.0.1:${port}`);
+  });
+
+  it("names the busy port instead of the proxy", async () => {
+    const port = await freeLoopbackPort();
+    const occupant = createServer();
+    await new Promise<void>((resolve) => occupant.listen({ host: "127.0.0.1", port }, resolve));
+    try {
+      await expect(probeExternalProxy({ fetch: forwardingFetch(port), hostname: "bot.example.com", listenPort: port }))
+        .rejects.toMatchObject({ code: "OSINARA_INSTALL_PORT_UNAVAILABLE" });
+    } finally {
+      await new Promise((resolve) => occupant.close(resolve));
+    }
   });
 });

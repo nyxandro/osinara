@@ -22,6 +22,7 @@ const WIDGET_UPDATES = ["widget_query"] as const;
 
 interface WebhookInfo {
   readonly allowed_updates?: readonly string[];
+  readonly has_custom_certificate: boolean;
   readonly last_error_message?: string;
   readonly pending_update_count?: number;
   readonly url?: string;
@@ -61,6 +62,9 @@ async function main(): Promise<void> {
     await call(TELEGRAM_WIDGET_API_BASE_URL, token, "deleteWebhook", { drop_pending_updates: true });
   } else {
     if (!regularBefore.url) throw new Error("AGENT_WIDGET_SUBSCRIPTION_NO_WEBHOOK: the regular webhook is not set, so there is no address to share");
+    if (regularBefore.has_custom_certificate) {
+      throw new Error("AGENT_WIDGET_SUBSCRIPTION_CUSTOM_CERTIFICATE: the webhook uses an uploaded certificate, which the beta server does not have, so presses would not arrive; nothing was changed");
+    }
     await call(TELEGRAM_WIDGET_API_BASE_URL, token, "setWebhook", {
       allowed_updates: WIDGET_UPDATES,
       drop_pending_updates: true,

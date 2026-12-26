@@ -143,6 +143,14 @@ describe("parseModelProviderConfig", () => {
 
     expect(parseModelProviderConfig(openAi)).toEqual(openAi);
     expect(parseModelProviderConfig(anthropic)).toEqual(anthropic);
+    // Go changes its models every few weeks: a new one is allowed, and a retired one never stops a server.
+    for (const id of ["model-released-tomorrow", "deepseek-v4-flash", "minimax-m3"]) {
+      for (const config of [openAi, anthropic]) {
+        const primary = { ...config.agent.models.primary, id };
+        const changed = { ...config, agent: { ...config.agent, models: { ...config.agent.models, primary } } };
+        expect(parseModelProviderConfig(changed)).toEqual(changed);
+      }
+    }
     expect(() => parseModelProviderConfig({
       ...openAi,
       agent: {

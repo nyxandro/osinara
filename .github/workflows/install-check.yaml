@@ -1,0 +1,67 @@
+name: Install check
+
+# The whole installation on a fresh server, as a person does it. Every other test passed for four months
+# while no released installer could finish: only a real run shows that (#647).
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - .github/workflows/install-check.yaml
+      - agent/lib/provider-catalog/**
+      - compose.production.yaml
+      - infra/traefik/**
+      - scripts/provider-installer/**
+      - tests/install-check/**
+  schedule:
+    # Docker's repositories, registries and the lists of models change without a release of ours.
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  catalogs:
+    name: Live model lists
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - name: Read the lists with the installer's own code
+        env:
+          RUN_LIVE_CATALOGS: "true"
+        run: |
+          npm ci --ignore-scripts
+          npx vitest run tests/install-check/live-catalogs.test.ts
+
+  install:
+    name: Fresh server
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - name: Prepare a fresh server and the world around it
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq python3-pexpect
+          npm ci --ignore-scripts
+          bash tests/install-check/prepare.sh "$RUNNER_TEMP/install-check"
+      - name: Install like a person
+        run: python3 tests/install-check/person.py "$RUNNER_TEMP/install-check"
+      - name: Show the screens and the log of a failed installation
+        if: failure()
+        run: |
+          tail -c 6000 "$RUNNER_TEMP"/install-check/*.screen || true
+          docker exec check-server tail -n 40 /var/log/osinara-install.log || true
+          docker exec check-server docker ps --all || true

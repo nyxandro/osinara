@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { createConfiguredLanguageModel } from "./model-transport.js";
+import { conversationOptions } from "./opencode-session.js";
 import { formatTurnMemoryContext } from "./prompt/turn-memory-context.js";
 
 const SIGNATURE = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
@@ -196,8 +197,12 @@ describe("createConfiguredLanguageModel", () => {
 
     await model.doGenerate({
       prompt: [{ content: [{ text: "Проверка", type: "text" }], role: "user" }],
+      providerOptions: conversationOptions("session_01CACHE"),
     } as LanguageModelV4CallOptions);
 
+    // Go refuses a request without the conversation header before it checks the key (#647).
+    expect(request?.headers.get("x-opencode-session")).toBe("ses_session_01CACHE");
+    expect(JSON.stringify(request?.body)).not.toContain("session_01CACHE");
     expect(request).toMatchObject({
       body: {
         max_tokens: 128_000,

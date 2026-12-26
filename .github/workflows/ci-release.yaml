@@ -346,10 +346,18 @@ jobs:
             --build-arg "INSTALLATION_RELEASE_VERSION=${RELEASE_VERSION}" \
             --output "type=local,dest=${ARTIFACT_DIR}" .
           install -m 0755 "${ARTIFACT_DIR}/osinara-linux-x64" osinara-linux-x64
-          install -m 0755 scripts/provider-installer/bootstrap.sh install.sh
           sha256sum osinara-linux-x64 > osinara-linux-x64.sha256
           sha256sum --check osinara-linux-x64.sha256
           PATH="$EMPTY_PATH" ./osinara-linux-x64 --help | grep --fixed-strings "osinara install"
+          CLI_SHA256="$(cut -d ' ' -f1 osinara-linux-x64.sha256)"
+          bash scripts/provider-installer/build-bootstrap.sh \
+            "${GITHUB_WORKSPACE}/install.sh" "$RELEASE_VERSION" "$CLI_SHA256"
+          # What a server will compare the program with must be the published checksum itself.
+          EMBEDDED_SHA256="$(sed -n "s/^PROGRAM_SHA256='\(.*\)'\$/\1/p" install.sh)"
+          if [[ "$EMBEDDED_SHA256" != "$CLI_SHA256" ]]; then
+            printf '%s\n' "RELEASE_BOOTSTRAP_DIGEST_MISMATCH: install.sh does not carry the published CLI checksum" >&2
+            exit 1
+          fi
 
       - name: Attest standalone installer CLI
         uses: actions/attest@a1948c3f048ba23858d222213b7c278aabede763

@@ -43,12 +43,15 @@ OIDC, and attestation writes only to the release job. This follows GitHub's curr
 and [container attestations](https://docs.github.com/en/actions/how-tos/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds).
 
 The standalone CLI, installation bundle, `install.sh`, and CLI checksum sidecar are each attested
-with `subject-path`. Verify downloaded bootstrap assets before use:
+with `subject-path`. `install.sh` is rendered from `scripts/provider-installer/bootstrap.sh` by
+`build-bootstrap.sh` after the CLI is built: it carries the release version and the CLI's SHA-256, and
+the CLI carries the SHA-256 of the installation bundle. Verifying the script therefore covers everything
+it downloads:
 
 ```bash
+curl -fsSLO https://github.com/nyxandro/osinara/releases/latest/download/install.sh
 gh attestation verify install.sh -R nyxandro/osinara
-gh attestation verify osinara-linux-x64.sha256 -R nyxandro/osinara
-sha256sum --check osinara-linux-x64.sha256
+bash install.sh
 ```
 
 The server does not clone the repository and never builds an image. The root-owned systemd timer
@@ -112,14 +115,29 @@ embedding, workers, or sandbox egress services.
 ## TLS proxy
 
 Since v0.24.0 the only TLS proxy shipped by Osinara is Traefik, defined once in `infra/traefik/`
-(`compose.yaml` and `dynamic/osinara.yaml`). The installer asks how HTTPS is published and records the
-answer in `/opt/osinara/tls/.env` as `OSINARA_TLS_MODE`; `osinara status`, `doctor`, `logs`, and
-`restart` read that line and refuse a file without it.
+(`compose.yaml` and `dynamic/osinara.yaml`). How HTTPS is published follows from the server: with ports
+80 and 443 free the installer runs its own Traefik, with either taken it names the program that holds it
+and offers to work through the existing proxy. The mode is recorded in `/opt/osinara/tls/.env` as
+`OSINARA_TLS_MODE`; `osinara status`, `doctor`, `logs`, and `restart` read that line and refuse a file
+without it.
 
-| Mode | What the installer does | Preflight |
+| Mode | What the installer does | How it proves HTTPS |
 | --- | --- | --- |
-| `managed` | Writes `/opt/osinara/tls/compose.yaml` (Traefik 3, project `osinara-tls`) and starts it after the application. | Ports `80`, `443` and `8082` must be free. |
-| `external` | Writes no Compose file and starts no proxy. The operator's existing proxy must publish `https://HOSTNAME` itself. | Port `8082` must be free. The installer briefly answers `127.0.0.1:8082/v1/health` with a random token and requests `https://HOSTNAME/v1/health`: the token proves a host-level proxy forwards end to end; `502`/`503`/`504` is accepted from a containerized proxy whose upstream `edge` does not exist yet; any other answer (`OSINARA_INSTALL_EXTERNAL_PROXY_MISROUTED`) or no answer (`OSINARA_INSTALL_EXTERNAL_PROXY_UNREACHABLE`) fails the install before migration. |
+| `managed` | Writes `/opt/osinara/tls/compose.yaml` (Traefik 3, project `osinara-tls`) and starts it with `edge` alone, before the other images are downloaded. | A trusted certificate for the address: to issue it, Let's Encrypt connected from the internet to port 443 of this server (`tlschallenge`). |
+| `external` | Writes no Compose file and starts no proxy. The operator's existing proxy must publish `https://HOSTNAME` itself. | Briefly answers `127.0.0.1:8082/v1/health` with a random token and requests `https://HOSTNAME/v1/health`: the token proves a host-level proxy forwards end to end; `502`/`503`/`504` is accepted from a containerized proxy whose upstream `edge` does not exist yet; any other answer is `OSINARA_INSTALL_EXTERNAL_PROXY_MISROUTED`, no answer `OSINARA_INSTALL_EXTERNAL_PROXY_UNREACHABLE`. Once `edge` runs, `https://HOSTNAME/` must reach it: a gateway error stops here with the `docker network connect` command, before the big download. A proxy with its own health check on `/v1/health` answers `503` until the assistant runs; the person can say it is right and go on. Both show ready nginx and Caddy settings and can be checked again on the spot. |
+
+The address is one of three kinds:
+
+| Kind | `OSINARA_HOSTNAME` | Certificate | Limits |
+| --- | --- | --- | --- |
+| `domain` | The person's own name. Its A record must point to this server, a foreign AAAA record must go: Let's Encrypt prefers IPv6. | Let's Encrypt | None. |
+| `sslip` | `1-2-3-4.sslip.io` | Let's Encrypt | All users of sslip.io share one certificate limit, and it ran out several times in 2026. |
+| `ip` | `1.2.3.4`, `managed` mode only | Our own, 10 years, uploaded to Telegram with `setWebhook` | Google refuses a raw IP as an OAuth redirect, so Google Workspace cannot be connected; a browser shows a warning. |
+
+Without a domain the installer takes `sslip` and moves to `ip` by itself only when Let's Encrypt refuses
+for the shared limit; the step is shown and logged. Traefik asks for a certificate once and never repeats
+a refused first request, so "try again" restarts it, and the reason of a refusal is read from its log
+(`urn:ietf:params:acme:error:…`): a closed port 443, a wrong DNS record, a limit with its end.
 
 Files under `/opt/osinara/tls/` (all `root:root`):
 
@@ -128,7 +146,8 @@ Files under `/opt/osinara/tls/` (all `root:root`):
 | `.env` | `0600` | `OSINARA_HOSTNAME=…` and `OSINARA_TLS_MODE=managed` or `OSINARA_TLS_MODE=external`. |
 | `compose.yaml` | `0644` | Traefik project; present only in `managed` mode. |
 | `dynamic/` | `0750` | Traefik file-provider directory, watched for changes. |
-| `dynamic/osinara.yaml` | `0644` | Osinara router: `Host(HOSTNAME)` → `http://edge:80` with a `/v1/health` health check. The installer substitutes the real hostname, so the file needs no environment. Written in both modes; in `external` mode it is a reference for the operator's own proxy configuration. |
+| `dynamic/osinara.yaml` | `0644` | Osinara router: `Host(HOSTNAME)` → `http://edge:80` without a health check: with one server behind the proxy a single slow answer would take that server away for a whole interval, and Telegram would get `503` (#647). The installer substitutes the real hostname, so the file needs no environment. For a bare IP it names our certificate as the default one instead of the Let's Encrypt resolver. Written in both modes; in `external` mode it is a reference for the operator's own proxy configuration. |
+| `dynamic/osinara-ip-certificate.pem`, `dynamic/osinara-ip-key.pem` | `0644`, `0600` | Our certificate and its key; present only for an address of the `ip` kind. Telegram holds a copy of the certificate, so replacing it needs a new `setWebhook` with the file. |
 
 **Sharing the managed Traefik with other projects on the same host.** Add one file per project to
 `/opt/osinara/tls/dynamic/` (for example `yana.yaml`) with its own routers, services, and middlewares.
@@ -138,18 +157,13 @@ Certificates for every hostname are issued by the same `letsencrypt` resolver.
 **Publishing Osinara through an external proxy.** Configure the proxy before running the installer.
 A proxy running on the host itself (or a container with `network_mode: host`) forwards
 `https://HOSTNAME` to `http://127.0.0.1:8082`, the loopback-only edge port. A containerized proxy
-instead joins `osinara-production-edge-frontend` after the installation has created it
-(`docker network connect osinara-production-edge-frontend PROXY`) and forwards to `http://edge:80`;
-the installer waits up to fifteen minutes for public HTTPS in external mode to leave time for that
-step. `dynamic/osinara.yaml` is only a reference for that configuration, not a drop-in file: it uses
+instead joins `osinara-production-edge-frontend`, which appears with the first start of `edge`; the installer
+stops there and names the command (`docker network connect osinara-production-edge-frontend PROXY`) and forwards to `http://edge:80`.
+`dynamic/osinara.yaml` is only a reference for that configuration, not a drop-in file: it uses
 the entrypoint name `websecure`, the certificate resolver name `letsencrypt`, and the Docker DNS name
 `edge`, and `/opt/osinara/tls` is readable by root only. (The repository copy in `infra/traefik/dynamic/`
 keeps the `{{ env "OSINARA_HOSTNAME" }}` template for hosts that run Traefik with that variable.) Never bind-mount `/opt/osinara/tls/dynamic` into a foreign proxy before installation: Docker
-would create `/opt/osinara` and the installer would refuse with `OSINARA_INSTALL_EXISTING_STATE`.
-If the installation ends with `OSINARA_INSTALL_STATE_AMBIGUOUS` because public HTTPS never became
-healthy, fix the proxy, confirm `https://HOSTNAME/v1/health`, and finish the Telegram webhook
-registration manually with `setWebhook` using the secret token from `/opt/osinara/.env`; the
-installer never reruns after its migration marker.
+would create `/opt/osinara`, and the installer would stop at files it did not write.
 
 **Hosts installed before v0.24.0 (optional).** Such hosts run Traefik from a single
 `/opt/osinara/tls/traefik-dynamic.yaml` and their `tls/.env` lacks `OSINARA_TLS_MODE`. Nothing in the
@@ -215,13 +229,11 @@ Every host shares one layout, one deployment controller and one graph: each rele
 the released `compose.production.yaml`. On every update the controller checks those bytes against
 `composeSha256` in the approved manifest. Hosts differ only in how their first release was started:
 
-- **Hosts set up by `osinara install`.** The checksum-bound standalone installer runs on clean
-  GNU/Linux x86_64 hosts with glibc and systemd (`osinara-linux-x64` is a glibc Node.js SEA
-  executable, so musl-based distributions such as Alpine Linux are not supported). The installer
-  writes the files below, places the controller and its units from the release app image, starts
-  the stack, and enables the timer. The host is maintained with `osinara status`, `doctor`, `logs`,
-  `restart` and `config`; `restart` and `config` take the controller's lock and refuse to run while
-  a release is being deployed.
+- **Hosts set up by `osinara install`** (see "Installer"). It writes the files below, places the
+  controller and its units from the release app image, starts the stack, and enables the timer. The
+  host is maintained with `osinara status`, `doctor`, `logs`, `restart`, `config` and
+  `owner-bootstrap`; `restart` and `config` take the controller's lock and refuse to run while a
+  release is being deployed.
 - **The production host**, whose first release was started by hand (see "First release"); from then
   on it updates exactly like an installed host.
 
@@ -232,17 +244,91 @@ the released `compose.production.yaml`. On every update the controller checks th
 | `/opt/osinara/releases/vX.Y.Z/`              |        | One release: its Compose graph, manifest, and `release.env`.     |
 | `/opt/osinara/current`                       | link   | The running release; the controller switches it after health.   |
 | `/opt/osinara/release.env`                   | `0600` | Copy of the current release's image references.                  |
+| `/opt/osinara/.install/state.json`           | `0600` | How far `osinara install` got; no secrets. Installed hosts only. |
 | `/opt/osinara/bin/production-deploy.sh`      | `0750` | Launcher: the fixed systemd entrypoint.                          |
 | `/opt/osinara/bin/controller/vX.Y.Z/`        | `0750` | One controller version: `main.sh`, modules, the jq filter (`0640`). |
 | `/opt/osinara/bin/controller/current`        | link   | The controller version the launcher runs.                        |
 | `/etc/systemd/system/osinara-deploy.service` | `0644` | One-shot root service with the EnvironmentFile.                  |
 | `/etc/systemd/system/osinara-deploy.timer`   | `0644` | Persistent minute poll.                                          |
+| `/usr/local/bin/osinara`                     | `0755` | The CLI. Installed hosts only, like the next two.                |
+| `/usr/local/lib/osinara/cli-release`         | `0644` | `VERSION SHA256` of that CLI, see "The CLI on an installed host". |
+| `/var/log/osinara-install.log`               | `0600` | JSON lines of the installer and of failed commands, secrets redacted. |
 
 `/opt/osinara`, `/opt/osinara/bin`, the controller root, and every controller version directory must
 be `root:root 0750`. The launcher accepts only a `current` link that names a version directory and
 rejects symlinks or different metadata before it starts `main.sh`; `main.sh` checks its own modules
 the same way before sourcing them. The controller creates `/opt/osinara/releases`,
 `/opt/osinara/backups`, and the atomic `/opt/osinara/release.env`.
+
+### Installer
+
+One command installs a host and continues an interrupted installation:
+
+```bash
+curl -fsSL https://github.com/nyxandro/osinara/releases/latest/download/install.sh | bash
+```
+
+`install.sh` runs on GNU/Linux x86_64 with glibc and systemd (`osinara-linux-x64` is a glibc Node.js SEA
+executable, so musl-based distributions such as Alpine Linux are not supported). Started by a normal
+user, it calls `sudo` itself. It downloads the CLI of its own release into `/var/cache/osinara-install`
+(root) or `~/.cache/osinara-install`, continues a broken download, also one of a previous run, checks the
+SHA-256 it carries, installs the CLI by a rename and starts `osinara install` with `/dev/tty` as input,
+because under `curl | bash` standard input is the script. A CLI that is already right is not downloaded
+again, and a newer one is kept.
+
+`osinara install` checks the server before the first question and lists everything it found at once:
+rights, processor architecture, memory (4 GB recommended; two cores are comfortable, one gives a remark), disk, ports, network,
+Docker (Engine 24 and Compose 2.17 or newer; snap Docker and podman are refused by name). With consent it
+installs Docker and missing tools with apt on Ubuntu 22.04, 24.04, 26.04 and Debian 12, 13, from
+`download.docker.com` or, when that does not answer, from the Yandex mirror of the same signed packages.
+An existing Docker is never upgraded, restarted or reconfigured: other containers may live there.
+
+The state file `/opt/osinara/.install/state.json` records one of three phases, forward only:
+
+| Phase | Meaning | Repeated `osinara install` |
+| --- | --- | --- |
+| `staged` | The whole `/opt/osinara` tree appeared by one rename. The database does not exist yet. | Continues. |
+| `data-started` | Written before the first start of the application: the database may exist. | Continues with the same `.env`: `POSTGRES_PASSWORD` counts only when the database is created. |
+| `done` | Finished; the file stays for good. | Changes nothing and says that Osinara is installed. |
+
+Everything else — images, containers, the certificate, the webhook, the owner — is checked on the server
+at each run, so every step can be repeated. `/opt/osinara` without a state file is a host set up by hand: with
+an `.env`, backups or containers it is reported as installed and left alone, anything else is refused with the
+names of the files. No release before the state file could finish an installation, or even write its files (#647).
+
+"Start over" deletes an unfinished installation with its volumes only after proving that nobody uses it:
+the phase is not `done`, there are no backup sets, sandbox containers or files of others, the volumes are
+not older than the installation, and the database has no owner. When the database cannot answer, the
+deletion is allowed only if the webhook was never registered, because the first owner is created by a
+message in Telegram. Any doubt is a refusal (`OSINARA_INSTALL_REMOVAL_*`) and nothing is removed.
+
+An installation is finished when public HTTPS answers, the webhook is registered and the timer runs. The
+installer then shows the owner link and waits for the press; if Telegram cannot reach the server, it says
+why from `getWebhookInfo`.
+
+`.github/workflows/install-check.yaml` performs the whole installation on a fresh server with systemd, real
+Docker and the images of the latest release, and a fake Telegram and model provider (`tests/install-check/`):
+typing mistakes, a session lost during the download, the owner's first message, `osinara doctor`, a repeated
+command. It runs on pull requests that touch the installer and every Monday, because registries, Docker's
+repositories and the lists of models change without a release of ours.
+
+### The CLI on an installed host
+
+Releases do not carry the CLI to the host: the controller's unit sees `/usr` as read-only, and the
+approved manifest has no digest for it. Instead `status`, `doctor`, `logs`, `restart`, `config` and
+`owner-bootstrap` first compare the version built into the CLI with
+`/opt/osinara/current/osinara-deployment.json`. When the CLI is older, it downloads
+`osinara-linux-x64` and its `.sha256` from the release of exactly that version, checks it, replaces
+`/usr/local/bin/osinara` by a rename and runs the same command with the new program, once. Messages of
+this step go to stderr, so `--json` output stays clean. If GitHub cannot be reached, it warns and does the
+command with the current program; the reason is in `/var/log/osinara-install.log`.
+
+It never moves back. A CLI newer than its host appears when the install command is repeated there: that replaces
+the CLI and leaves the installation as it is.
+
+`/usr/local/lib/osinara/cli-release` lets `install.sh` learn the installed version without starting a file
+that may be damaged. The record counts only while its SHA-256 matches the program; without a valid record
+the program is replaced.
 
 ### Self-updating controller
 
@@ -737,7 +823,7 @@ the no-ambiguous-retry contract.
 The server host requires Docker Engine with Compose v2, systemd, `curl`, `jq`, `flock`, `stat`,
 `sha256sum`, `tar`, and standard GNU file utilities. Missing tools are deployment errors; the
 script does not download utilities or substitute alternate commands at runtime. `osinara install`
-checks the same list before it changes anything.
+checks the same list before the first question and, on Ubuntu and Debian, offers to install what is missing.
 
 All five GHCR packages must be publicly pullable, or Docker on the server must already be logged in
 with read-only package access. The release workflow itself never receives a custom registry secret.

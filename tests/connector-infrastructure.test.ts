@@ -31,6 +31,9 @@ import { describe, expect, it } from "vitest";
 import { CONNECTOR_DECLARATIONS } from "../agent/connectors/declarations.js";
 import type { ConnectorDeclaration } from "../agent/connectors/host/contract.js";
 import { FAILED_CONNECTORS, LOADED_CONNECTORS } from "../agent/connectors/loaded-connectors.js";
+import {
+  APPLICATION_NETWORKS, APPLICATION_VOLUMES, CERTIFICATE_VOLUME,
+} from "../scripts/provider-installer/state/docker-resources.js";
 import { FIXTURE_DECLARATION } from "../agent/connectors/test-support/fixture/connector.js";
 
 const projectRoot = new URL("../", import.meta.url);
@@ -182,9 +185,7 @@ function backupVolumes(): string[] {
 }
 
 function installerResources(): string[] {
-  const list = /const PRODUCTION_DOCKER_RESOURCES = \[\n([\s\S]*?)\n\] as const;/u
-    .exec(read("scripts/provider-installer/production-host-operations.ts"))?.[1] ?? "";
-  return [...list.matchAll(/"([^"]+)"/gu)].map((match) => unprefixed(match[1]!));
+  return [...APPLICATION_VOLUMES, ...APPLICATION_NETWORKS, CERTIFICATE_VOLUME].map(unprefixed);
 }
 
 function repositorySets(): ClosedSet[] {
@@ -195,7 +196,7 @@ function repositorySets(): ClosedSet[] {
     { elements: [...topLevelVolumes("compose.production.yaml").keys()], file: "compose.production.yaml (volumes)", kind: "volumes" },
     { elements: releaseVolumes(), file: "scripts/production-deploy/release.sh", kind: "volumes" },
     { elements: backupVolumes(), file: "scripts/production-deploy/backup.sh", kind: "volumes" },
-    { elements: installerResources(), file: "scripts/provider-installer/production-host-operations.ts", kind: "volumes" },
+    { elements: installerResources(), file: "scripts/provider-installer/state/docker-resources.ts", kind: "volumes" },
     {
       elements: [...read("infra/nginx.conf").matchAll(/^\s*location = (\S+) \{/gmu)].map((match) => match[1]!),
       file: "infra/nginx.conf",

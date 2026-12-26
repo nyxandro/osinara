@@ -3,38 +3,36 @@
  *
  * Exports:
  * - `UPDATER_HOST_COMMANDS` / `findMissingHostCommands`: host tools the controller runs.
- * - `UpdaterLayout` / `INSTALLED_UPDATER_LAYOUT`: launcher, controller versions, staging, units.
- * - `installUpdaterFromImage`: places the controller and units the release app image carries.
- * - `updaterUnitPaths` / `requireAbsentUpdaterUnits`: the two unit files a host may not already have.
- * - `enableUpdater`, `removeUpdaterUnits`, `assertUpdaterActive`: the systemd side.
+ * - `UpdaterUnit` / `findUpdaterUnits`: the systemd unit files present under the controller's names.
+ * - `ensureUpdaterFromImage`: brings the controller and units to what the release app image carries.
+ * - `enableUpdater`, `removeUpdater`, `assertUpdaterActive`: the systemd side.
  *
  * Key constructs:
  * - The release app image is the only source. Its digest is bound by the release manifest, and
  *   every later update takes its controller from the same place (`scripts/production-deploy/`).
- * - The root installer process creates every file, so they are root-owned; modes are the ones
- *   the launcher verifies before each run.
+ * - Every run repeats every step and compares content, not existence: after a kill or a power loss a
+ *   file may be missing, old or empty. What the launcher starts is switched by single renames.
+ * - Owner and modes are the ones the launcher verifies before each run.
  */
 import { constants } from "node:fs";
-import {
-  access,
-  chmod,
-  copyFile,
-  lstat,
-  mkdir,
-  readdir,
-  readFile,
-  rename,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
-import { join } from "node:path";
+import { access } from "node:fs/promises";
+import { basename, join } from "node:path";
 
+import type { HostCommandRunner } from "./contracts.js";
+import { technicalCause } from "./docker-setup/command-failure.js";
 import { InstallerError } from "./errors.js";
-import { ATTEMPT_DIR, BIN_DIR, CONTROLLER_ROOT, LAUNCHER_PATH, SYSTEMD_UNIT_DIR } from "./host-layout.js";
-import type { runHostCommand } from "./process-runner.js";
-
-type HostCommandRunner = typeof runHostCommand;
+import { BIN_DIR, CONTROLLER_ROOT, INSTALL_STATE_DIR, LAUNCHER_PATH } from "./host-layout.js";
+import {
+  ensureDirectory,
+  ensureFile,
+  ensureLink,
+  explainFailure,
+  pathOn,
+  removePath,
+  TEMPORARY_SUFFIX,
+  unlessAbsent,
+  type InstallationHost,
+} from "./state/durable-files.js";
 
 /** Everything `production-deploy` requires (`require_server_boundary`) plus bash and systemd. */
 export const UPDATER_HOST_COMMANDS = [
@@ -44,29 +42,28 @@ export const UPDATER_HOST_COMMANDS = [
 
 const DEPLOY_IMAGE_DIR = "/app/deploy";
 const CONTROLLER_FILE_PATTERN = /^[a-z0-9-]+\.sh$/u;
-const REQUIRED_CONTROLLER_FILES = ["launcher.sh", "main.sh"] as const;
-const UPDATER_UNITS = ["osinara-deploy.service", "osinara-deploy.timer"] as const;
+const LAUNCHER_FILE = "launcher.sh";
+const REQUIRED_CONTROLLER_FILES = [LAUNCHER_FILE, "main.sh"] as const;
+const UPDATER_SERVICE = "osinara-deploy.service";
 const UPDATER_TIMER = "osinara-deploy.timer";
+const UPDATER_UNITS = [UPDATER_SERVICE, UPDATER_TIMER] as const;
 const COMMAND_TIMEOUT_MS = 5 * 60 * 1_000;
+const DIRECTORY_MODE = 0o750;
+const CONTROLLER_FILE_MODE = 0o640;
+const LAUNCHER_MODE = 0o750;
+const UNIT_MODE = 0o644;
+const STAGING_MODE = 0o700;
+const STAGING_DIR = `${INSTALL_STATE_DIR}/deploy`;
 
-export interface UpdaterLayout {
-  readonly binDir: string;
-  readonly controllerRoot: string;
-  readonly launcherPath: string;
-  readonly stagingDir: string;
-  readonly systemdDir: string;
+export interface UpdaterUnit {
+  readonly path: string;
+  /** False for a file under the same name that starts something else than Osinara's update program. */
+  readonly runsOsinara: boolean;
 }
 
-export const INSTALLED_UPDATER_LAYOUT: UpdaterLayout = Object.freeze({
-  binDir: BIN_DIR,
-  controllerRoot: CONTROLLER_ROOT,
-  launcherPath: LAUNCHER_PATH,
-  stagingDir: `${ATTEMPT_DIR}/deploy`,
-  systemdDir: SYSTEMD_UNIT_DIR,
-});
-
+/** What the image carries, in memory: nothing is installed from a directory a kill could cut short. */
 interface DeployTree {
-  readonly controllerFiles: readonly string[];
+  readonly controller: ReadonlyMap<string, Buffer>;
   readonly units: ReadonlyMap<string, Buffer>;
 }
 
@@ -91,173 +88,209 @@ export async function findMissingHostCommands(
   return missing;
 }
 
-function invalidDeployTree(reason: string): InstallerError {
+function updaterUnitPaths(host: InstallationHost): string[] {
+  return UPDATER_UNITS.map((unit) => join(host.paths.systemdDir, unit));
+}
+
+export async function findUpdaterUnits(host: InstallationHost): Promise<UpdaterUnit[]> {
+  const units: UpdaterUnit[] = [];
+  for (const path of updaterUnitPaths(host)) {
+    const text = await unlessAbsent(() => host.fs.readFile(path, "utf8"));
+    if (text === null) continue;
+    const runsOsinara = text.includes(`ExecStart=${LAUNCHER_PATH}\n`) || text.includes(`Unit=${UPDATER_SERVICE}\n`);
+    units.push({ path, runsOsinara });
+  }
+  return units;
+}
+
+async function systemctl(run: HostCommandRunner, args: readonly string[]): Promise<void> {
+  await run({ args, command: "systemctl", timeoutMs: COMMAND_TIMEOUT_MS });
+}
+
+function invalidDeployTree(reason: string, cause?: unknown): InstallerError {
   return new InstallerError(
     "OSINARA_INSTALL_UPDATER_INVALID",
-    `Образ релиза содержит некорректный контроллер обновлений (${reason}). Установка остановлена до изменения сервера`,
+    `В скачанной версии Osinara испорчена программа обновлений (${reason}), поэтому она не установлена`,
+    {
+      ...(cause === undefined ? {} : { cause: technicalCause(cause) }),
+      hint: "Повторите ту же команду. Если сбой повторится, это ошибка выпуска: сообщите о ней на https://github.com/nyxandro/osinara/issues",
+    },
   );
 }
 
-async function requireEntryType(path: string, type: "directory" | "file"): Promise<void> {
-  const metadata = await lstat(path);
-  const valid = type === "directory" ? metadata.isDirectory() : metadata.isFile();
-  if (!valid || metadata.isSymbolicLink()) throw invalidDeployTree(`${path} не является обычным объектом`);
+async function requireEntryType(
+  host: InstallationHost,
+  path: string,
+  type: "directory" | "file",
+): Promise<void> {
+  const metadata = await host.fs.lstat(path);
+  if (!(type === "directory" ? metadata.isDirectory() : metadata.isFile())) {
+    throw invalidDeployTree(`${basename(path)} — не обычный файл или папка`);
+  }
 }
 
 /** The image tree is exactly `controller/` with flat modules and `systemd/` with the two units. */
-async function readDeployTree(root: string): Promise<DeployTree> {
-  const top = (await readdir(root)).sort();
+async function readDeployTree(host: InstallationHost, root: string): Promise<DeployTree> {
+  const top = (await host.fs.readdir(root)).sort();
   if (top.join(",") !== "controller,systemd") throw invalidDeployTree(`лишние записи: ${top.join(", ")}`);
-  await requireEntryType(join(root, "controller"), "directory");
-  await requireEntryType(join(root, "systemd"), "directory");
+  await requireEntryType(host, join(root, "controller"), "directory");
+  await requireEntryType(host, join(root, "systemd"), "directory");
 
-  const controllerFiles = (await readdir(join(root, "controller"))).sort();
-  for (const name of controllerFiles) {
+  const controller = new Map<string, Buffer>();
+  for (const name of (await host.fs.readdir(join(root, "controller"))).sort()) {
     if (!CONTROLLER_FILE_PATTERN.test(name)) throw invalidDeployTree(`неожиданный файл ${name}`);
-    await requireEntryType(join(root, "controller", name), "file");
+    await requireEntryType(host, join(root, "controller", name), "file");
+    controller.set(name, await host.fs.readFile(join(root, "controller", name)));
   }
   for (const name of REQUIRED_CONTROLLER_FILES) {
-    if (!controllerFiles.includes(name)) throw invalidDeployTree(`нет ${name}`);
+    if (!controller.get(name)?.length) throw invalidDeployTree(`нет ${name}`);
   }
 
-  const unitNames = (await readdir(join(root, "systemd"))).sort();
-  if (unitNames.join(",") !== [...UPDATER_UNITS].join(",")) {
-    throw invalidDeployTree(`юниты systemd: ${unitNames.join(", ")}`);
+  const unitNames = (await host.fs.readdir(join(root, "systemd"))).sort();
+  if (unitNames.join(",") !== UPDATER_UNITS.join(",")) {
+    throw invalidDeployTree(`файлы systemd: ${unitNames.join(", ")}`);
   }
   const units = new Map<string, Buffer>();
   for (const name of UPDATER_UNITS) {
-    await requireEntryType(join(root, "systemd", name), "file");
-    units.set(name, await readFile(join(root, "systemd", name)));
+    await requireEntryType(host, join(root, "systemd", name), "file");
+    units.set(name, await host.fs.readFile(join(root, "systemd", name)));
   }
-  return { controllerFiles, units };
-}
-
-function existingUnitError(path: string, cause?: unknown): InstallerError {
-  return new InstallerError(
-    "OSINARA_INSTALL_EXISTING_STATE",
-    `На сервере уже есть ${path}; установка не перезаписывает файлы systemd. Удалите его или поставьте Osinara на чистый сервер`,
-    cause === undefined ? undefined : { cause },
-  );
-}
-
-async function requireAbsent(path: string): Promise<void> {
-  try {
-    await lstat(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-    throw error;
-  }
-  throw existingUnitError(path);
-}
-
-export function updaterUnitPaths(systemdDir: string): string[] {
-  return UPDATER_UNITS.map((unit) => join(systemdDir, unit));
-}
-
-export async function requireAbsentUpdaterUnits(systemdDir: string): Promise<void> {
-  for (const path of updaterUnitPaths(systemdDir)) await requireAbsent(path);
+  return { controller, units };
 }
 
 /** The same syntax check the running controller applies to the controller of every update. */
 async function requireValidShell(
   directory: string,
-  files: readonly string[],
+  files: Iterable<string>,
   run: HostCommandRunner,
 ): Promise<void> {
   for (const name of files) {
     try {
       await run({ args: ["-n", join(directory, name)], command: "bash", timeoutMs: COMMAND_TIMEOUT_MS });
     } catch (error) {
-      throw new InstallerError(
-        "OSINARA_INSTALL_UPDATER_INVALID",
-        `Образ релиза содержит некорректный контроллер обновлений (${name} не проходит проверку bash). Установка остановлена до изменения сервера`,
-        { cause: error },
-      );
+      throw invalidDeployTree(`ошибка в файле ${name}`, error);
     }
   }
 }
 
-async function createRootDirectory(path: string): Promise<void> {
-  await mkdir(path, { mode: 0o750 });
-  // mkdir applies the process umask; the launcher verifies the exact mode.
-  await chmod(path, 0o750);
-}
-
-/** Writes both units or none: a partial pair is removed before the error reaches the caller. */
-async function writeUpdaterUnits(
-  units: ReadonlyMap<string, Buffer>,
-  systemdDir: string,
+async function takeDeployTree(
+  host: InstallationHost,
   run: HostCommandRunner,
-): Promise<string[]> {
-  const written: string[] = [];
-  try {
-    for (const [name, bytes] of units) {
-      const path = join(systemdDir, name);
-      try {
-        await writeFile(path, bytes, { flag: "wx", mode: 0o644 });
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EEXIST") throw existingUnitError(path, error);
-        throw error;
-      }
-      written.push(path);
-      await chmod(path, 0o644);
-    }
-    await run({ args: ["daemon-reload"], command: "systemctl", timeoutMs: COMMAND_TIMEOUT_MS });
-    return written;
-  } catch (error) {
-    await Promise.all(written.map((path) => rm(path, { force: true })));
-    throw error;
-  }
-}
-
-/** Returns the unit files it created; everything else lives under the installer-owned base. */
-export async function installUpdaterFromImage(input: {
-  readonly appImage: string;
-  readonly layout: UpdaterLayout;
-  readonly releaseVersion: string;
-  readonly run: HostCommandRunner;
-}): Promise<string[]> {
-  const { layout, run } = input;
-  await requireAbsentUpdaterUnits(layout.systemdDir);
+  appImage: string,
+): Promise<DeployTree> {
   const archive = await run({
     args: [
-      "run", "--rm", "--network", "none", "--entrypoint", "/bin/tar", input.appImage,
+      "run", "--rm", "--network", "none", "--entrypoint", "/bin/tar", appImage,
       "-c", "-C", DEPLOY_IMAGE_DIR, ".",
     ],
     command: "docker",
     timeoutMs: COMMAND_TIMEOUT_MS,
   });
-  await mkdir(layout.stagingDir, { mode: 0o700 });
+  const stagingDir = pathOn(host, STAGING_DIR);
+  await removePath(host, stagingDir);
+  await ensureDirectory(host, stagingDir, STAGING_MODE);
   await run({
-    args: ["-x", "--no-same-owner", "--no-same-permissions", "-C", layout.stagingDir],
+    args: ["-x", "--no-same-owner", "--no-same-permissions", "-C", stagingDir],
     command: "tar",
     stdin: archive,
     timeoutMs: COMMAND_TIMEOUT_MS,
   });
-  const tree = await readDeployTree(layout.stagingDir);
-  await requireValidShell(join(layout.stagingDir, "controller"), tree.controllerFiles, run);
+  const tree = await readDeployTree(host, stagingDir);
+  await requireValidShell(join(stagingDir, "controller"), tree.controller.keys(), run);
+  await removePath(host, stagingDir);
+  return tree;
+}
 
-  const versionName = `v${input.releaseVersion}`;
-  const versionDir = join(layout.controllerRoot, versionName);
-  await createRootDirectory(layout.binDir);
-  await createRootDirectory(layout.controllerRoot);
-  await rename(join(layout.stagingDir, "controller"), versionDir);
-  await chmod(versionDir, 0o750);
-  for (const name of tree.controllerFiles) await chmod(join(versionDir, name), 0o640);
-  await copyFile(join(versionDir, "launcher.sh"), layout.launcherPath, constants.COPYFILE_EXCL);
-  await chmod(layout.launcherPath, 0o750);
-  await symlink(versionName, join(layout.controllerRoot, "current"));
-  await rm(layout.stagingDir, { recursive: true });
-  return await writeUpdaterUnits(tree.units, layout.systemdDir, run);
+/**
+ * Before the installation started there were no such units: `classifyInstallation` stops otherwise. So
+ * a later file is an earlier attempt's of this installation, and an older one is somebody else's.
+ */
+async function requireReplaceableUnits(
+  host: InstallationHost,
+  units: DeployTree["units"],
+  installationStartedAt: Date,
+): Promise<void> {
+  for (const [name, bytes] of units) {
+    const path = join(host.paths.systemdDir, name);
+    const metadata = await unlessAbsent(() => host.fs.lstat(path));
+    if (metadata === null) continue;
+    if (metadata.isFile()) {
+      if (metadata.mtimeMs >= installationStartedAt.getTime()) continue;
+      if (bytes.equals(await host.fs.readFile(path))) continue;
+    }
+    throw new InstallerError(
+      "OSINARA_INSTALL_UNIT_FOREIGN",
+      `На сервере уже есть ${path}, и его создала не эта установка. Программа не заменяет чужие файлы`,
+      { hint: `Если этот файл вам не нужен, удалите его командой rm ${path} и повторите ту же команду` },
+    );
+  }
+}
+
+/** `current` names this version only after its last file, so a part of it is never started. */
+async function ensureControllerVersion(
+  host: InstallationHost,
+  directory: string,
+  files: ReadonlyMap<string, Buffer>,
+): Promise<void> {
+  await ensureDirectory(host, directory, DIRECTORY_MODE);
+  for (const name of await host.fs.readdir(directory)) {
+    if (!files.has(name)) await removePath(host, join(directory, name));
+  }
+  for (const [name, bytes] of files) await ensureFile(host, join(directory, name), bytes, CONTROLLER_FILE_MODE);
+}
+
+/**
+ * Repeating it is always safe. While the update timer may already run, the caller holds the deploy
+ * lock. `installationStartedAt` is the start recorded in the state file.
+ */
+export async function ensureUpdaterFromImage(input: {
+  readonly appImage: string;
+  readonly host: InstallationHost;
+  readonly installationStartedAt: Date;
+  readonly releaseVersion: string;
+  readonly run: HostCommandRunner;
+}): Promise<void> {
+  const { host, run } = input;
+  try {
+    const tree = await takeDeployTree(host, run, input.appImage);
+    await requireReplaceableUnits(host, tree.units, input.installationStartedAt);
+
+    const controllerRoot = pathOn(host, CONTROLLER_ROOT);
+    const versionName = `v${input.releaseVersion}`;
+    await ensureDirectory(host, pathOn(host, BIN_DIR), DIRECTORY_MODE);
+    await ensureDirectory(host, controllerRoot, DIRECTORY_MODE);
+    await ensureControllerVersion(host, join(controllerRoot, versionName), tree.controller);
+    await ensureLink(host, join(controllerRoot, "current"), versionName);
+    await ensureFile(host, pathOn(host, LAUNCHER_PATH), tree.controller.get(LAUNCHER_FILE)!, LAUNCHER_MODE);
+    for (const [name, bytes] of tree.units) {
+      await ensureFile(host, join(host.paths.systemdDir, name), bytes, UNIT_MODE);
+    }
+    // Repeated even when the files are right: a kill may have come between writing and this command.
+    await systemctl(run, ["daemon-reload"]);
+  } catch (error) {
+    throw explainFailure("OSINARA_INSTALL_UPDATER_FAILED", "Не удалось установить программу обновлений", error);
+  }
 }
 
 export async function enableUpdater(run: HostCommandRunner): Promise<void> {
-  await run({ args: ["enable", "--now", UPDATER_TIMER], command: "systemctl", timeoutMs: COMMAND_TIMEOUT_MS });
+  try {
+    await systemctl(run, ["enable", "--now", UPDATER_TIMER]);
+  } catch (error) {
+    throw explainFailure(
+      "OSINARA_INSTALL_UPDATER_ENABLE_FAILED", "Не удалось включить автоматические обновления Osinara", error,
+    );
+  }
 }
 
-export async function removeUpdaterUnits(paths: readonly string[], run: HostCommandRunner): Promise<void> {
-  for (const path of paths) await rm(path, { force: true });
-  await run({ args: ["daemon-reload"], command: "systemctl", timeoutMs: COMMAND_TIMEOUT_MS });
+/** Stops the update program and removes its units; units that start something else stay. */
+export async function removeUpdater(host: InstallationHost, run: HostCommandRunner): Promise<void> {
+  const own = (await findUpdaterUnits(host)).filter(({ runsOsinara }) => runsOsinara).map(({ path }) => path);
+  const names = own.map((path) => basename(path));
+  if (names.includes(UPDATER_TIMER)) await systemctl(run, ["disable", "--now", UPDATER_TIMER]);
+  if (names.includes(UPDATER_SERVICE)) await systemctl(run, ["stop", UPDATER_SERVICE]);
+  for (const path of own) await removePath(host, path);
+  for (const path of updaterUnitPaths(host)) await removePath(host, `${path}${TEMPORARY_SUFFIX}`);
+  await systemctl(run, ["daemon-reload"]);
 }
 
 export async function assertUpdaterActive(run: HostCommandRunner): Promise<void> {
@@ -266,8 +299,8 @@ export async function assertUpdaterActive(run: HostCommandRunner): Promise<void>
   } catch (error) {
     throw new InstallerError(
       "OSINARA_DOCTOR_UPDATER_INACTIVE",
-      `Автообновление выключено: таймер ${UPDATER_TIMER} не работает. Включите его: systemctl enable --now ${UPDATER_TIMER}`,
-      { cause: error },
+      "Автообновление выключено: новые версии Osinara не будут устанавливаться",
+      { cause: technicalCause(error), hint: `Включите его командой systemctl enable --now ${UPDATER_TIMER}` },
     );
   }
 }

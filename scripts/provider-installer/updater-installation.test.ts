@@ -3,36 +3,43 @@
  *
  * Constructs covered:
  * - `findMissingHostCommands`: the controller's host tools are checked before any host change.
- * - `installUpdaterFromImage`: controller, launcher, version link, and units come only from the
- *   release app image and land with the modes the launcher verifies.
- * - `enableUpdater` / `removeUpdaterUnits`: the systemd side of enabling and rollback.
+ * - `ensureUpdaterFromImage`: controller, launcher, version link, and units come only from the
+ *   release app image and land with the modes the launcher verifies; repeating it changes nothing,
+ *   repairs damage, and finishes what a kill at any change left.
+ * - Units of somebody else are never overwritten; units of an earlier attempt are.
+ * - `enableUpdater` / `removeUpdater`: the systemd side of finishing and of starting over.
  * - `assertUpdaterActive`: `osinara doctor` reports a stopped update timer.
  */
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   rmSync,
   statSync,
+  symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { runHostCommand } from "./process-runner.js";
+import type { HostCommandRunner } from "./contracts.js";
+import { BIN_DIR, CONTROLLER_ROOT, INSTALL_STATE_DIR, LAUNCHER_PATH } from "./host-layout.js";
+import { createFakeServer, type FakeServer } from "./state/fake-server.test-support.js";
 import {
   assertUpdaterActive,
   enableUpdater,
+  ensureUpdaterFromImage,
   findMissingHostCommands,
-  installUpdaterFromImage,
-  removeUpdaterUnits,
-  type UpdaterLayout,
+  removeUpdater,
 } from "./updater-installation.js";
 
 const APP_IMAGE = `ghcr.io/nyxandro/osinara-app@sha256:${"a".repeat(64)}`;
@@ -43,9 +50,15 @@ const CONTROLLER_FILES: Record<string, string> = {
 };
 const UNIT_FILES: Record<string, string> = {
   "osinara-deploy.service": "[Service]\nExecStart=/opt/osinara/bin/production-deploy.sh\n",
-  "osinara-deploy.timer": "[Timer]\nOnUnitActiveSec=1min\n",
+  "osinara-deploy.timer": "[Timer]\nOnUnitActiveSec=1min\nUnit=osinara-deploy.service\n",
 };
+const STARTED_AT = new Date(Date.now() - 60_000);
+const BEFORE_START = new Date(STARTED_AT.getTime() - 60_000);
 const temporaryDirectories: string[] = [];
+let server: FakeServer;
+let controllerRoot: string;
+let service: string;
+let timer: string;
 
 function temporaryDirectory(prefix: string): string {
   const directory = mkdtempSync(join(tmpdir(), prefix));
@@ -69,38 +82,27 @@ function imageTree(change?: (root: string) => void): Buffer {
   return archive.stdout;
 }
 
-function host(): { layout: UpdaterLayout; root: string } {
-  const root = temporaryDirectory("osinara-updater-host-");
-  mkdirSync(join(root, "opt/osinara/.install-attempt"), { recursive: true });
-  mkdirSync(join(root, "etc/systemd/system"), { recursive: true });
-  return {
-    layout: {
-      binDir: join(root, "opt/osinara/bin"),
-      controllerRoot: join(root, "opt/osinara/bin/controller"),
-      launcherPath: join(root, "opt/osinara/bin/production-deploy.sh"),
-      stagingDir: join(root, "opt/osinara/.install-attempt/deploy"),
-      systemdDir: join(root, "etc/systemd/system"),
-    },
-    root,
-  };
-}
-
-/** Docker serves `archive`; tar runs for real; systemctl is recorded. */
-function runner(archive: Buffer, calls: string[]): typeof runHostCommand {
-  return async (input) => {
-    calls.push(`${input.command} ${input.args.join(" ")}`);
-    if (input.command === "docker") return archive;
-    if (input.command === "tar" || input.command === "bash") return await runHostCommand(input);
-    if (input.command === "systemctl") return Buffer.alloc(0);
-    throw new Error(`unexpected command ${input.command}`);
-  };
+async function ensure(archive: Buffer, releaseVersion = "0.41.0"): Promise<void> {
+  server.imageArchive = archive;
+  await ensureUpdaterFromImage({
+    appImage: APP_IMAGE, host: server.host, installationStartedAt: STARTED_AT, releaseVersion, run: server.run,
+  });
 }
 
 function mode(path: string): number {
   return statSync(path).mode & 0o777;
 }
 
+beforeEach(() => {
+  server = createFakeServer();
+  mkdirSync(server.path(INSTALL_STATE_DIR), { recursive: true });
+  controllerRoot = server.path(CONTROLLER_ROOT);
+  service = join(server.host.paths.systemdDir, "osinara-deploy.service");
+  timer = join(server.host.paths.systemdDir, "osinara-deploy.timer");
+});
+
 afterEach(() => {
+  server.dispose();
   for (const directory of temporaryDirectories.splice(0)) {
     rmSync(directory, { force: true, recursive: true });
   }
@@ -119,136 +121,197 @@ describe("updater host prerequisites", () => {
   });
 });
 
+/** Everything the launcher and systemd look at. */
+function expectWorkingUpdater(releaseVersion = "0.41.0"): void {
+  const versionDir = join(controllerRoot, `v${releaseVersion}`);
+  expect(readlinkSync(join(controllerRoot, "current"))).toBe(`v${releaseVersion}`);
+  expect(readdirSync(versionDir).sort()).toEqual(Object.keys(CONTROLLER_FILES));
+  for (const [name, source] of Object.entries(CONTROLLER_FILES)) {
+    expect(readFileSync(join(versionDir, name), "utf8")).toBe(source);
+    expect(mode(join(versionDir, name))).toBe(0o640);
+  }
+  expect(readFileSync(server.path(LAUNCHER_PATH), "utf8")).toBe(CONTROLLER_FILES["launcher.sh"]);
+  for (const path of [server.path(BIN_DIR), controllerRoot, versionDir, server.path(LAUNCHER_PATH)]) {
+    expect(mode(path)).toBe(0o750);
+  }
+  expect(readFileSync(service, "utf8")).toBe(UNIT_FILES["osinara-deploy.service"]);
+  expect(readFileSync(timer, "utf8")).toBe(UNIT_FILES["osinara-deploy.timer"]);
+  expect(mode(service)).toBe(0o644);
+  expect(mode(timer)).toBe(0o644);
+  expect(readdirSync(server.path(INSTALL_STATE_DIR))).toEqual([]);
+}
+
 describe("updater installation", () => {
   it("installs the controller the release image carries and the units that start it", async () => {
-    const { layout } = host();
-    const calls: string[] = [];
+    await ensure(imageTree());
 
-    const units = await installUpdaterFromImage({
-      appImage: APP_IMAGE,
-      layout,
-      releaseVersion: "0.41.0",
-      run: runner(imageTree(), calls),
-    });
-
-    const versionDir = join(layout.controllerRoot, "v0.41.0");
-    expect(calls[0]).toBe(
+    expectWorkingUpdater();
+    expect(server.calls[0]).toBe(
       `docker run --rm --network none --entrypoint /bin/tar ${APP_IMAGE} -c -C /app/deploy .`,
     );
-    expect(readlinkSync(join(layout.controllerRoot, "current"))).toBe("v0.41.0");
-    expect(readFileSync(join(versionDir, "main.sh"), "utf8")).toBe(CONTROLLER_FILES["main.sh"]);
-    expect(readFileSync(layout.launcherPath, "utf8")).toBe(CONTROLLER_FILES["launcher.sh"]);
-    expect(mode(layout.binDir)).toBe(0o750);
-    expect(mode(layout.controllerRoot)).toBe(0o750);
-    expect(mode(versionDir)).toBe(0o750);
-    expect(mode(join(versionDir, "common.sh"))).toBe(0o640);
-    expect(mode(layout.launcherPath)).toBe(0o750);
-    expect(units).toEqual([
-      join(layout.systemdDir, "osinara-deploy.service"),
-      join(layout.systemdDir, "osinara-deploy.timer"),
-    ]);
-    for (const unit of units) expect(mode(unit)).toBe(0o644);
-    expect(readFileSync(units[1]!, "utf8")).toBe(UNIT_FILES["osinara-deploy.timer"]);
-    expect(calls.at(-1)).toBe("systemctl daemon-reload");
-    expect(existsSync(layout.stagingDir)).toBe(false);
+    expect(server.calls.at(-1)).toBe("systemctl daemon-reload");
+  });
+
+  it("finishes on the next run after a kill at any change, and never shows a partial controller", async () => {
+    const archive = imageTree();
+
+    await server.killEverywhere({
+      arrange: () => {
+        for (const path of [server.path(BIN_DIR), service, timer]) rmSync(path, { force: true, recursive: true });
+      },
+      check: async () => {
+        if (existsSync(join(controllerRoot, "current"))) {
+          expect(readFileSync(join(controllerRoot, "current/main.sh"), "utf8")).toBe(CONTROLLER_FILES["main.sh"]);
+        }
+        if (existsSync(service)) expect(existsSync(server.path(LAUNCHER_PATH))).toBe(true);
+        await ensure(archive);
+        expectWorkingUpdater();
+      },
+      operation: () => ensure(archive),
+    });
+  });
+
+  it("changes nothing that is already right, but asks systemd to read the units again", async () => {
+    await ensure(imageTree());
+    const before = [service, timer, server.path(LAUNCHER_PATH), join(controllerRoot, "v0.41.0/main.sh")]
+      .map((path) => lstatSync(path).ino);
+    server.calls.length = 0;
+
+    await ensure(imageTree());
+
+    expect([service, timer, server.path(LAUNCHER_PATH), join(controllerRoot, "v0.41.0/main.sh")]
+      .map((path) => lstatSync(path).ino)).toEqual(before);
+    expect(server.calls.at(-1)).toBe("systemctl daemon-reload");
+  });
+
+  it.each([
+    ["a module emptied by a power loss", () => writeFileSync(join(controllerRoot, "v0.41.0/main.sh"), "")],
+    ["a missing module", () => rmSync(join(controllerRoot, "v0.41.0/common.sh"))],
+    ["an extra module", () => writeFileSync(join(controllerRoot, "v0.41.0/old.sh"), "")],
+    ["a wrong mode", () => chmodSync(server.path(LAUNCHER_PATH), 0o777)],
+    ["an emptied unit", () => writeFileSync(timer, "")],
+    ["a missing version link", () => rmSync(join(controllerRoot, "current"))],
+  ])("repairs %s", async (_case, damage) => {
+    await ensure(imageTree());
+    damage();
+
+    await ensure(imageTree());
+
+    expectWorkingUpdater();
+  });
+
+  it("switches to the controller of a newer release in an unfinished installation", async () => {
+    await ensure(imageTree((root) => writeFileSync(join(root, "systemd/osinara-deploy.timer"), "[Timer]\n# old\n")));
+
+    await ensure(imageTree(), "0.42.0");
+
+    expectWorkingUpdater("0.42.0");
   });
 
   it.each([
     ["an unexpected controller file", (root: string) => writeFileSync(join(root, "controller/notes.txt"), "x")],
     ["a controller file that is not a shell module", (root: string) => writeFileSync(join(root, "controller/graph.jq"), ".\n")],
     ["a nested controller directory", (root: string) => writeTree(join(root, "controller/lib"), { "x.sh": "" })],
+    ["a link instead of a module", (root: string) => symlinkSync("/etc/passwd", join(root, "controller/link.sh"))],
     ["no main.sh", (root: string) => rmSync(join(root, "controller/main.sh"))],
+    ["an empty main.sh", (root: string) => writeFileSync(join(root, "controller/main.sh"), "")],
     ["an extra unit", (root: string) => writeFileSync(join(root, "systemd/other.timer"), "")],
     ["no timer unit", (root: string) => rmSync(join(root, "systemd/osinara-deploy.timer"))],
     ["an unexpected top-level entry", (root: string) => writeTree(join(root, "extra"), {})],
     ["a module that is not valid shell", (root: string) => writeFileSync(join(root, "controller/common.sh"), "if then fi\n")],
   ])("refuses a release image whose deploy tree has %s", async (_case, change) => {
-    const { layout } = host();
-    const calls: string[] = [];
+    await expect(ensure(imageTree(change))).rejects.toMatchObject({
+      code: "OSINARA_INSTALL_UPDATER_INVALID", hint: expect.any(String),
+    });
 
-    await expect(installUpdaterFromImage({
-      appImage: APP_IMAGE,
-      layout,
-      releaseVersion: "0.41.0",
-      run: runner(imageTree(change), calls),
-    })).rejects.toMatchObject({ code: "OSINARA_INSTALL_UPDATER_INVALID" });
-    expect(existsSync(layout.controllerRoot)).toBe(false);
-    expect(existsSync(join(layout.systemdDir, "osinara-deploy.service"))).toBe(false);
+    expect(existsSync(controllerRoot)).toBe(false);
+    expect(existsSync(service)).toBe(false);
   });
 
   it("installs the controller and units this repository ships", async () => {
-    const { layout } = host();
     const projectRoot = new URL("../../", import.meta.url).pathname;
     const repositoryTree = temporaryDirectory("osinara-updater-repository-");
-    for (const [from, to] of [["scripts/production-deploy", "controller"], ["infra/systemd", "systemd"]]) {
+    for (const [from, to] of [["scripts/production-deploy", "controller"], ["infra/systemd", "systemd"]] as const) {
       const copy = spawnSync("cp", ["-R", join(projectRoot, from), join(repositoryTree, to)]);
       if (copy.status !== 0) throw new Error(copy.stderr.toString("utf8"));
     }
-    const archive = spawnSync("tar", ["-c", "-C", repositoryTree, "."]);
 
-    await installUpdaterFromImage({
-      appImage: APP_IMAGE,
-      layout,
-      releaseVersion: "0.41.0",
-      run: runner(archive.stdout, []),
-    });
+    await ensure(spawnSync("tar", ["-c", "-C", repositoryTree, "."]).stdout);
 
-    expect(readFileSync(layout.launcherPath, "utf8")).toBe(
+    expect(readFileSync(server.path(LAUNCHER_PATH), "utf8")).toBe(
       readFileSync(join(projectRoot, "scripts/production-deploy/launcher.sh"), "utf8"),
     );
-    expect(existsSync(join(layout.controllerRoot, "v0.41.0", "self-update.sh"))).toBe(true);
+    expect(existsSync(join(controllerRoot, "v0.41.0", "self-update.sh"))).toBe(true);
   });
+});
 
-  it("never overwrites a deployment unit that already exists on the host", async () => {
-    const { layout } = host();
-    writeFileSync(join(layout.systemdDir, "osinara-deploy.timer"), "operator unit\n");
+describe("units that were there before the installation", () => {
+  it.each([
+    ["with other content", () => {
+      writeFileSync(timer, "operator unit\n");
+      utimesSync(timer, BEFORE_START, BEFORE_START);
+    }],
+    ["masked by the administrator", () => symlinkSync("/dev/null", timer)],
+  ])("are not overwritten: %s", async (_case, arrange) => {
+    arrange();
 
-    await expect(installUpdaterFromImage({
-      appImage: APP_IMAGE,
-      layout,
-      releaseVersion: "0.41.0",
-      run: runner(imageTree(), []),
-    })).rejects.toMatchObject({ code: "OSINARA_INSTALL_EXISTING_STATE" });
-    expect(readFileSync(join(layout.systemdDir, "osinara-deploy.timer"), "utf8")).toBe("operator unit\n");
-  });
+    await expect(ensure(imageTree())).rejects.toMatchObject({
+      code: "OSINARA_INSTALL_UNIT_FOREIGN", hint: expect.stringContaining(`rm ${timer}`),
+    });
 
-  it("starts the minute timer and removes only the units it is given", async () => {
-    const { layout } = host();
-    const calls: string[] = [];
-    const service = join(layout.systemdDir, "osinara-deploy.service");
-    const unrelated = join(layout.systemdDir, "unrelated.service");
-    writeFileSync(service, "x");
-    writeFileSync(unrelated, "y");
-    chmodSync(service, 0o644);
-    const run = runner(Buffer.alloc(0), calls);
-
-    await enableUpdater(run);
-    await removeUpdaterUnits([service], run);
-
-    expect(calls).toEqual([
-      "systemctl enable --now osinara-deploy.timer",
-      "systemctl daemon-reload",
-    ]);
+    expect(existsSync(controllerRoot)).toBe(false);
     expect(existsSync(service)).toBe(false);
-    expect(existsSync(unrelated)).toBe(true);
+  });
+
+  it("are ours when the content is the same", async () => {
+    writeFileSync(timer, UNIT_FILES["osinara-deploy.timer"]!);
+    utimesSync(timer, BEFORE_START, BEFORE_START);
+
+    await ensure(imageTree());
+
+    expectWorkingUpdater();
+  });
+});
+
+describe("systemd side", () => {
+  it("starts the minute timer", async () => {
+    await ensure(imageTree());
+
+    await enableUpdater(server.run);
+
+    expect(server.timerEnabled).toBe(true);
+  });
+
+  it("explains a timer that systemd does not start", async () => {
+    await expect(enableUpdater(server.run)).rejects.toMatchObject({
+      code: "OSINARA_INSTALL_UPDATER_ENABLE_FAILED", hint: expect.any(String),
+    });
+  });
+
+  it("stops the update program and removes only its own units", async () => {
+    const unrelated = join(server.host.paths.systemdDir, "unrelated.service");
+    writeFileSync(unrelated, "y");
+    await ensure(imageTree());
+    await enableUpdater(server.run);
+    writeFileSync(service, "[Service]\nExecStart=/usr/local/bin/mine\n");
+    writeFileSync(`${timer}.installing`, "cut");
+
+    await removeUpdater(server.host, server.run);
+
+    expect(server.timerEnabled).toBe(false);
+    expect(readdirSync(server.host.paths.systemdDir).sort()).toEqual(["osinara-deploy.service", "unrelated.service"]);
+    await expect(removeUpdater(server.host, server.run)).resolves.toBeUndefined();
   });
 
   it("lets doctor report a stopped update timer with a next step", async () => {
-    const calls: string[] = [];
-    const active = runner(Buffer.alloc(0), calls);
-    const stopped: typeof runHostCommand = async (input) => {
-      calls.push(`${input.command} ${input.args.join(" ")}`);
+    const stopped: HostCommandRunner = async () => {
       throw new Error("inactive");
     };
 
-    await expect(assertUpdaterActive(active)).resolves.toBeUndefined();
+    await expect(assertUpdaterActive(async () => Buffer.alloc(0))).resolves.toBeUndefined();
     await expect(assertUpdaterActive(stopped)).rejects.toMatchObject({
       code: "OSINARA_DOCTOR_UPDATER_INACTIVE",
-      message: expect.stringContaining("systemctl enable --now osinara-deploy.timer"),
+      hint: expect.stringContaining("systemctl enable --now osinara-deploy.timer"),
     });
-    expect(calls).toEqual([
-      "systemctl is-active --quiet osinara-deploy.timer",
-      "systemctl is-active --quiet osinara-deploy.timer",
-    ]);
   });
 });

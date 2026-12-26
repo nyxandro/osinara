@@ -13,8 +13,6 @@ http:
     osinara:
       loadBalancer:
         servers:
+          # No `healthCheck`: with a single server behind the proxy it can only make things worse. One answer
+          # slower than its timeout takes that server away for a whole interval, and Telegram gets 503 (#647).
           - url: http://edge:80
-        healthCheck:
-          path: /v1/health
-          interval: 10s
-          timeout: 3s
