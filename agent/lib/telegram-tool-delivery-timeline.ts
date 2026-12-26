@@ -149,7 +149,7 @@ export async function recordToolDeliveryInTimeline(
     return false;
   }
   const wakeupRunId = conversationWakeupRunId(ctx.session.auth);
-  if (wakeupRunId !== null) await countForWakeup(wakeupRunId, input);
+  if (wakeupRunId !== null) await countForWakeup(wakeupRunId, { failureCode: input.failureCode, telegramMessageId: input.telegramMessageIds[0] });
   if (target.groupId === null && target.conversationId === null) return true;
   try {
     const sessionId = applicationSessionId(ctx);
