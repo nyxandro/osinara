@@ -21,6 +21,7 @@
 import type { SessionAuthContext } from "../../runtime/context.js";
 import { telegramContinuationToken } from "../../runtime/telegram/api.js";
 
+import { SCHEDULE_TIMEZONE_ATTRIBUTE } from "../chat-clock/chat-timezone.js";
 import { formatCurrentTimeContext } from "../current-time.js";
 import { EMPTY_DELIVERY_MARKER } from "../../runtime/turn/step-history.js";
 import { groupCanonicalContinuationToken } from "../sessions/group-canonical-token.js";
@@ -82,6 +83,7 @@ export function conversationWakeupAuth(
       osinaraTelegramDeadlineAt: dispatch.deadlineAt,
       osinaraTelegramIngressId: dispatch.id,
       role: wakeup.role,
+      [SCHEDULE_TIMEZONE_ATTRIBUTE]: wakeup.timezone,
       sandboxSessionId: wakeup.sandboxSessionId,
       ...(family ? { skillAllowlist: wakeup.skillAllowlist } : {}),
       telegramActorId: wakeup.telegramUserId,
@@ -120,9 +122,10 @@ function monitorCheckBlock(check: PreparedMonitorCheck, timezone: string): strin
   ];
 }
 
-export function conversationWakeupMessage(wakeup: PreparedConversationWakeup, now: Date): { context: string[]; message: string } {
+/** `timezone` is the chat's (`chatTimezone`); a person without a saved one has the schedule's. */
+export function conversationWakeupMessage(wakeup: PreparedConversationWakeup, now: Date, timezone: string = wakeup.timezone): { context: string[]; message: string } {
   return {
-    context: [formatCurrentTimeContext(now, wakeup.timezone)],
+    context: [formatCurrentTimeContext(now, timezone)],
     message: [
       "<conversation_wakeup>",
       "This is your own scheduled wake-up in this conversation, not a message from a person. Its task's card — the person's assignment with their limits and your own state of the task — is in the `<long_task_cards>` block of this turn under this schedule_id. The long-task rules are in the `schedules` skill.",

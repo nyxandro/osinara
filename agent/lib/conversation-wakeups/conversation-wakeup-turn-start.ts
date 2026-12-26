@@ -17,6 +17,7 @@ import { TELEGRAM_CHANNEL_KIND } from "../../runtime/telegram/channel-types.js";
 import { inJournalTransaction, type JournalDatabase } from "../../runtime/turn/journal-repository.js";
 import { startTurnWithClient } from "../../runtime/turn/turn-start.js";
 import { AppError } from "../app-error.js";
+import { chatTimezone } from "../chat-clock/chat-timezone.js";
 import type { PreparedConversationWakeup } from "./conversation-wakeup-preparation.js";
 import type { ConversationWakeupClaim, conversationWakeupRepository } from "./conversation-wakeup-repository.js";
 import { conversationWakeupAuth, conversationWakeupMessage } from "./conversation-wakeup-turn.js";
@@ -31,14 +32,15 @@ export function createConversationWakeupTurn(input: {
 }) {
   return async function createTurn(claim: ConversationWakeupClaim, wakeup: PreparedConversationWakeup): Promise<string> {
     const now = input.now();
-    const { context, message } = conversationWakeupMessage(wakeup, now);
     const dispatch = { admissionDeadlineAt: new Date(now.getTime() + input.admissionMilliseconds), id: crypto.randomUUID() };
+    const auth = conversationWakeupAuth(wakeup, now, { deadlineAt: dispatch.admissionDeadlineAt.toISOString(), id: dispatch.id });
+    // One clock for the turn: its tools and commands run on the same zone.
+    const { context, message } = conversationWakeupMessage(wakeup, now, await chatTimezone({ current: auth, initiator: null }) ?? wakeup.timezone);
     return await inJournalTransaction(input.database, async (client) => {
       const address = await sessionAddress(client, wakeup.agentSessionId);
       if (address === null || address.channelKind !== TELEGRAM_CHANNEL_KIND) {
         throw new AppError(WAKEUP_SESSION_INACTIVE_CODE, "Разговор пробуждения больше не ведётся");
       }
-      const auth = conversationWakeupAuth(wakeup, now, { deadlineAt: dispatch.admissionDeadlineAt.toISOString(), id: dispatch.id });
       const turn = await startTurnWithClient(client, {
         auth: { current: auth, initiator: await loadInitiatorAuth(client, wakeup.agentSessionId) },
         channel: { continuationToken: address.token, kind: TELEGRAM_CHANNEL_KIND },

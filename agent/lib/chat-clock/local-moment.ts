@@ -14,10 +14,12 @@
  * - No rule about it stands in the instructions, on purpose: measured on the production model, a paragraph on time
  *   zones changed nothing in the answers but made the agent open the chat's history in 2 runs of 13 instead of 8.
  * - The instant stays the same and keeps its offset, so what a tool returned can be passed back to a tool as it is.
- * - Only a string that is an instant as a whole is rewritten. Words of people, pages and files stay letter for letter.
+ * - Only a string that is an instant as a whole is rewritten, so words, cursors and ids around one stay letter for
+ *   letter. A message that is nothing but such a stamp is rewritten too; it names the same instant.
  */
-const UTC_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/u;
-const QUOTED_UTC_INSTANT = /"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z)"/gu;
+// `Date.toISOString` writes Z; a moment PostgreSQL puts into JSON itself ends in +00:00 and may hold microseconds.
+const UTC_INSTANT = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d{1,9})?(?:Z|\+00:00)$/u;
+const QUOTED_UTC_INSTANT = /"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|\+00:00))"/gu;
 const MINUTE_MILLISECONDS = 60_000;
 
 export interface LocalMomentParts {
@@ -72,13 +74,17 @@ export function localMoment(instant: Date, timezone: string): string {
 }
 
 function rewritten(text: string, timezone: string): string {
-  const instant = new Date(text);
-  // An impossible date such as 2026-02-30 is somebody's text, not a moment.
-  return Number.isNaN(instant.getTime()) ? text : localMoment(instant, timezone);
+  const [, seconds, fraction = ""] = UTC_INSTANT.exec(text) ?? [];
+  if (seconds === undefined) return text;
+  const instant = new Date(`${seconds}Z`);
+  // An impossible date such as 2026-02-30, which JavaScript moves into March, is somebody's text, not a moment.
+  if (Number.isNaN(instant.getTime()) || !instant.toISOString().startsWith(seconds)) return text;
+  const parts = localMomentParts(instant, timezone);
+  return parts === null ? text : `${parts.date}T${parts.time}${/[1-9]/u.test(fraction) ? fraction : ""}${parts.offset}`;
 }
 
 export function withLocalMoments<Value>(value: Value, timezone: string): Value {
-  if (typeof value === "string") return (UTC_INSTANT.test(value) ? rewritten(value, timezone) : value) as Value;
+  if (typeof value === "string") return rewritten(value, timezone) as Value;
   if (Array.isArray(value)) return value.map((item) => withLocalMoments(item, timezone)) as Value;
   // Anything that is not plain JSON is left to whoever turns it into JSON.
   if (typeof value !== "object" || value === null || Object.getPrototypeOf(value) !== Object.prototype) return value;

@@ -16,7 +16,6 @@
  */
 import type { DynamicResolveContext } from "../runtime/context.js";
 import type { ToolDefinition } from "../runtime/tool.js";
-import { chatTimezone } from "../lib/chat-clock/chat-timezone.js";
 import { withLocalMomentTools } from "../lib/chat-clock/local-moment-tools.js";
 import { resolveConversationEnvironment } from "../lib/conversation-environment.js";
 import { isFamilyOwner } from "../lib/family-context.js";
@@ -64,7 +63,7 @@ async function guestScopedSurface(auth: DynamicResolveContext["session"]["auth"]
 }
 
 export async function resolveToolSurface(ctx: DynamicResolveContext) {
-  return withLocalMomentTools(await resolveTurnToolSurface(ctx), async () => await chatTimezone(ctx.session.auth));
+  return withLocalMomentTools(await resolveTurnToolSurface(ctx), ctx.session.auth);
 }
 
 async function resolveTurnToolSurface(ctx: DynamicResolveContext): Promise<ToolMap> {

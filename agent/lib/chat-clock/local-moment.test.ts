@@ -46,12 +46,17 @@ describe("withLocalMoments", () => {
     const result = {
       cursor: "2026-12-26T21:14:27.000Z|claim_1",
       entries: [{ content: "созвон в 2026-12-26T21:14:27Z", sentAt: "2026-12-26T21:14:27.000Z", sequence: "5754" }],
-      firstRunAt: "2026-12-28T10:00:00+03:00", impossible: "2026-02-30T25:00:00Z", none: null, total: 1,
+      firstRunAt: "2026-12-28T10:00:00+03:00", impossible: "2026-02-30T10:00:00Z", none: null, total: 1,
     };
 
     expect(withLocalMoments(result, MOSCOW)).toEqual({
       ...result, entries: [{ ...result.entries[0], sentAt: "2026-12-27T00:14:27+03:00" }],
     });
+  });
+
+  it("rewrites a moment PostgreSQL wrote into JSON itself and keeps its microseconds", () => {
+    expect(withLocalMoments({ completedAt: "2026-12-26T21:14:27.123456+00:00", sentAt: "2026-12-26T21:14:27+00:00" }, MOSCOW))
+      .toEqual({ completedAt: "2026-12-27T00:14:27.123456+03:00", sentAt: "2026-12-27T00:14:27+03:00" });
   });
 
   it("rewrites the moments of JSON carried as text", () => {

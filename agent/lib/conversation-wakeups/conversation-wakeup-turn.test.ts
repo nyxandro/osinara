@@ -60,6 +60,7 @@ const wakeup: PreparedConversationWakeup = {
 describe("conversationWakeupAuth", () => {
   it("mirrors an ordinary private turn without any message coordinate", () => {
     const auth = conversationWakeupAuth(wakeup, NOW, DISPATCH);
+    expect(auth.attributes.scheduleTimezone).toBe("Europe/Moscow");
 
     expect(auth).toMatchObject({
       attributes: {
@@ -135,6 +136,8 @@ describe("conversationWakeupMessage", () => {
     expect(message).not.toContain("Скажи, когда привезут кофе");
     expect(message).toContain("scheduled_for_local: 2026-09-25 12:59:00 Europe/Moscow");
     expect(context.join("\n")).toContain("now: 2026-09-25T13:00:00+03:00");
+    // The schedule was set in Moscow, the person has moved since: the turn's clock is theirs, like their tools'.
+    expect(conversationWakeupMessage(wakeup, NOW, "Asia/Tomsk").context.join("\n")).toContain("now: 2026-09-25T17:00:00+07:00");
     // Silence is offered in the wake-up itself, never in the rules every mode reads.
     expect(message).toContain(EMPTY_DELIVERY_MARKER);
     expect(message).toContain("pause");

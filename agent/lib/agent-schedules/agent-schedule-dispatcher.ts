@@ -10,6 +10,7 @@
  * that chat's own conversation once the queue is free.
  */
 import type { SessionAuthContext } from "../../runtime/context.js";
+import { SCHEDULE_TIMEZONE_ATTRIBUTE } from "../chat-clock/chat-timezone.js";
 import { telegramContinuationToken } from "../../runtime/telegram/api.js";
 import type { TelegramReceiveTarget } from "../../runtime/telegram/telegram-channel.js";
 
@@ -115,6 +116,7 @@ function scheduledAuth(job: ClaimedAgentSchedule, prepared: PreparedSession) {
       sandboxSessionId: prepared.sandboxSessionId,
       scheduleId: job.id,
       scheduleScheduledFor: job.nextRunAt,
+      [SCHEDULE_TIMEZONE_ATTRIBUTE]: job.timezone,
       scheduleTitle: job.title,
       scheduledRunId: job.runId,
       telegramChatId: job.telegramChatId,

@@ -71,8 +71,8 @@ function authorOf(message: GroupMessage): string {
 }
 
 /** The forwarded message as the timeline writes a forward a person made, plus the record it repeats. */
-function forwardedText(number: string, message: GroupMessage, timezone: string): string {
-  const note = `↪ Переслано #${number} от ${authorOf(message)}, ${localMoment(new Date(message.sentAt), timezone).slice(0, 10)}`;
+function forwardedText(number: string, message: GroupMessage, timezone: string | null): string {
+  const note = `↪ Переслано #${number} от ${authorOf(message)}, ${localMoment(new Date(message.sentAt), timezone ?? "UTC").slice(0, 10)}${timezone === null ? " UTC" : ""}`;
   const text = message.contentText?.trim();
   return text ? `${note}\n${text.split("\n").map((line) => `> ${line}`).join("\n")}` : note;
 }
@@ -96,7 +96,7 @@ async function forwardMessages(
     });
   }
   // The day of the message as this chat counts it.
-  const timezone = await chatTimezone(ctx.session.auth) ?? "UTC";
+  const timezone = await chatTimezone(ctx.session.auth);
   const found = await dependencies.findMessages(timelineTarget.groupId, numbers);
   const unknown = numbers.filter((number) => !found.has(number));
   if (unknown.length > 0) {

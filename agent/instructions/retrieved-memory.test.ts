@@ -7,17 +7,26 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { chatTimezone, resolveMemoryBlock } = vi.hoisted(() => ({ chatTimezone: vi.fn(), resolveMemoryBlock: vi.fn() }));
-vi.mock("../lib/chat-clock/chat-timezone.js", () => ({ chatTimezone }));
+const { findUserTimezone, resolveMemoryBlock } = vi.hoisted(() => ({ findUserTimezone: vi.fn(), resolveMemoryBlock: vi.fn() }));
+vi.mock("../lib/current-time-repository.js", () => ({ currentTimeRepository: { findUserTimezone } }));
 vi.mock("../lib/prompt/turn-blocks.js", () => ({ resolveMemoryBlock }));
 
 import { retrievedMemoryInstructions } from "./retrieved-memory.js";
 
 const RECORD = '[{"content":"сервер упал в 2026-12-26T21:14:27Z","observedAt":"2026-12-26T21:14:27.000Z"}]';
-const context = { messages: [], session: { auth: { current: { attributes: {} }, initiator: null }, id: "s" }, turnId: "t" } as never;
+const context = {
+  messages: [],
+  session: {
+    auth: {
+      current: { attributes: { familyId: "family-1" }, principalId: "00000000-0000-4000-8000-000000000001", principalType: "user" }, initiator: null,
+    },
+    id: "s",
+  },
+  turnId: "t",
+} as never;
 
 beforeEach(() => {
-  chatTimezone.mockReset().mockResolvedValue("Europe/Moscow");
+  findUserTimezone.mockReset().mockResolvedValue("Europe/Moscow");
   resolveMemoryBlock.mockReset().mockResolvedValue({ memory: RECORD, profileCard: RECORD });
 });
 
@@ -29,13 +38,19 @@ describe("retrievedMemoryInstructions", () => {
   });
 
   it("keeps the UTC mark while the zone is unknown", async () => {
-    chatTimezone.mockResolvedValue(null);
+    findUserTimezone.mockResolvedValue(null);
     expect(await retrievedMemoryInstructions.resolve(context)).toEqual([{ content: RECORD, role: "system" }, { content: RECORD, role: "user" }]);
+  });
+
+  it("does not lose the turn when the zone cannot be read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    findUserTimezone.mockRejectedValue(new Error("no connection"));
+    expect(await retrievedMemoryInstructions.resolve(context)).toHaveLength(2);
   });
 
   it("asks for no zone when there is nothing to show", async () => {
     resolveMemoryBlock.mockResolvedValue({ memory: null, profileCard: null });
     expect(await retrievedMemoryInstructions.resolve(context)).toEqual([]);
-    expect(chatTimezone).not.toHaveBeenCalled();
+    expect(findUserTimezone).not.toHaveBeenCalled();
   });
 });

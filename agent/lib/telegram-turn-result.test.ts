@@ -161,11 +161,11 @@ describe("telegram turn group pause", () => {
   }
 
   it("tells the agent about the pause while its visible history spans it", () => {
-    const context = buildResult({ group, turnContext: turnContext(["118", "121", "130"]) } as never).context ?? [];
+    const context = buildResult({ group, timezone: "Europe/Moscow", turnContext: turnContext(["118", "121", "130"]) } as never).context ?? [];
 
     const pause = context.find((entry) => entry.startsWith("<group_pause>"));
-    expect(pause).toContain("2026-11-04T20:00:00.000Z");
-    expect(pause).toContain("2026-12-02T09:00:00.000Z");
+    expect(pause).toContain("2026-11-04T23:00:00+03:00");
+    expect(pause).toContain("2026-12-02T12:00:00+03:00");
     expect(pause).toContain("120");
   });
 
