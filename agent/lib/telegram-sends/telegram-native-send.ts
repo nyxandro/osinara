@@ -144,6 +144,12 @@ export async function sendTelegramNativeMessage(
   return { telegramMessageId: String(await callTelegramSend(input, sentMessageId, fetchImplementation)) };
 }
 
+const NOTHING_TO_FORWARD: TelegramNativeSendRefusal = {
+  code: "AGENT_FORWARD_NOTHING_SENT",
+  message: "Telegram ничего не переслал: сообщение удалено или его нельзя пересылать",
+  telegramError: "there are no messages to forward",
+};
+
 export async function forwardTelegramMessages(
   input: {
     readonly codes: TelegramNativeSendCodes;
@@ -153,14 +159,21 @@ export async function forwardTelegramMessages(
   },
   fetchImplementation: typeof fetch = fetch,
 ): Promise<{ telegramMessageIds: string[] }> {
-  return {
-    telegramMessageIds: await callTelegramSend({
-      body: { from_chat_id: input.target.chatId, message_ids: [...input.messageIds] },
-      codes: input.codes,
-      method: "forwardMessages",
-      target: input.target,
-    }, forwardedMessageIds, fetchImplementation),
-  };
+  try {
+    return {
+      telegramMessageIds: await callTelegramSend({
+        body: { from_chat_id: input.target.chatId, message_ids: [...input.messageIds] },
+        codes: input.codes,
+        method: "forwardMessages",
+        refusals: [NOTHING_TO_FORWARD],
+        target: input.target,
+      }, forwardedMessageIds, fetchImplementation),
+    };
+  } catch (error) {
+    // Some of the messages gone is an answer with fewer ids; all of them gone is this refusal.
+    if (error instanceof AppError && error.code === NOTHING_TO_FORWARD.code) return { telegramMessageIds: [] };
+    throw error;
+  }
 }
 
 export function groupReplyToMessageId(ctx: ToolContext, chatId: string): number | undefined {

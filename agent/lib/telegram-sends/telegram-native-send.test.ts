@@ -116,6 +116,9 @@ describe("forwardTelegramMessages", () => {
 
   it("takes an empty list for a definitive answer and a broken one for an unknown outcome", async () => {
     expect((await forward(json({ ok: true, result: [] }))).result).toEqual({ telegramMessageIds: [] });
+    // What Telegram really answers when every message is gone (live probe of 26.12.2026).
+    expect((await forward(json({ description: "Bad Request: there are no messages to forward", ok: false }, 400))).result)
+      .toEqual({ telegramMessageIds: [] });
     await expect(forward(json({ ok: true, result: [{ date: 1 }] }))).rejects.toMatchObject({ code: "AGENT_TEST_SEND_AMBIGUOUS" });
   });
 });
