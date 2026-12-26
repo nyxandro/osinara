@@ -88,7 +88,7 @@ export function previewAnswerText(textSoFar: string): string | null {
   if (text === null) return null;
   try {
     // An answer too long for one message shows its last part, the one being written.
-    return formatTelegramRichMessages(text).at(-1) ?? null;
+    return formatTelegramRichMessages(text, { draft: true }).at(-1) ?? null;
   } catch {
     // A half-written table or block the filter refuses: the preview waits for more text.
     return null;

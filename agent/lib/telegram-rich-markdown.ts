@@ -197,7 +197,7 @@ export function hasTelegramRichDetailsBlock(markdown: string): boolean {
   const protectedCode = protectMarkdownCode(markdown).protectedMarkdown;
   const stack: Array<{ hasSummary: boolean; name: "details" | "summary" }> = [];
   let foundDetails = false;
-  for (const match of protectedCode.matchAll(/<[^>\n]*>/gu)) {
+  for (const match of protectedCode.matchAll(/<[^<>\n]*>/gu)) {
     const canonical = canonicalAllowedTag(match[0]);
     const rawName = /^<\/?([a-z]+)/iu.exec(match[0])?.[1]?.toLowerCase();
     if ((rawName === "details" || rawName === "summary") && canonical === null) return false;
@@ -345,7 +345,7 @@ function escapeLiveTags(markdown: string, preserveAllowedHtml: boolean): string 
   // Rich Markdown accepts arbitrary HTML and remote media, so reserve only reviewed text tags.
   const marker = placeholderMarker(protectedCode.protectedMarkdown);
   const allowedTags: string[] = [];
-  let sanitized = protectedCode.protectedMarkdown.replace(/<[^>\n]*>/gu, (tag) => {
+  let sanitized = protectedCode.protectedMarkdown.replace(/<[^<>\n]*>/gu, (tag) => {
     if (!preserveAllowedHtml) return tag;
     const canonical = canonicalAllowedTag(tag);
     if (canonical === null) return tag;
@@ -482,12 +482,13 @@ export function fitsTelegramRichMessage(markdown: string): boolean {
     estimateTelegramRichBlocks(markdown) <= TELEGRAM_RICH_MESSAGE_MAX_BLOCKS;
 }
 
-export function formatTelegramRichMessages(markdown: string): string[] {
+export function formatTelegramRichMessages(markdown: string, options: { readonly draft?: boolean } = {}): string[] {
   // The model's line breaks are part of what it wrote; Telegram would read most of them as spaces.
   // A gallery's tags go on lines of their own first, so Markdown reads its inside as Markdown.
   const { markdown: whole, repaired } = repairTelegramMarkup(markdown);
-  // Nobody sees that the model wrote a tag wrong unless it is said here.
-  if (repaired) console.warn(JSON.stringify({ code: "AGENT_TELEGRAM_MARKUP_REPAIRED" }));
+  // Nobody sees that the model wrote a tag wrong unless it is said here. A draft is laid out many times
+  // before the answer is whole, and its unfinished tags are no mistake.
+  if (repaired && options.draft !== true) console.warn(JSON.stringify({ code: "AGENT_TELEGRAM_MARKUP_REPAIRED" }));
   const sanitized = keepTelegramRichLineBreaks(sanitizeTelegramRichMarkdown(separateTelegramRichContainers(whole)).trim());
   if (!sanitized) return [];
   if (characterLength(sanitized) <= TELEGRAM_RICH_MESSAGE_MAX_CHARACTERS &&

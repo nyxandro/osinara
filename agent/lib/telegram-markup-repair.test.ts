@@ -46,13 +46,26 @@ describe("repairTelegramMarkup", () => {
     ["a block without a heading", "<details>\nтекст\n</details>", "&lt;details&gt;\nтекст\n&lt;/details&gt;"],
     ["a heading outside a block", "<summary>A</summary> текст", "&lt;summary&gt;A&lt;/summary&gt; текст"],
     ["an inline tag nobody closed", "вот <u>важное", "вот &lt;u&gt;важное"],
+    ["a tag broken across lines and its pair", "<details\nopen><summary>A</summary> б</details>", "<details\nopen>&lt;summary&gt;A&lt;/summary&gt; б&lt;/details&gt;"],
+    ["a moment without its zone", "встреча <tg-time at=\"2026-11-07\" format=\"D\">7 ноября</tg-time>", "встреча &lt;tg-time at=\"2026-11-07\" format=\"D\"&gt;7 ноября&lt;/tg-time&gt;"],
     ["crossed inline tags", "<u>a <sub>b</u> c</sub>", "<u>a &lt;sub&gt;b</u> c&lt;/sub&gt;"],
   ])("shows %s as text", (_name, markdown, expected) => {
     expect(repairTelegramMarkup(markdown)).toEqual({ markdown: expected, repaired: true });
   });
 
+  it("keeps a block whose heading names a tag", () => {
+    expect(repairTelegramMarkup("<details><summary>Тег <details> в ответе</summary>\n\nтекст\n\n</details>").markdown)
+      .toBe("<details><summary>Тег &lt;details&gt; в ответе</summary>\n\nтекст\n\n</details>");
+  });
+
+  it("sees code that starts right after the heading", () => {
+    const { markdown, repaired } = repairTelegramMarkup("<details><summary>Код</summary>\n```html\n<details>\n```\n\n</details>");
+    expect(repaired).toBe(false);
+    expect(markdown).toBe("<details><summary>Код</summary>\n\n```html\n<details>\n```\n\n</details>");
+  });
+
   it("changes nothing on a second pass", () => {
-    const piece = fc.constantFrom("<details>", "<details open>", "</details>", "<summary>", "</summary>", "<u>", "</u>", "<sub>", "</sub>", "`<u>`", "слово ", "\n\n", "\n");
+    const piece = fc.constantFrom("<tg-collage>", "</tg-collage>", "<tg-time at=\"2026-11-07\">", "</tg-time>", "<details>", "<details open>", "</details>", "<summary>", "</summary>", "<u>", "</u>", "<sub>", "</sub>", "`<u>`", "слово ", "\n\n", "\n");
     fc.assert(fc.property(fc.array(piece, { maxLength: 24 }), (pieces) => {
       const once = repairTelegramMarkup(pieces.join("")).markdown;
       expect(repairTelegramMarkup(once)).toEqual({ markdown: once, repaired: false });
@@ -76,8 +89,19 @@ describe("an answer with broken markup", () => {
     expect(answer).toContain("&lt;u&gt;важное");
   });
 
+  it.each([
+    ["a price in a heading", `итог\n\n${block("Дешевле, если цена < 5000 ₽", "раз")}\n\n${block("B", "два")}`, 2],
+    ["a comparison before an inline tag", `если x < 5, то <u>важно</u>\n\n${block("A", "раз")}`, 1],
+    ["a wrong moment beside a block", `<tg-time at="2026-11-07" format="D">7 ноября</tg-time>\n\n${block("A", "раз")}`, 1],
+    ["a gallery nobody closed", `итог\n\n<tg-collage>\n\n${block("A", "раз")}`, 1],
+  ])("keeps the blocks collapsed beside %s", (_name, markdown, blocks) => {
+    const answer = shown(markdown);
+    expect(count(answer, /<details>/gu)).toBe(blocks);
+    expect(answer).not.toMatch(/&lt;\/?(?:details|summary|u)\b/u);
+  });
+
   it("never sends an unbalanced tag, whatever the model wrote", () => {
-    const piece = fc.constantFrom("<details>", "</details>", "<summary>", "</summary>", "<details><summary>T</summary>\n\n", "<u>", "</u>", "слово ", "\n\n", "\n[[split]]\n");
+    const piece = fc.constantFrom("5 < 6 ", "<tg-collage>", "</tg-collage>", "<details>", "</details>", "<summary>", "</summary>", "<details><summary>T</summary>\n\n", "<u>", "</u>", "слово ", "\n\n", "\n[[split]]\n");
     fc.assert(fc.property(fc.array(piece, { maxLength: 20 }), (pieces) => {
       for (const chunk of formatTelegramFinalPresentation(pieces.join(""))) {
         if (chunk.format !== "rich") continue;
