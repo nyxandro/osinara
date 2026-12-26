@@ -22,7 +22,7 @@ const GROUP = {
 
 const VIDEO: GroupMessage = {
   actorKind: "user", contentText: "[видео 0:39]\nкороче при mfg 3", entryId: "entry-video", messageThreadId: null,
-  senderDisplayName: "Филипп", senderUsername: "filnickname", sentAt: "2026-12-24T18:29:34.000Z", telegramMessageIds: ["7877"],
+  senderDisplayName: "Филипп", senderUsername: "filnickname", sentAt: "2026-12-24T21:29:34.000Z", telegramMessageIds: ["7877"],
 };
 const ANSWER: GroupMessage = {
   ...VIDEO, actorKind: "agent_self", contentText: "мой длинный ответ", entryId: "entry-answer", senderDisplayName: "Осинара",
@@ -69,7 +69,7 @@ describe("forward_message", () => {
       messageIds: [7877], target: { chatId: "-1001", messageThreadId: 7 },
     }));
     expect(deps.recordTimeline).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({
-      contentText: "↪ Переслано #4415 от Филипп (@filnickname), 2026-12-24\n> [видео 0:39]\n> короче при mfg 3",
+      contentText: "↪ Переслано #4415 от Филипп (@filnickname), 2026-12-25\n> [видео 0:39]\n> короче при mfg 3",
       telegramMessageIds: ["9001"],
     }));
     expect(result).toMatchObject({ delivered: true, sideEffectStatus: "completed" });

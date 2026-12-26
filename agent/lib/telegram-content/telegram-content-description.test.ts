@@ -134,13 +134,13 @@ describe("telegramContentDescription", () => {
 describe("telegramMessageContextNote", () => {
   it.each([
     ["a person", { forward_origin: { date: 1_793_000_000, sender_user: { first_name: "Иван", id: 1, is_bot: false, last_name: "Петров", username: "ivan" }, type: "user" } },
-      "↪ Переслано от Иван Петров (@ivan), 2026-10-26"],
+      "↪ Переслано от Иван Петров (@ivan), 2026-10-26 07:33 UTC"],
     ["a hidden person", { forward_origin: { date: 1_793_000_000, sender_user_name: "Скрытый", type: "hidden_user" } },
-      "↪ Переслано от Скрытый, 2026-10-26"],
+      "↪ Переслано от Скрытый, 2026-10-26 07:33 UTC"],
     ["a group", { forward_origin: { author_signature: "Анна", date: 1_793_000_000, sender_chat: { id: 1, title: "Чат", type: "supergroup" }, type: "chat" } },
-      "↪ Переслано из «Чат», автор Анна, 2026-10-26"],
+      "↪ Переслано из «Чат», автор Анна, 2026-10-26 07:33 UTC"],
     ["a channel", { forward_origin: { chat: { id: 1, title: "Новости", type: "channel" }, date: 1_793_000_000, message_id: 5, type: "channel" } },
-      "↪ Переслано из канала «Новости», 2026-10-26"],
+      "↪ Переслано из канала «Новости», 2026-10-26 07:33 UTC"],
     ["a reply to another chat", { external_reply: { chat: { id: 1, title: "Соседний чат", type: "supergroup" }, origin: { date: 1, sender_user_name: "x", type: "hidden_user" } } },
       "↩ Ответ на сообщение из «Соседний чат»"],
     ["a reply to a story", { reply_to_story: { chat: { id: 1, type: "private" }, id: 3 } }, "↩ Ответ на историю"],
@@ -158,9 +158,9 @@ describe("telegramMessageDisplay", () => {
 
   it("quotes every line a forward carries, so words written after it stay the sender's", () => {
     expect(telegramMessageDisplay({ forward_origin: forward }, "Встреча в пятницу\nв 15:00"))
-      .toBe("↪ Переслано от Иван, 2026-10-26\n> Встреча в пятницу\n> в 15:00");
+      .toBe("↪ Переслано от Иван, 2026-10-26 07:33 UTC\n> Встреча в пятницу\n> в 15:00");
     expect(telegramMessageDisplay({ forward_origin: forward, ...VENUE_31_10 }, null))
-      .toBe("↪ Переслано от Иван, 2026-10-26\n> 📍 Место «Чашка», Ленина Ул., д. 12 (food/coffeeshop) — 52.424577, 37.608176");
+      .toBe("↪ Переслано от Иван, 2026-10-26 07:33 UTC\n> 📍 Место «Чашка», Ленина Ул., д. 12 (food/coffeeshop) — 52.424577, 37.608176");
   });
 
   it("leaves the sender's own words of a reply to another chat unquoted", () => {

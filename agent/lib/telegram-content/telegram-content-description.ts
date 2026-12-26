@@ -194,10 +194,13 @@ export function telegramContentDescription(raw: Raw): string | null {
   return null;
 }
 
-/** The UTC calendar day, as the timeline's day separators name it. */
-function day(value: unknown): string | null {
+/**
+ * The minute with its zone: these words are written down before anybody's clock is known, and a bare UTC day is
+ * the day before for whatever was posted at night. With the zone named the model converts it.
+ */
+function minute(value: unknown): string | null {
   const seconds = finite(value);
-  return seconds === null ? null : new Date(seconds * 1_000).toISOString().slice(0, 10);
+  return seconds === null ? null : `${new Date(seconds * 1_000).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
 function personName(user: Raw | null): string | null {
@@ -216,7 +219,7 @@ function forwardNote(origin: Raw): string {
       : origin.type === "channel"
         ? `из канала ${quoted(text(record(origin.chat)?.title)) ?? "без названия"}`
         : `из ${quoted(text(record(origin.sender_chat)?.title)) ?? "чата"}`;
-  return ["↪ Переслано " + source, signature ? `автор ${signature}` : null, day(origin.date)].filter(Boolean).join(", ");
+  return ["↪ Переслано " + source, signature ? `автор ${signature}` : null, minute(origin.date)].filter(Boolean).join(", ");
 }
 
 export function telegramMessageContextNote(raw: Raw): string | null {

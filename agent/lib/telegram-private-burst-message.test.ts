@@ -130,7 +130,7 @@ describe("combineTelegramBurst", () => {
     const own = message({ text: "я завтра улетаю в Сочи" });
 
     for (const [head, expected] of [
-      [forwarded, "↪ Переслано от Иван, 2026-10-26\n> Встреча в пятницу\n\nя завтра улетаю в Сочи"],
+      [forwarded, "↪ Переслано от Иван, 2026-10-26 07:33 UTC\n> Встреча в пятницу\n\nя завтра улетаю в Сочи"],
       [sticker, "[стикер 😂]\n\nя завтра улетаю в Сочи"],
     ] as const) {
       const update = combineTelegramBurst([head, own]);

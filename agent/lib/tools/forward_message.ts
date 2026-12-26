@@ -17,6 +17,8 @@ import { defineTool, type ToolContext, type ToolDefinition } from "../../runtime
 import { z } from "zod";
 
 import { EMPTY_DELIVERY_MARKER } from "../../runtime/turn/step-history.js";
+import { chatTimezone } from "../chat-clock/chat-timezone.js";
+import { localMoment } from "../chat-clock/local-moment.js";
 import { groupMessageRepository, type GroupMessage } from "../message-links/group-message-repository.js";
 import { MESSAGE_NUMBER_PATTERN } from "../message-links/message-reference.js";
 import { ModelFacingError } from "../model-facing-error.js";
@@ -69,8 +71,8 @@ function authorOf(message: GroupMessage): string {
 }
 
 /** The forwarded message as the timeline writes a forward a person made, plus the record it repeats. */
-function forwardedText(number: string, message: GroupMessage): string {
-  const note = `↪ Переслано #${number} от ${authorOf(message)}, ${message.sentAt.slice(0, 10)}`;
+function forwardedText(number: string, message: GroupMessage, timezone: string): string {
+  const note = `↪ Переслано #${number} от ${authorOf(message)}, ${localMoment(new Date(message.sentAt), timezone).slice(0, 10)}`;
   const text = message.contentText?.trim();
   return text ? `${note}\n${text.split("\n").map((line) => `> ${line}`).join("\n")}` : note;
 }
@@ -93,6 +95,8 @@ async function forwardMessages(
       sideEffectStatus: "not_started",
     });
   }
+  // The day of the message as this chat counts it.
+  const timezone = await chatTimezone(ctx.session.auth) ?? "UTC";
   const found = await dependencies.findMessages(timelineTarget.groupId, numbers);
   const unknown = numbers.filter((number) => !found.has(number));
   if (unknown.length > 0) {
@@ -128,7 +132,7 @@ async function forwardMessages(
   const notForwarded = messageIds.length - telegramMessageIds.length;
   const projectionCompleted = await dependencies.recordTimeline(ctx, timelineTarget, {
     contentText: [
-      ...messages.map(({ message, number }) => forwardedText(number, message)),
+      ...messages.map(({ message, number }) => forwardedText(number, message, timezone)),
       // Telegram does not say which ones it left out, and the history must not claim they were sent.
       ...(notForwarded > 0 ? [`[Telegram переслал ${telegramMessageIds.length} из ${messageIds.length} сообщений, какие именно — неизвестно]`] : []),
     ].join("\n"),
