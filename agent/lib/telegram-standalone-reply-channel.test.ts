@@ -8,6 +8,8 @@
  *   directive; the delivery identity records that choice, which the outbox hashes on retry.
  * - A standalone answer still fails on a reply context that does not belong to this chat.
  * - Only the first message of a split answer would carry the reply, so a standalone split sends none.
+ * - An answer may name another message of the chat to go under (#652); a wrong number keeps the
+ *   ordinary reply. Links to messages go out as addresses while the journal keeps their numbers (#640).
  * - The memory usage line learns which kind of message carried it, final answer or a step.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,6 +23,7 @@ vi.mock("./group-connection/group-connection-repository.js", async (importOrigin
 
 const dependencies = vi.hoisted(() => ({
   deliverFinalOutput: vi.fn(),
+  findMessages: vi.fn(async (_groupId: string, _numbers: readonly string[]) => new Map<string, unknown>()),
   recordAgentResponse: vi.fn(),
 }));
 
@@ -43,6 +46,9 @@ vi.mock("./telegram-final-delivery.js", () => ({
 }));
 vi.mock("./telegram-group-journal-repository.js", () => ({
   telegramGroupJournalRepository: { recordAgentResponse: dependencies.recordAgentResponse },
+}));
+vi.mock("./message-links/group-message-repository.js", () => ({
+  groupMessageRepository: { find: dependencies.findMessages },
 }));
 vi.mock("./conversation-timeline-repository.js", () => ({
   conversationTimelineRepository: { recordAgentResponse: vi.fn() },
@@ -109,6 +115,57 @@ describe("group final-delivery reply binding", () => {
     expect(dependencies.recordAgentResponse).toHaveBeenCalledWith(expect.objectContaining({
       contentText: "Соседи, домофон снова не открывает дверь.",
     }));
+  });
+
+  const video = {
+    actorKind: "user", contentText: "ролик", entryId: "entry-video", messageThreadId: null, senderDisplayName: "Филипп",
+    senderUsername: "filnickname", sentAt: "2026-12-24T18:29:34.000Z", telegramMessageIds: ["7877"],
+  };
+
+  it("places the answer under the message the model named and journals that link", async () => {
+    dependencies.findMessages.mockResolvedValue(new Map([["4415", video]]));
+
+    const delivery = await complete("[[reply:#4415]]\n@anna, вот здесь он это и писал.");
+
+    expect(delivery.deliveryIdentity.replyParameters).toEqual({ allow_sending_without_reply: true, message_id: 7877 });
+    expect(delivery.answer.markdown).toBe("@anna, вот здесь он это и писал.");
+    expect(dependencies.recordAgentResponse).toHaveBeenCalledWith(expect.objectContaining({ replyToEntryId: "entry-video" }));
+  });
+
+  it("keeps the ordinary reply when the named message is not in this group", async () => {
+    dependencies.findMessages.mockResolvedValue(new Map());
+
+    const delivery = await complete("[[reply:#9999]]\nДа.");
+
+    expect(delivery.deliveryIdentity.replyParameters).toMatchObject({ message_id: 42 });
+    expect(dependencies.recordAgentResponse).toHaveBeenCalledWith(expect.objectContaining({ replyToEntryId: "entry-1" }));
+  });
+
+  it("sends message links as addresses and journals their numbers", async () => {
+    dependencies.findMessages.mockResolvedValue(new Map([["4415", video]]));
+
+    const delivery = await complete("[Филипп кидал его](#4415) 24 декабря.");
+
+    // The chat of this fixture is an ordinary group: it has no message addresses, so the words stay.
+    expect(delivery.answer.markdown).toBe("Филипп кидал его 24 декабря.");
+    expect(dependencies.recordAgentResponse).toHaveBeenCalledWith(expect.objectContaining({
+      contentText: "[Филипп кидал его](#4415) 24 декабря.",
+    }));
+  });
+
+  it("sends the address of the message in a supergroup", async () => {
+    dependencies.findMessages.mockResolvedValue(new Map([["4415", video]]));
+    const chatId = "-1003141219398";
+    const attributes = { ...context.session.auth.current.attributes, telegramChatId: chatId };
+    const session = { ...context.session, auth: { ...context.session.auth, current: { ...context.session.auth.current, attributes } } };
+
+    await (telegramTurnEvents as Record<string, any>)["message.completed"](
+      { finishReason: "stop", message: "[Филипп кидал его](#4415)" },
+      { state: { chatId, chatType: "supergroup" }, telegram: { chatId } },
+      { session },
+    );
+
+    expect(dependencies.deliverFinalOutput.mock.calls[0]?.[0].answer.markdown).toBe("[Филипп кидал его](https://t.me/c/3141219398/7877)");
   });
 
   it("keeps the reply-context integrity check for a standalone answer", async () => {

@@ -38,6 +38,7 @@ import { parseTelegramUpdate, type TelegramCallbackQuery, type TelegramMessage }
 import type { AgentScheduleSkipOutcome } from "../agent-schedules/agent-schedule-skip.js";
 import { skipAgentScheduleForDay } from "../agent-schedules/agent-schedule-skip.js";
 import { AppError } from "../app-error.js";
+import { withoutMessageAddresses } from "../message-links/message-reference.js";
 import { reminderOfferPressText } from "../reminder-offers/reminder-offer.js";
 import { telegramBaseContinuationToken } from "../telegram-reply-routing.js";
 import {
@@ -77,9 +78,12 @@ function skipPopUp(outcome: AgentScheduleSkipOutcome): string {
   return outcome.kind === "skipped" ? SKIPPED_POP_UP : SKIP_REFUSED_CAPTIONS[outcome.kind];
 }
 
-/** The words of the message on one line: its HTML tags and entities are rich-message markup. */
+/**
+ * The words of the message on one line: its HTML tags and entities are rich-message markup, and the
+ * address of a linked message is Telegram's own number, which the model never works with.
+ */
 function quote(text: string): string {
-  const words = text.replace(/<\/?[a-z][^>]*>/giu, " ")
+  const words = withoutMessageAddresses(text).replace(/<\/?[a-z][^>]*>/giu, " ")
     .replace(/&(?:lt|gt|quot|#39|apos);/gu, (entity) => ({ "&#39;": "'", "&apos;": "'", "&gt;": ">", "&lt;": "<", "&quot;": "\"" })[entity]!)
     .replaceAll("&amp;", "&");
   const flat = words.replace(/\s+/gu, " ").trim();

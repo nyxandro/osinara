@@ -11,6 +11,7 @@ import type {
   StoredTelegramAttachment,
   TelegramAttachmentImport,
 } from "./attachments/telegram-workspace-attachments.js";
+import { localMoment } from "./chat-clock/local-moment.js";
 import { formatCurrentTimeContext } from "./current-time.js";
 import type { ApplicationConversation } from "./conversation-repository.js";
 import type { ConversationAccess, RegisteredGroup } from "./family-access.js";
@@ -43,15 +44,17 @@ import type { BackgroundTask } from "./background-tasks/background-task-records.
 function groupPauseContext(
   group: RegisteredGroup | null,
   turnContext: Pick<PreparedTelegramGroupTurnContext, "visibleTimelineEntries">,
+  timezone: string | null,
 ): string | null {
   const pause = group?.lastPause;
   if (!pause) return null;
   const after = BigInt(pause.afterSequence);
   const spansPause = (turnContext.visibleTimelineEntries ?? []).some((entry) => BigInt(entry.sequenceId) <= after);
   if (!spansPause) return null;
+  const clock = timezone ?? "UTC";
   return [
     "<group_pause>",
-    `The agent was disconnected from this group from ${pause.startedAt.toISOString()} to ${pause.endedAt.toISOString()}.`,
+    `The agent was disconnected from this group from ${localMoment(pause.startedAt, clock)} to ${localMoment(pause.endedAt, clock)}.`,
     `Messages written in that time were not recorded and are unknown to you; in the history the pause falls after message ${pause.afterSequence}.`,
     "If someone refers to them, say you did not see them.",
     "</group_pause>",
@@ -85,6 +88,8 @@ export function buildTelegramTurnResult(input: {
   shownDuringTurn: TurnInterjectionContentKind | null;
   storedAttachments: readonly TelegramAttachmentImport[];
   timelineEntryId: string;
+  /** The chat's clock (`chatTimezone`); null while it is unknown. */
+  timezone: string | null;
   turnContext: PreparedTelegramGroupTurnContext;
   /** Announced to the model here, so only a block carrying it counts as the author's new message. */
   turnInterjectionMarker: string | null;
@@ -94,7 +99,7 @@ export function buildTelegramTurnResult(input: {
     // One line per turn: scope and role can differ between authors of a group. Delivery formatting
     // is a constant of the core instructions, not a per-turn fact.
     `Verified turn: scope ${input.access.memoryScopes.join(", ")}; role ${input.access.role}; actor ${input.actor.kind}.`,
-    formatCurrentTimeContext(input.turnStartedAt),
+    formatCurrentTimeContext(input.turnStartedAt, input.timezone),
   ];
   const storedFiles = input.storedAttachments.filter((item): item is StoredTelegramAttachment => !("unreceived" in item));
   if (storedFiles.length > 0) context.push(formatStoredTelegramAttachments(storedFiles));
@@ -114,7 +119,7 @@ export function buildTelegramTurnResult(input: {
   if (reminderOffers) context.push(reminderOffers);
   const backgroundTasks = formatBackgroundTasksContext(input.backgroundTasks, input.turnStartedAt);
   if (backgroundTasks) context.push(backgroundTasks);
-  const pause = groupPauseContext(input.group, input.turnContext);
+  const pause = groupPauseContext(input.group, input.turnContext, input.timezone);
   if (pause) context.push(pause);
   return {
     auth: {

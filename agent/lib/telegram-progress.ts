@@ -48,6 +48,8 @@ export type CompletedTelegramOutput =
     /** Set on the person's message once the text is delivered. */
     reaction?: TelegramMessageReactionEmoji;
     replyButtons?: CompletedReplyButtons;
+    /** The record number of the message the answer goes under, when the model named one (#652). */
+    replyTo?: string;
     standalone: boolean;
   }
   | { kind: "progress"; message: string; replyButtons?: CompletedReplyButtons }
@@ -90,7 +92,7 @@ export function completedTelegramOutput(data: {
   }
 
   // Each service line is removed in turn, so a reaction beside any of them is still the whole answer.
-  const { markdown: withButtons, standalone } = readTelegramStandaloneDirective(message);
+  const { markdown: withButtons, replyTo, standalone } = readTelegramStandaloneDirective(message);
   const { markdown: withReaction, replyButtons } = withoutReplyButtons(withButtons);
   const { emoji, found, markdown: answer } = readTelegramReactionDirective(withReaction);
   // An answer made of transport directives alone has no visible content to deliver.
@@ -108,6 +110,7 @@ export function completedTelegramOutput(data: {
     message: answer,
     ...(emoji === null ? {} : { reaction: emoji }),
     ...(replyButtons === undefined ? {} : { replyButtons }),
+    ...(replyTo === undefined ? {} : { replyTo }),
     standalone,
   };
 }

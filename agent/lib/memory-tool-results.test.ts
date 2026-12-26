@@ -38,6 +38,9 @@ const {
 }));
 
 // No database behind these records: none of them is about a person.
+vi.mock("./memory-source-message.js", () => ({
+  withSourceMessages: vi.fn(async (_auth: unknown, memories: readonly unknown[]) => [...memories]),
+}));
 vi.mock("./memory-subject-person.js", async (importOriginal) => ({
   ...await importOriginal<typeof import("./memory-subject-person.js")>(),
   loadMemorySubjectPeople: vi.fn(async () => new Map()),

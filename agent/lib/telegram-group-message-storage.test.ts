@@ -86,7 +86,7 @@ describe("what the model and the journal read for a message", () => {
       text: "",
     };
 
-    expect(telegramDisplayText(forwardedVideo)).toBe("↪ Переслано из канала «Новости», 2026-10-26\n> [видео 0:15]\n> смотри что нашёл");
+    expect(telegramDisplayText(forwardedVideo)).toBe("↪ Переслано из канала «Новости», 2026-10-26 07:33 UTC\n> [видео 0:15]\n> смотри что нашёл");
     // Routing reads only what the person wrote: a forwarded command or a note never addresses the bot.
     expect(telegramInboundText(forwardedVideo)).toBe("смотри что нашёл");
   });

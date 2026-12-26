@@ -26,7 +26,7 @@ import { SUBAGENT_TURN_RULES } from "./delegation-fragments.js";
 import { REMINDER_OFFER_RULES } from "./reminder-offer-fragments.js";
 import { LINK_AND_COPY_BUTTON_RULES, REPLY_BUTTON_RULES } from "./reply-button-fragments.js";
 import { telegramContentRules } from "./telegram-content-fragments.js";
-import { scheduledSendRules, TELEGRAM_NATIVE_SEND_RULES, TELEGRAM_WIDGET_RULES } from "./telegram-send-fragments.js";
+import { OWN_MESSAGE_RULES, scheduledSendRules, TELEGRAM_NATIVE_SEND_RULES, TELEGRAM_WIDGET_RULES } from "./telegram-send-fragments.js";
 import { TELEGRAM_WIDGETS_AVAILABLE } from "../widgets/widget-config.js";
 
 import {
@@ -60,8 +60,10 @@ import {
   GROUP_ADDRESSING,
   GROUP_HISTORY_PROTOCOL,
   GROUP_RESPONSE_OUTCOMES,
-  GROUP_STANDALONE_MESSAGE_RULES,
   GROUP_TIMELINE_TRUST,
+  groupAnswerPlaceRules,
+  groupMessageLinkRules,
+  scheduledGroupMentionRules,
 } from "./group-fragments.js";
 import {
   GUEST_CHILD_MEMORY,
@@ -284,6 +286,7 @@ function privateInstructions(
     scheduledRun || subagentTurn ? null : reactionRules(reactions),
     liveGifReplies(scheduledRun, subagentTurn) ? GIF_REPLY_RULES : null,
     scheduledRun || subagentTurn ? null : TELEGRAM_NATIVE_SEND_RULES,
+    scheduledRun || subagentTurn ? null : OWN_MESSAGE_RULES,
     liveWidgets(scheduledRun, subagentTurn) ? TELEGRAM_WIDGET_RULES : null,
     scenarioRun
       ? scheduledSendRules({ gifs: GIF_REPLIES_AVAILABLE, voice: true, widgets: TELEGRAM_WIDGETS_AVAILABLE })
@@ -365,10 +368,14 @@ function familyInstructions(
     ...sectionsFor(FAMILY_INSTRUCTION_SECTIONS, subagentTurn),
     scheduledRun || subagentTurn ? null : GROUP_RESPONSE_OUTCOMES,
     scheduledRun || subagentTurn ? null : SPOKEN_ASIDE_RULES,
-    scheduledRun || subagentTurn ? null : GROUP_STANDALONE_MESSAGE_RULES,
+    // A child answers its parent, who links the messages it names.
+    subagentTurn ? null : groupMessageLinkRules({ history: true, memory: true }),
+    scheduledRun || subagentTurn ? null : groupAnswerPlaceRules({ history: true }),
+    scenarioRun ? scheduledGroupMentionRules({ history: true }) : null,
     scheduledRun || subagentTurn ? null : reactionRules(reactions),
     liveGifReplies(scheduledRun, subagentTurn) ? GIF_REPLY_RULES : null,
     scheduledRun || subagentTurn ? null : TELEGRAM_NATIVE_SEND_RULES,
+    scheduledRun || subagentTurn ? null : OWN_MESSAGE_RULES,
     scenarioRun ? scheduledSendRules({ gifs: GIF_REPLIES_AVAILABLE, voice: true, widgets: false }) : null,
     scheduledRun || subagentTurn ? null : TURN_INTERJECTION_RULES,
     scheduledRun || subagentTurn ? null : BACKGROUND_TASK_RULES,
@@ -527,11 +534,15 @@ API keys the owner granted to this group are the one exception. ${SANDBOX_API_KE
     EXTERNAL_GROUP_MODEL_POLICY,
     scheduledRun || subagentTurn ? null : GROUP_RESPONSE_OUTCOMES,
     scheduledRun || subagentTurn ? null : SPOKEN_ASIDE_RULES,
-    scheduledRun || subagentTurn ? null : GROUP_STANDALONE_MESSAGE_RULES,
+    // A child answers its parent, who links the messages it names.
+    subagentTurn ? null : groupMessageLinkRules({ history: capabilities.has("list_group_history"), memory: includeApplicationCore }),
+    scheduledRun || subagentTurn ? null : groupAnswerPlaceRules({ history: capabilities.has("list_group_history") }),
+    scenarioRun ? scheduledGroupMentionRules({ history: capabilities.has("list_group_history") }) : null,
     scheduledRun || subagentTurn ? null : reactionRules(reactions),
     // GIF replies need no grant but belong to the application core of a live turn.
     includeApplicationCore && liveGifReplies(scheduledRun, subagentTurn) ? GIF_REPLY_RULES : null,
     includeApplicationCore && !scheduledRun && !subagentTurn ? TELEGRAM_NATIVE_SEND_RULES : null,
+    includeApplicationCore && !scheduledRun && !subagentTurn ? OWN_MESSAGE_RULES : null,
     includeApplicationCore && !scheduledRun && !subagentTurn ? chatNotesRules("external") : null,
     reminders ? GROUP_REMINDER_RULES : null,
     reminders ? GROUP_SCENARIO_RULES : null,

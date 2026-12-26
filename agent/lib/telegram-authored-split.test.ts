@@ -176,6 +176,22 @@ describe("splitTelegramAuthoredParts", () => {
   });
 });
 
+describe("a directive beside a collapsible block (#649)", () => {
+  const open = "<details><summary>Подробнее</summary>";
+
+  it("does not cut a block in two", () => {
+    expect(splitTelegramAuthoredParts(`итог\n\n${open}\n\nраз\n${directive}\nдва\n\n</details>\n${directive}\nдобивка`)).toEqual({
+      asides: ["добивка"],
+      main: `итог\n\n${open}\n\nраз\nдва\n\n</details>`,
+    });
+  });
+
+  it("still separates the parts when the author forgot to close the block", () => {
+    expect(splitTelegramAuthoredParts(`итог\n\n${open}\n\nраз\n${directive}\nдобивка`))
+      .toEqual({ asides: ["добивка"], main: `итог\n\n${open}\n\nраз` });
+  });
+});
+
 describe("stripTelegramAsideDirectives", () => {
   it("removes directives from the durable conversation projection", () => {
     const markdown = `Основной ответ\n${directive}\nдобивка`;

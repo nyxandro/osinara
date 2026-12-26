@@ -7,6 +7,7 @@
  * - `ModelMemoryEvidence`: safe provenance attached to repository retrieval results.
  * - `EVIDENCE_KIND_LEGEND`: one shared explanation of every evidence kind.
  * - `MEMORY_ABOUT_LEGEND`: one shared explanation of `about`.
+ * - `MEMORY_SOURCE_MESSAGE_LEGEND`: what to do with `sourceMessage` (#640).
  * - `toModelMemory`: removes database, identity, source, thread, and indexing metadata, and names the
  *   person the record is bound to.
  *
@@ -48,6 +49,8 @@ export interface ModelMemory {
   memoryRef: string;
   scope: MemoryScope;
   sensitivity: MemorySensitivity;
+  /** The message of the current group the record came from, `#4415` (`memory-source-message.ts`). */
+  sourceMessage?: string;
   /** Present only when this is not the current version of its property. */
   status?: MemoryItem["status"];
   /** The day the event happened, when it is known; absent means only the day it was written. */
@@ -74,6 +77,12 @@ export const MEMORY_ABOUT_LEGEND =
   "`about` is whom a record is bound to, stated by the server from the person's Telegram identity with their " +
   "current name and username; trust it over a name or username inside the text, which may be outdated, " +
   "belong to a namesake or be missing.";
+
+/** Beside the records and only when one of them has the number: the place is what makes it followed. */
+export const MEMORY_SOURCE_MESSAGE_LEGEND =
+  "`sourceMessage` is the message of this group a record was taken from. When your answer tells what such a " +
+  "record says, link the words that tell it to that message, for example `[решили 10 декабря](#871)`: people " +
+  "in the chat cannot see the record and check it by the message.";
 
 export function toModelMemory(
   memory: ReferencedMemoryItem,

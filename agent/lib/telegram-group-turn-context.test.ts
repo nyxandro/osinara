@@ -50,7 +50,7 @@ function dependencies(cursor: string | null) {
 const input = {
   applicationSessionId: "session-1",
   currentEntryId: "00000000-0000-4000-8000-000000000100",
-  currentSenderDisplayName: "Пух",
+  currentSenderDisplayName: "Пух", timezone: null,
   currentSenderUsername: "nyxandro",
   currentSequence: "100",
   groupId: "group-1",

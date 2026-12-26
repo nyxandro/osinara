@@ -21,6 +21,7 @@ import type { ToolContext } from "../../runtime/tool.js";
 
 import { AppError } from "../app-error.js";
 import type { TelegramVoiceFile } from "../groq-voice-transcription.js";
+import { localMoment } from "../chat-clock/local-moment.js";
 import { groupCanonicalContinuationToken } from "../sessions/group-canonical-token.js";
 import { telegramDisplayText, telegramForumTopicId, telegramInboundText } from "../telegram-group-message-storage.js";
 import {
@@ -68,6 +69,8 @@ export interface TurnInterjectionCollectorDependencies {
     | "routeSessionId"
     | "saveEarlyVoiceTranscript"
   >;
+  /** The chat's clock (`chatTimezone`): the messages name their time on it. */
+  timezone(ctx: ToolContext): Promise<string | null>;
   transcribeVoice(voice: TelegramVoiceFile): Promise<string>;
 }
 
@@ -93,15 +96,16 @@ interface Collection {
   routes: Map<string, Promise<string | null>>;
   scope: TurnInterjectionScope;
   signal: AbortSignal | undefined;
+  timezone: string | null;
   transcriptions: number;
 }
 
 /** The person's own words matter more than the message they answer. */
 const REPLY_TARGET_MAX_CHARACTERS = 1_000;
 
-function sentAt(message: TelegramMessage): string | null {
+function sentAt(message: TelegramMessage, timezone: string | null): string | null {
   const date = message.raw.date;
-  return typeof date === "number" && Number.isSafeInteger(date) ? new Date(date * 1_000).toISOString() : null;
+  return typeof date === "number" && Number.isSafeInteger(date) ? localMoment(new Date(date * 1_000), timezone ?? "UTC") : null;
 }
 
 function bounded(text: string): { text: string; truncated: boolean } {
@@ -191,7 +195,7 @@ async function plan(candidate: TurnInterjectionCandidate, collection: Collection
     if (!usable) {
       return {
         contentKind: "notice",
-        entry: { kind: "voice_unavailable", reason: "not_transcribed", sentAt: sentAt(message) },
+        entry: { kind: "voice_unavailable", reason: "not_transcribed", sentAt: sentAt(message, collection.timezone) },
         updateId: candidate.updateId,
       };
     }
@@ -203,7 +207,7 @@ async function plan(candidate: TurnInterjectionCandidate, collection: Collection
     return {
       contentKind: "voice",
       replyTo: await replyTo(message, collection),
-      sentAt: sentAt(message),
+      sentAt: sentAt(message, collection.timezone),
       transcript: candidate.voiceTranscript,
       updateId: candidate.updateId,
       voice: candidate.voice!,
@@ -218,7 +222,7 @@ async function plan(candidate: TurnInterjectionCandidate, collection: Collection
         caption: message.caption ? bounded(message.caption).text : null,
         count: 1 + candidate.albumMemberCount,
         kind: "attachment",
-        sentAt: sentAt(message),
+        sentAt: sentAt(message, collection.timezone),
       },
       updateId: candidate.updateId,
     };
@@ -229,7 +233,7 @@ async function plan(candidate: TurnInterjectionCandidate, collection: Collection
   const target = await replyTo(message, collection);
   return {
     contentKind: "text",
-    entry: { kind: "text", ...(target === undefined ? {} : { replyTo: target }), sentAt: sentAt(message), ...bounded(shown) },
+    entry: { kind: "text", ...(target === undefined ? {} : { replyTo: target }), sentAt: sentAt(message, collection.timezone), ...bounded(shown) },
     updateId: candidate.updateId,
   };
 }
@@ -328,6 +332,7 @@ export function createTurnInterjectionCollector(
       routes: new Map(),
       scope,
       signal: ctx.abortSignal,
+      timezone: await dependencies.timezone(ctx),
       transcriptions: 0,
     };
     // A retry of this call starts from scratch, so an earlier attempt's returned claims cannot be

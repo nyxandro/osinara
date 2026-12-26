@@ -380,12 +380,17 @@ export function createTelegramMessageHandler(repositories: TelegramMessageReposi
     const backgroundTasks = turnInterjectionMarker !== null
       ? await repositories.backgroundTasks.listForContext({ forumTopicId, telegramChatId: String(message.chat.id) })
       : [];
+    // Everything the turn is shown runs on one clock.
+    const timezone = await repositories.chatClock.timezoneOf({
+      familyId: access.familyId, groupType: group?.type ?? null, userId: access.userId,
+    });
     const deliveryAuthorization = telegramProactiveDeliveryAuthorization(decision, message);
     const pendingDeliveries = deliveryAuthorization
       ? await repositories.proactiveDeliveries.listPendingContext({
         ...deliveryAuthorization,
         applicationSessionId: appSession.id,
         now: turnStartedAt,
+        timezone,
       })
       : null;
     // The turn context shows the target's words when the timeline of the turn does not hold it, the
@@ -408,6 +413,7 @@ export function createTelegramMessageHandler(repositories: TelegramMessageReposi
           ...(replyTargetSnapshot === null ? {} : { replyTargetSnapshot }),
           replyTargetUnavailable: inboundTimeline.replyTargetUnavailable,
           replyToSequenceId: inboundTimeline.replyToSequenceId,
+          timezone,
           ...(group ? { triggeredBy: requireGroupTurnTrigger(groupTurnTrigger) } : {}),
         })
       : null;
@@ -466,6 +472,7 @@ export function createTelegramMessageHandler(repositories: TelegramMessageReposi
       turnInterjectionMarker,
       storedAttachments,
       timelineEntryId: inboundTimeline.entryId,
+      timezone,
       turnContext: preparedGroupTurnContext,
       turnStartedAt,
     });

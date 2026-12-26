@@ -258,7 +258,15 @@ describeWithDatabase("background task dispatcher", () => {
     const task = await createTestTask(fixture);
     const claimed = await backgroundTaskRepository.claimNextQueued(3, new Date());
     const access = await loadBackgroundTaskAccess(claimed!);
-    const { turnId } = await createBackgroundTaskTurn(database(), { access: access!, now: new Date(), purpose: { kind: "start" }, task: claimed! });
+    await database().query(
+      "INSERT INTO user_notification_settings (user_id, timezone, timezone_source, timezone_set_at) VALUES ($1, 'Asia/Tomsk', 'person', now())",
+      [fixture.userId],
+    );
+    const { turnId } = await createBackgroundTaskTurn(database(), {
+      access: access!, now: new Date("2026-12-26T21:29:49Z"), purpose: { kind: "start" }, task: claimed!,
+    });
+    const started = await database().query<{ input: string }>("SELECT input::text FROM agent_turns WHERE id = $1", [turnId]);
+    expect(started.rows[0]!.input).toContain("now: 2026-12-27T04:29:49+07:00");
     const { dispatcher, model } = harness(reply("Готово после перезапуска"));
     await run(dispatcher);
     expect(model.requests).toHaveLength(1);

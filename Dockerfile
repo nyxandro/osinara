@@ -174,6 +174,8 @@ RUN npm ci --ignore-scripts --prefix /opt/sandbox-tools \
     && unzip -q /tmp/chrome-linux64.zip -d /opt/sandbox-tools \
     && rm /tmp/chrome-linux64.zip \
     && ln -s /opt/sandbox-tools/chrome-linux64/chrome /usr/local/bin/osinara-chromium
+# Commands run on the chat's clock (`TZ`): without zone data `date` would silently stay on UTC.
+RUN test "$(TZ=Europe/Moscow date +%z)" = "+0300"
 WORKDIR /workspace
 CMD ["sleep", "infinity"]
 

@@ -35,6 +35,7 @@ import { TELEGRAM_OPEN_GROUP_REPEAT_PAUSE_MS } from "../config.js";
 import { AppError, isAppError } from "./app-error.js";
 import { conversationTimelineRepository } from "./conversation-timeline-repository.js";
 import { errorCauseFields, isTelegramTransportFailure } from "./error-cause.js";
+import { withGroupMessageLinks } from "./message-links/answer-messages.js";
 import { REMINDER_OFFERS_ATTRIBUTE } from "./reminder-offers/reminder-offer.js";
 import type { ReplyButtonRows } from "./reply-buttons/reply-button-contract.js";
 import { turnReplyButtons, type TurnReplyButtons } from "./reply-buttons/reply-button-delivery.js";
@@ -113,6 +114,8 @@ export function telegramAnswerPlan(input: {
   readonly message: string;
   readonly replyButtonRows: ReplyButtonRows | null;
   readonly replyParameters: TelegramReplyParameters | undefined;
+  /** The journal record the answer goes under when the model chose it; the triggering one otherwise. */
+  readonly replyToEntryId?: string;
   readonly scheduled: ScheduledDeliveryMetadata | null;
 }): TelegramAnswerPlan {
   const attributes = input.ctx.session.auth.current?.attributes;
@@ -130,7 +133,7 @@ export function telegramAnswerPlan(input: {
       conversationId: stringAttribute(attributes, "telegramConversationId"),
       forumTopicId: input.scheduled?.forumTopicId ?? stringAttribute(attributes, "telegramForumTopicId"),
       groupId: input.scheduled?.groupId ?? stringAttribute(attributes, "groupId"),
-      replyToEntryId: stringAttribute(attributes, "telegramTimelineEntryId"),
+      replyToEntryId: input.replyToEntryId ?? stringAttribute(attributes, "telegramTimelineEntryId"),
     },
     message: input.message,
     replyButtonAttributes: Object.keys(replyButtonAttributes).length === 0 ? null : replyButtonAttributes,
@@ -228,10 +231,16 @@ export async function sendTelegramAnswer(input: {
   const { channel, plan, replyButtons } = input;
   const durableText = stripTelegramAsideDirectives(plan.message);
   const replyParameters = plan.replyParameters ?? undefined;
-  // Files the answer shows are read with the chat's rights and go inside its rich message.
+  // Files the answer shows are read with the chat's rights and go inside its rich message. The plan
+  // and the journal keep the record numbers of linked messages; only the sent text has addresses.
   const answer = await prepareTelegramAnswerFiles({
     agentTurnId: plan.agentTurnId,
-    markdown: plan.scheduledSession ? durableText : plan.message,
+    markdown: await withGroupMessageLinks({
+      groupId: plan.journal.groupId,
+      markdown: plan.scheduledSession ? durableText : plan.message,
+      telegramChatId: plan.target.chatId,
+      turnId: plan.agentTurnId,
+    }),
     workspace: () => plan.workspace,
   });
   return await deliverTelegramFinalOutput({

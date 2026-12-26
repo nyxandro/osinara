@@ -11,8 +11,11 @@
  * The memory block lives in the system prompt of this turn only. The retrieved payload is then
  * lifted into the turn tail at the transport boundary by `lib/prompt/turn-memory-projection.ts`;
  * service notices stay in the instruction prefix. The profile card is a user-role block: the runtime
- * writes it into history, so its facts stay in front of the model on the next turns.
+ * writes it into history, so its facts stay in front of the model on the next turns. The dates of the
+ * records are on the chat's clock, like everything else the turn shows.
  */
+import { onChatClock } from "../lib/chat-clock/chat-timezone.js";
+import { withLocalMomentsInText } from "../lib/chat-clock/local-moment.js";
 import { resolveMemoryBlock } from "../lib/prompt/turn-blocks.js";
 import { isMemoryReviewSession } from "../lib/memory-review/memory-review-session.js";
 import type { InstructionBlock, InstructionResolver } from "../runtime/prompt/turn-instructions.js";
@@ -25,6 +28,8 @@ export const retrievedMemoryInstructions: InstructionResolver = {
     const resolved: InstructionBlock[] = [];
     if (blocks.memory !== null) resolved.push({ content: blocks.memory, role: "system" });
     if (blocks.profileCard !== null) resolved.push({ content: blocks.profileCard, role: "user" });
-    return resolved;
+    if (resolved.length === 0) return resolved;
+    return await onChatClock(ctx.session.auth, resolved, (shown, timezone) =>
+      shown.map((block) => ({ ...block, content: withLocalMomentsInText(block.content, timezone) })));
   },
 };

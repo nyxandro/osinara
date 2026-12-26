@@ -7,9 +7,11 @@
  *   none. The first open is stored, and every later open must mount the same folders. Each command
  *   gets the API keys granted to those folders' workspaces. A guest's sandbox (#471) runs on a network of its
  *   own, so nothing the owner opened to the family's sandboxes reaches it.
+ *   Commands run on the clock of the chat (`TZ`): `date` and file times then read like the rest of the turn.
  */
 import type { Pool } from "pg";
 
+import { chatTimezone } from "./lib/chat-clock/chat-timezone.js";
 import { apiKeySandboxEnvironment } from "./lib/api-keys/api-key-environment.js";
 import { loadGuestAccessPolicy } from "./lib/guests/guest-repository.js";
 import { isMemoryReviewSession } from "./lib/memory-review/memory-review-session.js";
@@ -34,7 +36,12 @@ export function createSessionSandboxes(dependencies: { readonly baseUrl?: string
     // A personal folder means a person's own trusted sandbox; it is a guest's when their family is a guest's own.
     const ownNetwork = authorization !== null && mounts.some((mount) => mount.mountPoint === "personal") &&
       await loadGuestAccessPolicy(authorization.familyId) !== null;
-    const environment = () => apiKeySandboxEnvironment(mounts.map((mount) => mount.workspaceId));
+    const environment = async () => {
+      const [keys, timezone] = await Promise.all([
+        apiKeySandboxEnvironment(mounts.map((mount) => mount.workspaceId)), chatTimezone(session.auth),
+      ]);
+      return { ...(timezone === null ? {} : { TZ: timezone }), ...keys };
+    };
     let stored = await loadSandboxState(dependencies.database, session.id);
     const open = () => openRunnerSandbox({ baseUrl: dependencies.baseUrl, environment, ownNetwork, sessionId: session.id, stored, use });
     const sandbox = open();

@@ -21,6 +21,8 @@ import { linkPreviewOptions } from "../../runtime/telegram/link-preview.js";
 import { TELEGRAM_API_REQUEST_TIMEOUT_MS, TELEGRAM_RICH_MEDIA_UPLOAD_TIMEOUT_MS } from "../../config.js";
 import { AppError } from "../app-error.js";
 import type { ProactiveDeliveryReceipt } from "../proactive-deliveries/proactive-delivery-repository.js";
+import { withGroupMessageLinks } from "../message-links/answer-messages.js";
+import { withMessageAddresses } from "../message-links/message-reference.js";
 import { reminderReplyButtons } from "../reply-buttons/reply-button-delivery.js";
 import { sentRichMediaOf, telegramRichMessageRequest, type SentRichMedia } from "../telegram-rich-messages.js";
 import type { ClaimedReminder } from "./reminder-dispatch-repository.js";
@@ -134,6 +136,20 @@ async function discardReminderButtons(buttons: { discard(): Promise<void> }, rem
   }
 }
 
+/** Links to messages of the reminder's group (#640); a reminder is not lost over a lookup, only its links are. */
+async function linkedReminderBody(job: ClaimedReminder, body: string): Promise<string> {
+  try {
+    return await withGroupMessageLinks({ groupId: job.groupId, markdown: body, telegramChatId: job.telegramChatId, turnId: `reminder:${job.id}` });
+  } catch (error) {
+    console.error(JSON.stringify({
+      code: "AGENT_REMINDER_LINKS_FAILED",
+      error: error instanceof Error ? error.message : String(error),
+      reminderId: job.id,
+    }));
+    return withMessageAddresses(body, new Map());
+  }
+}
+
 /** The start of Telegram's own reason for a refusal: an error text that may quote a tag. */
 function telegramDescription(body: unknown): { description?: string } {
   return typeof body === "object" && body !== null && "description" in body && typeof body.description === "string"
@@ -146,7 +162,8 @@ export async function deliverTelegramReminder(job: ClaimedReminder): Promise<Pro
     ? `Доставлено с задержкой. Изначальное время: ${formatScheduledTime(job)} (${job.timezone}).`
     : null;
   const text = [REMINDER_HEADER, job.content, delayedNotice].filter(Boolean).join("\n\n");
-  const prepared = await prepareReminderFiles(job, reminderBody(job.content, delayedNotice));
+  // The receipt and the history keep the record numbers of linked messages, as an answer's do.
+  const prepared = await prepareReminderFiles(job, await linkedReminderBody(job, reminderBody(job.content, delayedNotice)));
   // Buttons need a rich message and are staged with its text, so it is laid out for them first.
   const buttoned = job.buttons === null ? null : presentReminder(prepared, { replyButtons: true });
   const buttons = buttoned?.format === "rich"

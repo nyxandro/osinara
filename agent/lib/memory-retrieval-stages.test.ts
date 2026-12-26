@@ -10,6 +10,9 @@ vi.mock("./memory-embedding-client.js", () => ({
 vi.mock("./memory-retrieval-repository.js", () => ({ memoryRetrievalRepository: { searchAuthorized: mocks.search } }));
 vi.mock("./memory-thread-brief-repository.js", () => ({ memoryThreadBriefRepository: { activate: mocks.threads } }));
 // The selected records stand for search results with no database behind them; none is about a person.
+vi.mock("./memory-source-message.js", () => ({
+  withSourceMessages: vi.fn(async (_auth: unknown, memories: readonly unknown[]) => [...memories]),
+}));
 vi.mock("./memory-subject-person.js", async (importOriginal) => ({
   ...await importOriginal<typeof import("./memory-subject-person.js")>(),
   loadMemorySubjectPeople: vi.fn(async () => new Map()),

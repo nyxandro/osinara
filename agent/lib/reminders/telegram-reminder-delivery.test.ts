@@ -15,6 +15,8 @@
  *   file is read with the rights of the reminder's author and goes inside the message; one that
  *   cannot go leaves a visible line; the files of a message with buttons stay with its set. Files
  *   that cannot be read at all cost the reminder nothing but their lines: it is never sent twice.
+ * - A link to a message of the group goes out as its address, and the receipt keeps the number (#640);
+ *   a failed lookup leaves the words.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -29,6 +31,9 @@ vi.mock("../answer-files/answer-file-resolution.js", async (importOriginal) => (
   ...await importOriginal<typeof import("../answer-files/answer-file-resolution.js")>(),
   answerFileResolver: resolver,
 }));
+
+const groupMessages = vi.hoisted(() => ({ find: vi.fn() }));
+vi.mock("../message-links/group-message-repository.js", () => ({ groupMessageRepository: groupMessages }));
 
 import type { ResolvedAnswerFile } from "../answer-files/answer-file-resolution.js";
 import type { ClaimedReminder } from "./reminder-dispatch-repository.js";
@@ -121,6 +126,33 @@ describe("deliverTelegramReminder", () => {
         "Доставлено с задержкой. Изначальное время: 13 июл. 2026 г., 09:00 (Europe/Moscow).",
       ].join("\n\n"),
     });
+  });
+
+  it("links to the message of the group the reminder is about", async () => {
+    groupMessages.find.mockResolvedValue(new Map([["4415", { telegramMessageIds: ["7877"] }]]));
+    const fetchImplementation = vi.fn<typeof fetch>(async () => sent(504));
+    vi.stubGlobal("fetch", fetchImplementation);
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "test-token");
+    const job = { ...delayedJob, content: "Ответить на [вопрос Филиппа](#4415)", delayed: false, telegramChatId: "-1003141219398" };
+
+    const receipt = await deliverTelegramReminder(job);
+
+    expect(groupMessages.find).toHaveBeenCalledWith(job.groupId, ["4415"]);
+    expect(String(fetchImplementation.mock.calls[0]?.[1]?.body)).toContain("[вопрос Филиппа](https://t.me/c/3141219398/7877)");
+    expect(receipt.text).toContain("[вопрос Филиппа](#4415)");
+  });
+
+  it("sends the words when the linked message cannot be looked up", async () => {
+    groupMessages.find.mockRejectedValue(new Error("no connection"));
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const fetchImplementation = vi.fn<typeof fetch>(async () => sent(505));
+    vi.stubGlobal("fetch", fetchImplementation);
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "test-token");
+
+    await deliverTelegramReminder({ ...delayedJob, content: "Ответить на [вопрос Филиппа](#4415)", delayed: false });
+
+    expect(String(fetchImplementation.mock.calls[0]?.[1]?.body)).toContain("Ответить на вопрос Филиппа");
+    expect(String(log.mock.calls[0]?.[0])).toContain("AGENT_REMINDER_LINKS_FAILED");
   });
 
   it("sends a reminder with several links without the card of the first one (#635)", async () => {

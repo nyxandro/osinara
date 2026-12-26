@@ -2,7 +2,7 @@
  * Current-time context and model-facing tool tests.
  *
  * Constructs covered:
- * - `formatCurrentTimeContext`: emits a trusted turn-start UTC snapshot.
+ * - `formatCurrentTimeContext`: emits a trusted turn-start snapshot on the chat's clock.
  * - `get_current_time`: returns configured or explicitly requested local civil time.
  * - Invalid IANA timezones fail with a stable actionable error.
  */
@@ -30,13 +30,21 @@ import { formatCurrentTimeContext } from "./current-time.js";
 const context = { callId: "call-1", session: { auth: { current: null } } } as ToolContext;
 
 describe("formatCurrentTimeContext", () => {
-  it("formats an unambiguous turn-start UTC snapshot", () => {
-    expect(formatCurrentTimeContext(new Date("2026-07-30T15:24:18.000Z"))).toBe([
+  it("shows the clock and the day of the chat", () => {
+    expect(formatCurrentTimeContext(new Date("2026-12-26T21:29:49.000Z"), "Europe/Moscow")).toBe([
       "<current_time>",
-      "captured_at_utc: 2026-07-30T15:24:18.000Z",
+      "now: 2026-12-27T00:29:49+03:00",
+      "weekday: Sunday",
+      "timezone: Europe/Moscow",
       "precision: turn_start",
       "</current_time>",
     ].join("\n"));
+  });
+
+  it("says that the time is UTC while the person's timezone is unknown", () => {
+    const context = formatCurrentTimeContext(new Date("2026-12-26T21:29:49.000Z"), null);
+
+    expect(context).toContain("now: 2026-12-26T21:29:49+00:00\nweekday: Saturday\ntimezone: unknown; this is UTC");
   });
 });
 
@@ -51,7 +59,7 @@ describe("get_current_time", () => {
       } } },
     } as unknown as ToolContext;
     await expect(getCurrentTime.execute({}, external)).resolves.toMatchObject({
-      capturedAtUtc: "2026-07-30T15:24:18.000Z", localTime: "18:24:18",
+      capturedAt: "2026-07-30T15:24:18.000Z", localTime: "18:24:18",
       timezone: "Europe/Moscow", timezoneSource: "group_config",
     });
     await expect(getCurrentTime.execute({ timezone: "Asia/Tokyo" }, external)).resolves.toMatchObject({
@@ -75,7 +83,7 @@ describe("get_current_time", () => {
     dependencies.findUserTimezone.mockResolvedValue("Europe/Moscow");
 
     await expect(getCurrentTime.execute({}, context)).resolves.toEqual({
-      capturedAtUtc: "2026-07-30T15:24:18.000Z",
+      capturedAt: "2026-07-30T15:24:18.000Z",
       localDate: "2026-07-30",
       localTime: "18:24:18",
       timezone: "Europe/Moscow",
@@ -87,7 +95,7 @@ describe("get_current_time", () => {
 
   it("uses an explicit IANA timezone without reading user settings", async () => {
     await expect(getCurrentTime.execute({ timezone: "Asia/Tokyo" }, context)).resolves.toEqual({
-      capturedAtUtc: "2026-07-30T15:24:18.000Z",
+      capturedAt: "2026-07-30T15:24:18.000Z",
       localDate: "2026-07-31",
       localTime: "00:24:18",
       timezone: "Asia/Tokyo",
@@ -102,7 +110,7 @@ describe("get_current_time", () => {
     dependencies.findUserTimezone.mockResolvedValue(null);
 
     await expect(getCurrentTime.execute({}, context)).resolves.toEqual({
-      capturedAtUtc: "2026-07-30T15:24:18.000Z",
+      capturedAt: "2026-07-30T15:24:18.000Z",
       localDate: null,
       localTime: null,
       note: "The person's timezone is unknown: utcDate and utcWeekday are for UTC, and the local date may differ near midnight.",

@@ -15,7 +15,7 @@ const ISO_DATETIME_WITH_OFFSET = z.iso.datetime({ offset: true });
 export function isoDateTimeWithOffset(description: string) {
   return z.string()
     .refine((value) => ISO_DATETIME_WITH_OFFSET.safeParse(value).success, {
-      message: "Ожидается ISO 8601 datetime с UTC offset, например 2026-07-31T16:00:00Z",
+      message: "Ожидается ISO 8601 datetime с UTC offset, например 2026-07-31T19:00:00+03:00",
     })
     .meta({ format: "date-time" })
     .describe(description);

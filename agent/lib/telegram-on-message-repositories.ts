@@ -18,6 +18,7 @@ import {
   createTelegramWorkspaceAttachmentImporter,
   type TelegramAttachmentImport,
 } from "./attachments/telegram-workspace-attachments.js";
+import { chatTimezoneRepository } from "./chat-clock/chat-timezone.js";
 import { conversationRepository } from "./conversation-repository.js";
 import { conversationTimelineRepository } from "./conversation-timeline-repository.js";
 import { familyRepository, type FamilyRepository } from "./family-repository.js";
@@ -77,6 +78,7 @@ export interface TelegramMessageRepositories {
   apiKeys: Pick<ProjectionPublisher, "publish">;
   family: Pick<FamilyRepository, "claimInvitation">;
   groupContext: { prepare: TelegramGroupTurnContextPreparer };
+  chatClock: typeof chatTimezoneRepository;
   hitl: Pick<TelegramHitlApprovalRepository, "authorizeReply">;
   journal: Pick<TelegramGroupJournalRepository, "record">;
   memoryReview: Pick<typeof memoryReviewRepository, "observeGroupMessage">;
@@ -92,6 +94,7 @@ export interface TelegramMessageRepositories {
 
 // Production wiring stays separate from authorization flow so tests can replace every side effect.
 export const productionTelegramMessageRepositories = {
+  chatClock: chatTimezoneRepository,
   attachmentReferences: telegramGroupAttachmentRepository,
   attachments: createTelegramWorkspaceAttachmentImporter({
     download: downloadTelegramAttachment,

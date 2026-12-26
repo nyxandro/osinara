@@ -25,7 +25,7 @@ gws calendar +insert --summary <TEXT> --start <TIME> --end <TIME>
 |------|----------|---------|-------------|
 | `--calendar` | - | primary | Calendar ID (default: primary) |
 | `--summary` | ✓ | - | Event summary/title |
-| `--start` | ✓ | - | Start time (ISO 8601, e.g., 2024-01-01T10:00:00Z) |
+| `--start` | ✓ | - | Start time (ISO 8601, e.g., 2024-01-01T10:00:00+03:00) |
 | `--end` | ✓ | - | End time (ISO 8601) |
 | `--location` | - | - | Event location |
 | `--description` | - | - | Event description/body |

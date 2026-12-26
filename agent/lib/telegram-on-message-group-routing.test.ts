@@ -272,6 +272,7 @@ describe("createTelegramMessageHandler group routing", () => {
       messageThreadId: "42",
       replyTargetUnavailable: false,
       replyToSequenceId: null,
+      timezone: "Europe/Moscow",
       triggeredBy: "mention",
     });
     expect(result?.message).toContain("предыдущая реплика");
