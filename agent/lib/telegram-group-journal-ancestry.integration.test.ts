@@ -161,6 +161,41 @@ describeWithDatabase("Telegram group journal ancestry and retention", () => {
     ]);
   });
 
+  it("climbs five answers above the reply target and leaves out the far ones this session wrote", async () => {
+    const { familyId, ownerId } = await createOwnedFamily("deep-ancestry");
+    const group = await telegramGroupAdministrationRepository.registerGroup({
+      familyId, messageMode: "addressed_only", requestedBy: ownerId, telegramChatId: "-1001",
+      title: "Внешняя группа", toolAllowlist: [], type: "external",
+    });
+    const chain = async (id: number) => await telegramGroupJournalRepository.record(group.groupId, {
+      ...message({ id: String(id), text: `звено ${id}` }),
+      ...(id === 1 ? {} : { replyToMessage: { chat: message({ id: "1" }).chat, from: message({ id: "1" }).from, messageId: String(id - 1) } }),
+    });
+    for (let id = 1; id <= 8; id += 1) await chain(id);
+    const current = await chain(9);
+    const list = async (applicationSessionId: string) => (await telegramGroupJournalRepository.listIncremental({
+      afterSequence: "8", anchorEntryId: current.entryId, applicationSessionId, beforeSequence: current.sequenceId,
+      groupId: group.groupId, limit: 50, messageThreadId: null,
+    })).entries.map((entry) => entry.sequenceId);
+
+    // The target is #8, five answers above it reach #3; #1 and #2 stay for `list_group_history`.
+    expect(await list("00000000-0000-4000-8000-000000000099")).toEqual(["3", "4", "5", "6", "7", "8"]);
+    const session = (await database().query<{ id: string }>(
+      `INSERT INTO conversation_sessions
+         (thread_id, generation, family_id, group_id, scope, kind, conversation_key, continuation_token, started_at, last_activity_at)
+       VALUES (gen_random_uuid(), 0, $1, $2, 'group', 'canonical', 'deep-ancestry', 'deep-ancestry', now(), now()) RETURNING id`,
+      [familyId, group.groupId],
+    )).rows[0]!.id;
+    await database().query(
+      "UPDATE telegram_group_messages SET application_session_id = $2 WHERE group_id = $1 AND sequence_id IN (4, 7)",
+      [group.groupId, session],
+    );
+    expect(await list(session)).toEqual(["3", "5", "6", "7", "8"]);
+    expect((await telegramGroupJournalRepository.listRecent({
+      anchorEntryId: current.entryId, beforeSequence: "2", groupId: group.groupId, limit: 1, messageThreadId: null,
+    })).map((entry) => entry.sequenceId)).toEqual(["1", "3", "4", "5", "6", "7", "8"]);
+  });
+
   it("captures an unobserved raw reply attachment without a second timeline entry", async () => {
     const { familyId, ownerId } = await createOwnedFamily("raw-reply-image");
     const group = await telegramGroupAdministrationRepository.registerGroup({

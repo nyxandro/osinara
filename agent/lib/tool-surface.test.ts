@@ -20,6 +20,7 @@ const AGENT_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const EXPECTED_TOOL_MODULES = [
   "background_task.ts",
   "export_memory.ts",
+  "forward_message.ts",
   "get_current_time.ts",
   "get_memory_source.ts",
   "import_telegram_attachment.ts",

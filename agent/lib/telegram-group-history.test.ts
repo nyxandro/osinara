@@ -85,7 +85,7 @@ describe("Telegram group history", () => {
   });
 
   it("passes practical bounded filters to the repository", async () => {
-    const repository = { search: vi.fn().mockResolvedValue({ entries: [], nextBeforeSequence: null }) };
+    const repository = { search: vi.fn().mockResolvedValue({ entries: [], nextBeforeSequence: null, total: 0 }) };
 
     await searchTelegramGroupHistory(repository, { query: "ужин", limit: 20 }, context({
       familyId: "family-1",
@@ -148,5 +148,49 @@ describe("Telegram group history", () => {
       code: "AGENT_GROUP_HISTORY_DATE_INVALID",
     });
     expect(repository.search).not.toHaveBeenCalled();
+  });
+
+  describe("beyond a page of messages (#640)", () => {
+    const group = context({ groupId: "group-1", groupType: "family_private" });
+    const period = { from: "2026-12-20T00:00:00Z", to: "2026-12-22T00:00:00Z", view: "topics" as const };
+
+    it("tells the full number of matches and where a discussion began", async () => {
+      const repository = { search: vi.fn().mockResolvedValue({ entries: [], nextBeforeSequence: null, threadRoot: "12", total: 57 }) };
+
+      expect(await searchTelegramGroupHistory(repository, { limit: 1, threadOf: "15" }, group))
+        .toEqual({ entries: [], nextBeforeSequence: null, threadRoot: "12", total: 57 });
+      expect(repository.search).toHaveBeenCalledWith(expect.objectContaining({ groupId: "group-1", threadOf: "15" }));
+    });
+
+    it("sums up a period of this group with short first messages", async () => {
+      const start = {
+        actorId: "telegram:1", actorKind: "user", contentText: "ф".repeat(400), messageKind: "text", messageThreadId: null,
+        replyToSequenceId: null, senderDisplayName: "Анна", senderUsername: "anna", sentAt: "2026-12-20T10:00:00.000Z", sequenceId: "12",
+        telegramMessageId: "8400", telegramUserId: "101",
+      } as const;
+      const readTopics = vi.fn().mockResolvedValue({
+        days: [{ date: "2026-12-20", messages: 3 }], messages: 3,
+        topics: [{ lastAt: "2026-12-20T12:00:00.000Z", messages: 3, participants: 2, start }],
+      });
+
+      const result = await searchTelegramGroupHistory({ search: vi.fn() }, period, group, readTopics);
+
+      expect(readTopics).toHaveBeenCalledWith({
+        from: new Date(period.from), groupId: "group-1", limit: 15, to: new Date(period.to),
+      });
+      expect(result).toMatchObject({ messages: 3, topics: [{ messages: 3, participants: 2, start: { sequence: "12", username: "anna" } }] });
+      expect(JSON.stringify(result)).not.toContain("8400");
+      expect((result as { topics: Array<{ start: { content: string } }> }).topics[0]!.start.content).toBe(`${"ф".repeat(300)}…`);
+    });
+
+    it.each([
+      ["without a period", { view: "topics" as const }],
+      ["over a period longer than a month", { ...period, from: "2026-10-01T00:00:00Z" }],
+      ["with a filter it would ignore", { ...period, query: "кондиционер" }],
+      ["with the ends of the period swapped", { ...period, from: period.to, to: period.from }],
+    ])("refuses topics %s", async (_name, input) => {
+      await expect(searchTelegramGroupHistory({ search: vi.fn() }, input, group, vi.fn()))
+        .rejects.toMatchObject({ code: "AGENT_GROUP_HISTORY_TOPICS_INPUT_INVALID" });
+    });
   });
 });

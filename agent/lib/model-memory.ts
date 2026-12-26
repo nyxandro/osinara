@@ -48,6 +48,8 @@ export interface ModelMemory {
   memoryRef: string;
   scope: MemoryScope;
   sensitivity: MemorySensitivity;
+  /** The message of the current group the record came from, `#4415` (`memory-source-message.ts`). */
+  sourceMessage?: string;
   /** Present only when this is not the current version of its property. */
   status?: MemoryItem["status"];
   /** The day the event happened, when it is known; absent means only the day it was written. */

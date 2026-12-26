@@ -23,6 +23,7 @@ import {
   offeredMemoryEvidence,
   type OfferedMemoryEvidence,
 } from "../memory-observability.js";
+import { withSourceMessages } from "../memory-source-message.js";
 import { loadMemorySubjectPeople } from "../memory-subject-person.js";
 import { toModelMemory, type ModelMemory } from "../model-memory.js";
 
@@ -67,7 +68,7 @@ export default defineTool({
           to: to ?? LATEST_SEARCHABLE_DAY,
         });
         const people = await loadMemorySubjectPeople(window.map((item) => item.id));
-        found = window.map((item) => toModelMemory(item, people.get(item.id) ?? null));
+        found = await withSourceMessages(auth, window.map((item) => toModelMemory(item, people.get(item.id) ?? null)));
         await recordToolShows(ctx, found.map((item) => item.memoryRef), "search");
         return found;
       }

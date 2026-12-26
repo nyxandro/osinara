@@ -32,6 +32,7 @@ import {
 import type { MemoryAuthorization } from "./memory-context.js";
 import type { ModelMemory } from "./model-memory.js";
 import { EVIDENCE_KIND_LEGEND, MEMORY_ABOUT_LEGEND, toModelMemory } from "./model-memory.js";
+import { withSourceMessages } from "./memory-source-message.js";
 import { loadMemorySubjectPeople } from "./memory-subject-person.js";
 import { memoryRetrievalRepository } from "./memory-retrieval-repository.js";
 import { currentTelegramMessageText } from "./telegram-group-turn-context.js";
@@ -190,10 +191,9 @@ export async function retrieveRelevantMemories(
   return {
     // An explicit search never abstains: the model asked on purpose.
     diagnostics: queryDiagnostics(prepared, retrieval.diagnostics, embeddings.length > 0, false),
-    memories: [
-      // The search already joined the person for ranking; no second read for the same records.
-      ...retrieval.results.map((result) => toModelMemory(result.memory, result.subjectPerson, result.sourceEvidence)),
-    ],
+    // The search already joined the person for ranking; no second read for the same records.
+    memories: await withSourceMessages(auth, retrieval.results.map((result) =>
+      toModelMemory(result.memory, result.subjectPerson, result.sourceEvidence))),
     rankingByMemoryRef: memoryRankingByRef(retrieval.results),
   };
 }
@@ -225,10 +225,8 @@ export async function retrieveMemoryTurnContext(
       window,
     });
     const people = await loadMemorySubjectPeople(selection.selected.map((selected) => selected.memory.id));
-    const memories: ModelMemory[] = [
-      ...selection.selected.map((selected) =>
-        toModelMemory(selected.memory, people.get(selected.memory.id) ?? null, selected.sourceEvidence)),
-    ];
+    const memories = await withSourceMessages(auth, selection.selected.map((selected) =>
+      toModelMemory(selected.memory, people.get(selected.memory.id) ?? null, selected.sourceEvidence)));
     phase = "threads";
     // A message that asked memory nothing gets no threads either: silence is the whole block.
     const threads = selection.abstained

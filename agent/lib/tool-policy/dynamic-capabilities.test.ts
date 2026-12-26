@@ -189,6 +189,7 @@ describe("dynamic capability resolver", () => {
         ...ALWAYS_AVAILABLE_SANDBOX_FILE_TOOL_NAMES,
         "load_skill",
         "agent",
+        "forward_message",
         // Attachments are baseline access; image inspection needs a model that sees images.
         "import_telegram_attachment",
         "manage_behavior_preference",

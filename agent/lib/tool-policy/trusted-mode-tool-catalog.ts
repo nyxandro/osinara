@@ -19,6 +19,7 @@ import getCurrentTime from "../tools/get_current_time.js";
 import getMemorySource from "../tools/get_memory_source.js";
 import importTelegramAttachment from "../tools/import_telegram_attachment.js";
 import inspectWorkspaceImage from "../tools/inspect_workspace_image.js";
+import forwardMessage from "../tools/forward_message.js";
 import listGroupHistory from "../tools/list_group_history.js";
 import listProactiveDeliveries from "../tools/list_proactive_deliveries.js";
 import listTelegramAttachments from "../tools/list_telegram_attachments.js";
@@ -101,6 +102,7 @@ export const OWNER_ONLY_TOOLS: ToolMap = {
 
 /** Lazy group attachments and stored group history exist only inside a registered family group. */
 export const FAMILY_ONLY_TOOLS: ToolMap = {
+  forward_message: forwardMessage as unknown as AnyToolDefinition,
   import_telegram_attachment: importTelegramAttachment as unknown as AnyToolDefinition,
   list_group_history: listGroupHistory as unknown as AnyToolDefinition,
   list_telegram_attachments: listTelegramAttachments as unknown as AnyToolDefinition,

@@ -36,6 +36,7 @@ import { conversationWebFetch, conversationWebSearch } from "./conversation-web-
 import { externalGroupBash } from "./external-group-bash.js";
 import importTelegramAttachment from "../tools/import_telegram_attachment.js";
 import inspectWorkspaceImage from "../tools/inspect_workspace_image.js";
+import forwardMessage from "../tools/forward_message.js";
 import listGroupHistory from "../tools/list_group_history.js";
 import manageBehaviorPreference from "../tools/manage_behavior_preference.js";
 import { manageMemoryPresentation } from "../tools/manage_memory.js";
@@ -207,6 +208,8 @@ function buildExternalToolSurface(
     // A GIF, a place, a poll and a contact card need no grant, in a live turn and in a scenario alike:
     // the owner's rule of 09.11.2026 (F3 of #480) makes them available to everyone everywhere.
     if (GIF_REPLIES_AVAILABLE) surface.send_gif = sendGif as unknown as AnyToolDefinition;
+    // Forwarding stays inside the group, where everyone could forward the same message themselves (#652).
+    surface.forward_message = forwardMessage as unknown as AnyToolDefinition;
     surface.send_contact = sendContact as unknown as AnyToolDefinition;
     surface.send_location = sendLocation as unknown as AnyToolDefinition;
     surface.send_poll = sendPoll as unknown as AnyToolDefinition;

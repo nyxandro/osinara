@@ -3,23 +3,26 @@
  *
  * Exports:
  * - `TelegramGroupJournalRepository`: inbound, agent-delivery, context, and search contract.
- * - `TelegramGroupHistorySearchInput`: bounded model-history query after trusted authorization.
  * - `telegramGroupJournalRepository`: monotonic timeline with chunk aliases and retention.
  */
 import type { TelegramMessage } from "../runtime/telegram/inbound.js";
 
 import { TELEGRAM_GROUP_JOURNAL_CONTEXT_MESSAGES } from "../config.js";
-import { historyQueryTerms, historyTextClause } from "./group-history-search/history-query-terms.js";
+import { searchGroupHistory } from "./group-history-search/group-history-search.js";
 import { database } from "./database.js";
 import {
   nextTelegramGroupSequence,
   recordTelegramAgentResponse,
   type RecordTelegramAgentResponseInput,
 } from "./telegram-agent-timeline-repository.js";
-import type {
-  TelegramGroupAttachmentSummary,
-  TelegramGroupJournalEntry,
-} from "./telegram-group-journal-context.js";
+import { REPLY_ANCESTRY_DEPTH, type TelegramGroupJournalEntry } from "./telegram-group-journal-context.js";
+import {
+  projectTimelineRow,
+  TIMELINE_COLUMNS,
+  validateTimelinePage,
+  type TimelinePageInput,
+  type TimelineRow,
+} from "./telegram-group-journal-rows.js";
 import {
   lockTelegramGroupJournal,
   pruneTelegramGroupJournal,
@@ -33,26 +36,6 @@ import type {
   TelegramInboundActor,
   TelegramTimelineActorKind,
 } from "./telegram-inbound-actor.js";
-
-const HISTORY_MAX_LIMIT = 100;
-
-interface ListRecentInput {
-  anchorEntryId: string | null;
-  beforeSequence: string | null;
-  groupId: string;
-  limit: number;
-  messageThreadId: string | null;
-}
-
-export interface TelegramGroupHistorySearchInput extends ListRecentInput {
-  allTopics?: boolean;
-  from?: Date | null;
-  participant?: string | null;
-  query?: string | null;
-  sequenceFrom?: string | null;
-  sequenceTo?: string | null;
-  to?: Date | null;
-}
 
 export interface TimelineRecordResult {
   entryId: string;
@@ -73,101 +56,42 @@ export interface TelegramGroupJournalRepository {
     limit: number;
     messageThreadId: string | null;
   }): Promise<{ entries: TelegramGroupJournalEntry[]; omittedBeforeSequence: string | null }>;
-  listRecent(input: ListRecentInput): Promise<TelegramGroupJournalEntry[]>;
+  listRecent(input: TimelinePageInput): Promise<TelegramGroupJournalEntry[]>;
   record(
     groupId: string,
     message: TelegramMessage,
     actor: TelegramInboundActor,
   ): Promise<TimelineRecordResult>;
   recordAgentResponse(input: RecordTelegramAgentResponseInput): Promise<{ entryId: string; sequenceId: string }>;
-  search(input: TelegramGroupHistorySearchInput): Promise<{
-    entries: TelegramGroupJournalEntry[];
-    nextBeforeSequence: string | null;
-  }>;
+  search: typeof searchGroupHistory;
 }
 
-interface TimelineRow {
-  actor_id: string;
-  actor_kind: TelegramTimelineActorKind;
-  attachment_file_name: string | null;
-  attachment_kind: "animation" | "document" | "photo" | null;
-  attachment_media_type: string | null;
-  attachment_size: string | null;
-  content_text: string | null;
-  id: string;
-  message_kind: string;
-  message_thread_id: string | null;
-  reply_to_message_id: string | null;
-  reply_to_sequence_id: string | null;
-  sender_display_name: string | null;
-  sender_is_bot: boolean;
-  sender_username: string | null;
-  sent_at: Date;
-  sequence_id: string;
-  telegram_message_id: string;
-  telegram_sender_chat_id: string | null;
-  telegram_user_id: string | null;
-  selected_boundary?: string;
-  selected_count?: string;
-  total_count?: string;
+/**
+ * The answers above the message a turn replies to, up to `REPLY_ANCESTRY_DEPTH` over its target. The
+ * target is step 1; steps past `NEAR_ANCESTRY_STEPS` are far.
+ */
+const NEAR_ANCESTRY_STEPS = 3;
+
+function anchorChain(anchorParameter: string): string {
+  return `chain(id, parent_id, step) AS (
+       SELECT parent.id, parent.reply_to_entry_id, 1
+         FROM telegram_group_messages anchor
+         JOIN telegram_group_messages parent ON parent.id = anchor.reply_to_entry_id
+        WHERE anchor.id = ${anchorParameter}::uuid AND anchor.group_id = $1 AND parent.group_id = $1
+          AND parent.message_thread_id IS NOT DISTINCT FROM $2::bigint
+       UNION ALL
+       SELECT parent.id, parent.reply_to_entry_id, chain.step + 1
+         FROM chain
+         JOIN telegram_group_messages parent ON parent.id = chain.parent_id
+        WHERE chain.step <= ${REPLY_ANCESTRY_DEPTH} AND parent.group_id = $1
+          AND parent.message_thread_id IS NOT DISTINCT FROM $2::bigint
+     )`;
 }
 
-const TIMELINE_COLUMNS = `message.id, message.sequence_id::text, message.actor_kind,
-  message.actor_id, message.telegram_message_id::text, message.message_thread_id::text,
-  message.telegram_user_id, message.telegram_sender_chat_id,
-  message.sender_username, message.sender_display_name,
-  message.sender_is_bot, message.message_kind, message.content_text,
-  message.reply_to_message_id::text, message.reply_to_sequence_id::text,
-  message.sent_at, message.attachment_file_name, message.attachment_media_type,
-  message.attachment_size::text, message.attachment_kind`;
-
-function attachment(row: TimelineRow): TelegramGroupAttachmentSummary | undefined {
-  if (row.attachment_kind === null) return undefined;
-  return {
-    attachmentId: row.id,
-    ...(row.attachment_file_name === null ? {} : { fileName: row.attachment_file_name }),
-    kind: row.attachment_kind,
-    ...(row.attachment_media_type === null ? {} : { mediaType: row.attachment_media_type }),
-    ...(row.attachment_size === null ? {} : { size: Number(row.attachment_size) }),
-  };
-}
-
-function project(row: TimelineRow): TelegramGroupJournalEntry {
-  const summary = attachment(row);
-  return {
-    ...(summary === undefined ? {} : { attachment: summary }),
-    actorId: row.actor_id,
-    actorKind: row.actor_kind,
-    contentText: row.content_text,
-    entryId: row.id,
-    messageKind: row.message_kind,
-    messageThreadId: row.message_thread_id,
-    replyToMessageId: row.reply_to_message_id,
-    replyToSequenceId: row.reply_to_sequence_id,
-    senderDisplayName: row.sender_display_name,
-    senderIsBot: row.sender_is_bot,
-    senderUsername: row.sender_username,
-    sentAt: row.sent_at.toISOString(),
-    sequenceId: row.sequence_id,
-    telegramMessageId: row.telegram_message_id,
-    telegramSenderChatId: row.telegram_sender_chat_id,
-    telegramUserId: row.telegram_user_id,
-  };
-}
-
-function validateList(input: ListRecentInput, maxLimit: number): void {
-  if (!Number.isSafeInteger(input.limit) || input.limit <= 0 || input.limit > maxLimit) {
-    throw new Error(
-      `AGENT_TELEGRAM_TIMELINE_LIMIT_INVALID: Лимит истории должен быть целым числом от 1 до ${maxLimit}`,
-    );
-  }
-  if (input.beforeSequence !== null) requireTelegramPositiveBigint(input.beforeSequence, "before_sequence");
-  if (input.messageThreadId !== null) requireTelegramPositiveBigint(input.messageThreadId, "message_thread_id");
-}
-
-async function listRows(input: ListRecentInput): Promise<TelegramGroupJournalEntry[]> {
-  validateList(input, TELEGRAM_GROUP_JOURNAL_CONTEXT_MESSAGES);
-  // Recursive ancestors are bounded to two trusted reply edges and may cross the recent window.
+async function listRows(input: TimelinePageInput): Promise<TelegramGroupJournalEntry[]> {
+  validateTimelinePage(input, TELEGRAM_GROUP_JOURNAL_CONTEXT_MESSAGES);
+  // Ancestors of the recent messages are bounded to two reply edges and may cross the recent window;
+  // the message this turn answers has a longer chain of its own.
   const result = await database().query<TimelineRow>(
     `WITH RECURSIVE recent AS (
        SELECT id FROM telegram_group_messages
@@ -178,9 +102,6 @@ async function listRows(input: ListRecentInput): Promise<TelegramGroupJournalEnt
      ), ancestry(id, depth) AS (
        SELECT id, 0 FROM recent
        UNION
-       SELECT id, -1 FROM telegram_group_messages
-       WHERE id = $5::uuid AND group_id = $1
-       UNION
        SELECT parent.id, ancestry.depth + 1
        FROM ancestry
         JOIN telegram_group_messages child ON child.id = ancestry.id
@@ -188,34 +109,20 @@ async function listRows(input: ListRecentInput): Promise<TelegramGroupJournalEnt
         WHERE ancestry.depth < 2
           AND parent.group_id = $1
           AND parent.message_thread_id IS NOT DISTINCT FROM $2::bigint
-     )
+     ), ${anchorChain("$5")}
      SELECT ${TIMELINE_COLUMNS}
      FROM telegram_group_messages message
-     WHERE message.id IN (SELECT id FROM ancestry)
+     WHERE (message.id IN (SELECT id FROM ancestry) OR message.id IN (SELECT id FROM chain))
        AND ($5::uuid IS NULL OR message.id <> $5)
      ORDER BY message.sequence_id`,
     [input.groupId, input.messageThreadId, input.beforeSequence, input.limit, input.anchorEntryId],
   );
-  return result.rows.map(project);
-}
-
-/**
- * The text condition of a history search (`group-history-search/history-query-terms.ts`). A query
- * with no letter or digit in it, such as «?», is still looked up as it was typed.
- */
-function historyQueryText(query: string | null, firstParameter: number): { clause: string; parameters: string[] } {
-  if (query === null) return { clause: "", parameters: [] };
-  const terms = historyQueryTerms(query);
-  if (terms.length > 0) return historyTextClause(terms, firstParameter);
-  return {
-    clause: ` AND position(lower($${firstParameter}) in lower(coalesce(message.content_text, ''))) > 0`,
-    parameters: [query],
-  };
+  return result.rows.map(projectTimelineRow);
 }
 
 export const telegramGroupJournalRepository: TelegramGroupJournalRepository = {
   async listIncremental(input) {
-    validateList({
+    validateTimelinePage({
       anchorEntryId: null,
       beforeSequence: input.beforeSequence,
       groupId: input.groupId,
@@ -242,9 +149,6 @@ export const telegramGroupJournalRepository: TelegramGroupJournalRepository = {
         ), ancestry(id, depth) AS (
           SELECT id, 0 FROM eligible
           UNION
-          SELECT id, -1 FROM telegram_group_messages
-           WHERE id = $7::uuid AND group_id = $1
-          UNION
           SELECT parent.id, ancestry.depth + 1
            FROM ancestry
            JOIN telegram_group_messages child ON child.id = ancestry.id
@@ -252,13 +156,16 @@ export const telegramGroupJournalRepository: TelegramGroupJournalRepository = {
           WHERE ancestry.depth < 2
             AND parent.group_id = $1
             AND parent.message_thread_id IS NOT DISTINCT FROM $2::bigint
-       )
+       ), ${anchorChain("$7")}
        SELECT ${TIMELINE_COLUMNS},
               (SELECT max(total_count)::text FROM eligible) AS total_count,
               (SELECT count(*)::text FROM eligible) AS selected_count,
               (SELECT min(sequence_id)::text FROM eligible) AS selected_boundary
          FROM telegram_group_messages message
-         WHERE message.id IN (SELECT id FROM ancestry)
+         WHERE (message.id IN (SELECT id FROM ancestry)
+             OR message.id IN (SELECT id FROM chain WHERE step <= ${NEAR_ANCESTRY_STEPS})
+             -- What this session wrote itself is in its history already: a far answer is not repeated.
+             OR message.id IN (SELECT id FROM chain) AND message.application_session_id IS DISTINCT FROM $5::uuid)
            AND message.id <> $7::uuid
          ORDER BY message.sequence_id`,
       [input.groupId, input.messageThreadId, input.afterSequence, input.beforeSequence,
@@ -267,7 +174,7 @@ export const telegramGroupJournalRepository: TelegramGroupJournalRepository = {
     const totalCount = Number(result.rows[0]?.total_count ?? 0);
     const selectedCount = Number(result.rows[0]?.selected_count ?? 0);
     return {
-      entries: result.rows.map(project),
+      entries: result.rows.map(projectTimelineRow),
       omittedBeforeSequence: totalCount > selectedCount
         ? result.rows[0]?.selected_boundary ?? input.beforeSequence
         : null,
@@ -377,30 +284,5 @@ export const telegramGroupJournalRepository: TelegramGroupJournalRepository = {
 
   listRecent: listRows,
 
-  async search(input) {
-    validateList(input, HISTORY_MAX_LIMIT);
-    for (const value of [input.sequenceFrom, input.sequenceTo]) {
-      if (value) requireTelegramPositiveBigint(value, "sequence_range");
-    }
-    const text = historyQueryText(input.query ?? null, 11);
-    const result = await database().query<TimelineRow>(
-      `SELECT ${TIMELINE_COLUMNS}
-       FROM telegram_group_messages message
-       WHERE message.group_id = $1
-          AND ($10::boolean OR message.message_thread_id IS NOT DISTINCT FROM $2::bigint)
-         AND ($3::bigint IS NULL OR message.sequence_id < $3)
-         AND ($4::bigint IS NULL OR message.sequence_id >= $4)
-         AND ($5::bigint IS NULL OR message.sequence_id <= $5)
-         AND ($6::timestamptz IS NULL OR message.sent_at >= $6)
-         AND ($7::timestamptz IS NULL OR message.sent_at <= $7)
-         AND ($8::text IS NULL OR message.actor_id = $8 OR message.sender_username = $8)${text.clause}
-       ORDER BY message.sequence_id DESC LIMIT $9`,
-      [input.groupId, input.messageThreadId, input.beforeSequence, input.sequenceFrom,
-        input.sequenceTo, input.from, input.to, input.participant, input.limit + 1,
-        input.allTopics === true, ...text.parameters],
-    );
-    const hasMore = result.rows.length > input.limit;
-    const page = result.rows.slice(0, input.limit).reverse().map(project);
-    return { entries: page, nextBeforeSequence: hasMore ? page[0]!.sequenceId : null };
-  },
+  search: searchGroupHistory,
 };
