@@ -193,6 +193,7 @@ describe("dynamic capability resolver", () => {
         // Attachments are baseline access; image inspection needs a model that sees images.
         "import_telegram_attachment",
         "manage_behavior_preference",
+        "manage_own_message",
         "manage_reminder",
         "read_profile_view",
         "remember",

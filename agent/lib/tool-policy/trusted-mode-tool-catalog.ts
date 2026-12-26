@@ -27,6 +27,7 @@ import manageAgentSchedule from "../tools/manage_agent_schedule.js";
 import manageBehaviorPreference from "../tools/manage_behavior_preference.js";
 import manageMemory from "../tools/manage_memory.js";
 import manageMemoryThread from "../tools/manage_memory_thread.js";
+import manageOwnMessage from "../tools/manage_own_message.js";
 import manageReminder from "../tools/manage_reminder.js";
 import manageSkill from "../tools/manage_skill.js";
 import notificationSettings from "../tools/notification_settings.js";
@@ -66,6 +67,7 @@ export const TRUSTED_MODE_TOOLS: ToolMap = {
   manage_behavior_preference: manageBehaviorPreference as unknown as AnyToolDefinition,
   manage_memory: manageMemory as unknown as AnyToolDefinition,
   manage_memory_thread: manageMemoryThread as unknown as AnyToolDefinition,
+  manage_own_message: manageOwnMessage as unknown as AnyToolDefinition,
   manage_reminder: manageReminder as unknown as AnyToolDefinition,
   read_profile_view: readProfileView as unknown as AnyToolDefinition,
   remember: remember as unknown as AnyToolDefinition,

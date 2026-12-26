@@ -206,6 +206,33 @@ export const replyButtonRepository = {
     await database().query("UPDATE telegram_reply_button_sets SET message_text = $2 WHERE id = $1", [id, messageText]);
   },
 
+  /** The buttons under one sent message, whatever became of them, or null. */
+  async findForMessage(telegramChatId: string, telegramMessageId: string): Promise<ReplyButtonSet | null> {
+    const result = await database().query<SetRow>(
+      `SELECT ${SET_COLUMNS} FROM telegram_reply_button_sets
+        WHERE telegram_chat_id = $1 AND telegram_message_id = $2::bigint ORDER BY created_at DESC LIMIT 1`,
+      [telegramChatId, telegramMessageId],
+    );
+    return result.rows[0] === undefined ? null : toSet(result.rows[0]);
+  },
+
+  /** The agent corrected the message (#641): the edit that answers a press rewrites the new words and files. */
+  async replaceMessage(id: string, messageText: string, media: readonly SentRichMedia[]): Promise<void> {
+    await database().query(
+      "UPDATE telegram_reply_button_sets SET message_text = $2, message_media = $3::jsonb WHERE id = $1",
+      [id, messageText, media.length === 0 ? null : JSON.stringify(media)],
+    );
+  },
+
+  /** The message went away with its buttons (#641): nobody waits for a press any more. */
+  async dismissForMessage(telegramChatId: string, telegramMessageId: string): Promise<void> {
+    await database().query(
+      `UPDATE telegram_reply_button_sets SET status = 'dismissed', resolved_at = now()
+        WHERE telegram_chat_id = $1 AND telegram_message_id = $2::bigint AND status = 'active'`,
+      [telegramChatId, telegramMessageId],
+    );
+  },
+
   /** Telegram refused the message that carried these buttons: they never went out. */
   async discard(id: string): Promise<void> {
     await database().query("DELETE FROM telegram_reply_button_sets WHERE id = $1 AND status = 'staged'", [id]);

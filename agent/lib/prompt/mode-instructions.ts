@@ -26,7 +26,7 @@ import { SUBAGENT_TURN_RULES } from "./delegation-fragments.js";
 import { REMINDER_OFFER_RULES } from "./reminder-offer-fragments.js";
 import { LINK_AND_COPY_BUTTON_RULES, REPLY_BUTTON_RULES } from "./reply-button-fragments.js";
 import { telegramContentRules } from "./telegram-content-fragments.js";
-import { scheduledSendRules, TELEGRAM_NATIVE_SEND_RULES, TELEGRAM_WIDGET_RULES } from "./telegram-send-fragments.js";
+import { OWN_MESSAGE_RULES, scheduledSendRules, TELEGRAM_NATIVE_SEND_RULES, TELEGRAM_WIDGET_RULES } from "./telegram-send-fragments.js";
 import { TELEGRAM_WIDGETS_AVAILABLE } from "../widgets/widget-config.js";
 
 import {
@@ -286,6 +286,7 @@ function privateInstructions(
     scheduledRun || subagentTurn ? null : reactionRules(reactions),
     liveGifReplies(scheduledRun, subagentTurn) ? GIF_REPLY_RULES : null,
     scheduledRun || subagentTurn ? null : TELEGRAM_NATIVE_SEND_RULES,
+    scheduledRun || subagentTurn ? null : OWN_MESSAGE_RULES,
     liveWidgets(scheduledRun, subagentTurn) ? TELEGRAM_WIDGET_RULES : null,
     scenarioRun
       ? scheduledSendRules({ gifs: GIF_REPLIES_AVAILABLE, voice: true, widgets: TELEGRAM_WIDGETS_AVAILABLE })
@@ -374,6 +375,7 @@ function familyInstructions(
     scheduledRun || subagentTurn ? null : reactionRules(reactions),
     liveGifReplies(scheduledRun, subagentTurn) ? GIF_REPLY_RULES : null,
     scheduledRun || subagentTurn ? null : TELEGRAM_NATIVE_SEND_RULES,
+    scheduledRun || subagentTurn ? null : OWN_MESSAGE_RULES,
     scenarioRun ? scheduledSendRules({ gifs: GIF_REPLIES_AVAILABLE, voice: true, widgets: false }) : null,
     scheduledRun || subagentTurn ? null : TURN_INTERJECTION_RULES,
     scheduledRun || subagentTurn ? null : BACKGROUND_TASK_RULES,
@@ -540,6 +542,7 @@ API keys the owner granted to this group are the one exception. ${SANDBOX_API_KE
     // GIF replies need no grant but belong to the application core of a live turn.
     includeApplicationCore && liveGifReplies(scheduledRun, subagentTurn) ? GIF_REPLY_RULES : null,
     includeApplicationCore && !scheduledRun && !subagentTurn ? TELEGRAM_NATIVE_SEND_RULES : null,
+    includeApplicationCore && !scheduledRun && !subagentTurn ? OWN_MESSAGE_RULES : null,
     includeApplicationCore && !scheduledRun && !subagentTurn ? chatNotesRules("external") : null,
     reminders ? GROUP_REMINDER_RULES : null,
     reminders ? GROUP_SCENARIO_RULES : null,
