@@ -24,6 +24,7 @@ import { createHash } from "node:crypto";
 import type { SessionAuth, SessionAuthContext } from "../../runtime/context.js";
 import type { JsonObject } from "../../runtime/json.js";
 import type { RuntimeSandboxSession, SandboxSession } from "../../runtime/sandbox/types.js";
+import { SCHEDULE_TIMEZONE_ATTRIBUTE } from "../chat-clock/chat-timezone.js";
 import type { LiveConversationSession } from "../conversation-wakeups/conversation-live-session.js";
 import { cutToCodeUnits, replaceUnpairedSurrogates } from "../unicode-text.js";
 import { SCHEDULE_CHECK_OUTPUT_MAX_LENGTH, SCHEDULE_CHECK_SCRIPT_TIMEOUT_SECONDS, type ScheduleCheckResult } from "./schedule-check-contract.js";
@@ -54,6 +55,8 @@ export interface ScriptCheckTarget {
   readonly script: string;
   readonly telegramChatId: string;
   readonly telegramChatType: "group" | "private" | "supergroup";
+  /** The schedule's zone, for a person who has saved none: the script then runs on the clock it was written on. */
+  readonly timezone: string;
 }
 
 // PostgreSQL text cannot hold NUL, and a script may print anything.
@@ -137,6 +140,7 @@ function chatAuth(target: ScriptCheckTarget): SessionAuthContext {
       memoryScopes: family ? ["family"] : ["personal", "family"],
       role: target.role,
       sandboxSessionId: target.sandbox.sandboxSessionId,
+      [SCHEDULE_TIMEZONE_ATTRIBUTE]: target.timezone,
       telegramChatId: target.telegramChatId,
       telegramChatType: target.telegramChatType,
     },

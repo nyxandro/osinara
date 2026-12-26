@@ -15,6 +15,7 @@ const { checkMayUse, query, release, selectAgentSchedule, startMailCheck } = vi.
 }));
 vi.mock("../database.js", () => ({ database: () => ({ connect: async () => ({ query, release }), query }) }));
 vi.mock("./schedule-check-mail.js", () => ({ startMailCheck }));
+vi.mock("../current-time-repository.js", () => ({ currentTimeRepository: { findUserTimezone: async () => "Europe/Moscow" } }));
 vi.mock("./schedule-check-rights.js", async (original) => ({ ...await original<object>(), checkMayUse }));
 vi.mock("../agent-schedules/agent-schedule-repository-helpers.js", async (original) => ({
   ...await original<object>(), requireAgentScheduleMutationAccess: async () => undefined, selectAgentSchedule,
@@ -48,14 +49,14 @@ beforeEach(() => {
   query.mockResolvedValue({ rowCount: 0, rows: [] });
   checkMayUse.mockResolvedValue(true);
   selectAgentSchedule.mockResolvedValue(row);
-  startMailCheck.mockResolvedValue({ latest: ["id 1"], matchesLastWeek: 1, onlyOwnLetters: false, position: { at: 1 } });
+  startMailCheck.mockResolvedValue({ latest: ["id 1, received 2026-12-26T21:14:27Z, from a@b.example, subject: x"], matchesLastWeek: 1, onlyOwnLetters: false, position: { at: 1 } });
 });
 
 describe("tryScheduleCheck", () => {
   it("saves what is there already as seen and shows it", async () => {
     await expect(tryScheduleCheck(auth, create(MAIL), trial())).resolves.toMatchObject({
       check: { firstLook: { position: { at: 1 } }, spec: MAIL },
-      report: { firstLook: { latestLetters: ["id 1"], matchesLastWeek: 1, untrusted_content: expect.any(String) } },
+      report: { firstLook: { latestLetters: ["id 1, received 2026-12-27T00:14:27+03:00, from a@b.example, subject: x"], matchesLastWeek: 1, untrusted_content: expect.any(String) } },
     });
     expect(startMailCheck).toHaveBeenCalledWith({ familyId: "family", scope: "personal", userId: "user" }, MAIL.condition);
 

@@ -79,6 +79,25 @@ const answered = async (groupId: string, contentText: string, replyToEntryId: st
     expect(await find({ kind: "number", number: answer.sequenceId }, other.conversationId)).toBeNull();
   });
 
+  it("takes for the last one what the server itself has written into a group, which its journal does not hold", async () => {
+    const group = await createGroup("-1001");
+    await answered(group.groupId, "список покупок", null, ["9001"]);
+    const notice = async (messageId: number, topic: number | null, text: string) => await database().query(
+      `INSERT INTO proactive_deliveries (family_id, group_id, scope, source_kind, source_id, content_text, scheduled_for, delivered_at, telegram_chat_id, telegram_message_id, message_thread_id)
+       VALUES ($1, $2, 'family', 'schedule_idle_notice', gen_random_uuid(), $5, now(), now() + interval '1 minute', '-1001', $3, $4)`,
+      [familyId, group.groupId, messageId, topic, text],
+    );
+    const last = async (forumTopicId: string | null) => await ownMessageRepository.find({
+      conversationId: group.conversationId, currentEntryId: null, forumTopicId, telegramChatId: "-1001", which: { kind: "last" },
+    });
+
+    await notice(9002, 7, "Другая тема");
+    expect(await last(null)).toMatchObject({ contentText: "список покупок" });
+    await notice(9003, null, "Следить дальше?");
+    expect(await last(null)).toMatchObject({ contentText: "Следить дальше?", telegramMessageIds: ["9003"] });
+    expect(await last("7")).toMatchObject({ contentText: "Другая тема" });
+  });
+
   it("puts a corrected text into the history and its search", async () => {
     const group = await createGroup("-1001");
     const answer = await answered(group.groupId, "Стрим пятого", null, ["9001"]);

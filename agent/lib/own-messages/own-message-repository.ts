@@ -106,12 +106,15 @@ async function lastMessage(conversationId: string, forumTopicId: string | null, 
       ORDER BY message.sequence_id DESC LIMIT 1`,
     [conversationId, forumTopicId],
   )).rows[0];
-  // A group's journal holds these messages itself.
+  // A group's journal holds a scenario's message itself, but not what the server wrote on its own.
   const delivery = (await database().query<DeliveryRow>(
     `SELECT id::text, content_text, telegram_message_id::text FROM proactive_deliveries
-      WHERE telegram_chat_id = $1 AND group_id IS NULL AND content_text <> $2 AND ($3::timestamptz IS NULL OR delivered_at > $3)
+      WHERE telegram_chat_id = $1 AND content_text <> $2 AND ($3::timestamptz IS NULL OR delivered_at > $3)
+        AND message_thread_id IS NOT DISTINCT FROM $4::bigint
+        AND NOT EXISTS (SELECT 1 FROM telegram_group_message_ids alias
+                         WHERE alias.group_id = proactive_deliveries.group_id AND alias.telegram_message_id = proactive_deliveries.telegram_message_id)
       ORDER BY delivered_at DESC LIMIT 1`,
-    [telegramChatId, DELETED_OWN_MESSAGE_TEXT, answer?.sent_at ?? null],
+    [telegramChatId, DELETED_OWN_MESSAGE_TEXT, answer?.sent_at ?? null, forumTopicId],
   )).rows[0];
   return delivery === undefined ? journalMessage(answer) : deliveredMessage(delivery);
 }

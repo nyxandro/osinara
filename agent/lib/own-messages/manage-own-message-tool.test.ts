@@ -6,7 +6,7 @@
  *   the text in the history, record numbers of links included; the model gets the previous text.
  * - An answer sent in parts keeps its number of parts; another number is refused before any edit.
  * - A deletion removes every part and leaves a mark in the history.
- * - Only the agent's own message of this chat; in an external group only for the person it answered
+ * - Only in a turn a person started, and only the agent's own message of this chat; in an external group only for the person it answered
  *   and for the family.
  * - A refusal of Telegram says what to do; an unconfirmed edit may be repeated, a deletion may not.
  */
@@ -288,6 +288,15 @@ describe("manage_own_message delete", () => {
 });
 
 describe("whose message may be changed", () => {
+  it.each(["edit", "delete"])("does not %s anything in a turn no person started: a letter may have woken it (#637)", async (action) => {
+    const deps = dependencies();
+    const input = { action, message: "last", ...(action === "edit" ? { text: "Счёт теперь другой" } : {}) };
+
+    await expect(execute(deps, input, { ...PRIVATE, conversationScheduleId: "schedule-1", conversationScheduleRunId: "run-1" }))
+      .rejects.toMatchObject({ code: "AGENT_OWN_MESSAGE_NEEDS_PERSON" });
+    expect(deps.messages.find).not.toHaveBeenCalled();
+  });
+
   it("does not ask for a reply from a person who has just replied", async () => {
     await expect(execute(dependencies(null), { action: "delete", message: "replied" }))
       .rejects.toMatchObject({ contract: { code: "AGENT_OWN_MESSAGE_NOT_FOUND", correction: expect.not.stringContaining("реплаем") } });

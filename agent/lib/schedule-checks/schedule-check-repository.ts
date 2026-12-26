@@ -56,6 +56,7 @@ export interface DueScheduleCheck {
   readonly takenAt: Date;
   readonly telegramChatId: string;
   readonly telegramChatType: "group" | "private" | "supergroup";
+  readonly timezone: string;
 }
 
 interface DueRow {
@@ -64,7 +65,7 @@ interface DueRow {
   last_error_code: string | null; message_thread_id: string | null; position: JsonObject | null; quiet_checks: number; revision: number;
   role: DueScheduleCheck["role"]; schedule_id: string; scope: "family" | "personal"; taken_at: Date; telegram_chat_id: string;
   telegram_chat_type: DueScheduleCheck["telegramChatType"]; trouble: ScheduleCheckTrouble["kind"] | null; trouble_count: number;
-  trouble_since: Date | null; trouble_told: boolean;
+  trouble_since: Date | null; trouble_told: boolean; timezone: string;
 }
 
 /** Whose schedule may be looked after now: the same gates its own day passes before a run. */
@@ -102,6 +103,7 @@ function dueCheck(row: DueRow): DueScheduleCheck {
     takenAt: row.taken_at,
     telegramChatId: row.telegram_chat_id,
     telegramChatType: row.telegram_chat_type,
+    timezone: row.timezone,
   };
 }
 
@@ -126,7 +128,7 @@ export const scheduleCheckRepository = {
         `WITH due AS (
            SELECT watched.schedule_id, schedule.author_user_id, schedule.conversation_session_id, schedule.execution_context,
                   schedule.family_id, schedule.forum_topic_id, schedule.group_id, schedule.message_thread_id, schedule.next_run_at, membership.role,
-                  schedule.scope, schedule.telegram_chat_id, schedule.telegram_chat_type
+                  schedule.scope, schedule.telegram_chat_id, schedule.telegram_chat_type, schedule.timezone
              FROM agent_schedule_checks AS watched
              JOIN agent_schedules AS schedule ON schedule.id = watched.schedule_id
              JOIN family_memberships AS membership
@@ -151,7 +153,7 @@ export const scheduleCheckRepository = {
                     watched.position, watched.quiet_checks, watched.trouble, watched.trouble_since, watched.trouble_count,
                     watched.trouble_told, watched.last_error_code, watched.taken_at, due.author_user_id::text, due.conversation_session_id::text,
                     due.execution_context, due.family_id::text, due.forum_topic_id::text, due.group_id::text,
-                    due.message_thread_id::text, due.role, due.scope, due.telegram_chat_id, due.telegram_chat_type`,
+                    due.message_thread_id::text, due.role, due.scope, due.telegram_chat_id, due.telegram_chat_type, due.timezone`,
         [options.now, options.limit],
       );
       return due.rows.map(dueCheck);

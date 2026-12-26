@@ -7,6 +7,7 @@
  * - `requireAgentScheduleTimeAhead`: refuses a run time that has long passed.
  */
 import { AppError } from "../app-error.js";
+import { localMoment } from "../chat-clock/local-moment.js";
 import { ModelFacingError } from "../model-facing-error.js";
 import {
   AGENT_SCHEDULE_MAX_BACKDATE_MILLISECONDS,
@@ -68,14 +69,14 @@ export function requireAgentScheduleDate(value: Date): Date {
 }
 
 /** The dispatcher runs a passed time at once: «вернусь 9 января» with last year's date would wake the agent right after it said so. */
-export function requireAgentScheduleTimeAhead(value: Date, now: Date): void {
+export function requireAgentScheduleTimeAhead(value: Date, now: Date, timezone: string): void {
   if (value.getTime() >= now.getTime() - AGENT_SCHEDULE_MAX_BACKDATE_MILLISECONDS) return;
   // The general contract of an unknown code tells the model to give up and report a failure; this one is its own slip.
   throw new ModelFacingError({
     category: "input",
     code: "AGENT_SCHEDULE_TIME_PASSED",
     correction: "Исправьте год или дату и повторите вызов один раз.",
-    reason: `Время запуска ${value.toISOString()} уже прошло, сейчас ${now.toISOString()}.`,
+    reason: `Время запуска ${localMoment(value, timezone)} уже прошло, сейчас ${localMoment(now, timezone)}.`,
     retryable: true,
     sideEffectStatus: "not_started",
   });

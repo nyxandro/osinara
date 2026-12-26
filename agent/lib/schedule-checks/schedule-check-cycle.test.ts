@@ -19,7 +19,7 @@ const NOW = new Date("2026-12-24T12:00:00Z");
 const check = (scheduleId: string, overrides: Partial<DueScheduleCheck> = {}): DueScheduleCheck => ({
   authorUserId: "author", condition: "from:shop.example", conversationSessionId: null, executionContext: "isolated", familyId: "family", forumTopicId: null,
   groupId: null, kind: "mail", messageThreadId: null, revision: 1, role: "owner", scheduleId, scope: "personal",
-  state: { everyMinutes: 5, position: { seen: 1 }, quietChecks: 0, trouble: null }, takenAt: NOW, telegramChatId: "101", telegramChatType: "private", ...overrides,
+  state: { everyMinutes: 5, position: { seen: 1 }, quietChecks: 0, trouble: null }, takenAt: NOW, telegramChatId: "101", telegramChatType: "private", timezone: "Europe/Moscow", ...overrides,
 });
 const FOUND: ScheduleCheckResult = { kind: "found", output: "new letters: 1", position: { seen: 2 } };
 

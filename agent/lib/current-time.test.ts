@@ -123,6 +123,13 @@ describe("get_current_time", () => {
     });
   });
 
+  it("goes by the schedule's zone in its run while the person has saved none", async () => {
+    dependencies.findUserTimezone.mockResolvedValue(null);
+    const run = { ...context, session: { auth: { current: { attributes: { scheduleTimezone: "Asia/Tomsk" } } } } } as unknown as ToolContext;
+
+    await expect(getCurrentTime.execute({}, run)).resolves.toMatchObject({ localTime: "22:24:18", timezone: "Asia/Tomsk", timezoneSource: "schedule" });
+  });
+
   it("rejects an unknown timezone with a stable error", async () => {
     await expect(
       getCurrentTime.execute({ timezone: "Mars/Olympus" }, context),

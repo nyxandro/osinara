@@ -13,6 +13,7 @@
  * itself. That day may be a month away at most, so a watch nobody remembers is reviewed instead of running forever.
  */
 import type { JsonObject } from "../../runtime/json.js";
+import { localMoment } from "../chat-clock/local-moment.js";
 import type { ForeignText } from "../foreign-text.js";
 
 export const SCHEDULE_CHECK_KINDS = ["mail", "script"] as const;
@@ -60,6 +61,11 @@ export type ScheduleCheckResult =
 export const LETTERS_BY_SENDERS: ForeignText = {
   correspondence: true, origin: "The senders wrote the names and subjects below, not your person and not the application",
 };
+
+/** A letter is listed before anybody's clock is known, in UTC; the model reads when it came on the clock it is told. */
+export function lettersOnClock(letters: string, timezone: string): string {
+  return letters.replace(/(?<=, received )\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z(?=, from )/gu, (at) => localMoment(new Date(at), timezone));
+}
 
 /** `failed`: a script broke several times in a row. */
 export type ScheduleCheckTrigger = "access_lost" | "failed" | "fired" | "unavailable";

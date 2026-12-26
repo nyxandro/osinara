@@ -48,6 +48,7 @@ import { stripTelegramAsideDirectives } from "../telegram-authored-split.js";
 import { formatTelegramFinalPresentation } from "../telegram-final-presentation.js";
 import { telegramOutputWithoutMemoryDirective } from "../telegram-progress.js";
 import { fitsTelegramRichMessage } from "../telegram-rich-markdown.js";
+import { requirePersonTurn } from "../unattended-change.js";
 import { requireTelegramDeliveryTarget } from "../workspaces/workspace-context.js";
 
 type AnyToolDefinition = ToolDefinition<any, any>;
@@ -376,6 +377,11 @@ export function createManageOwnMessageTool(dependencies: ManageOwnMessageDepende
     ].join(" "),
     inputSchema,
     async execute(rawInput, ctx) {
+      // A letter or a page may have woken a turn nobody asked for, and Telegram tells nobody of an edit (#637).
+      requirePersonTurn(ctx.session, {
+        code: "AGENT_OWN_MESSAGE_NEEDS_PERSON",
+        message: "Исправлять и удалять свои прежние сообщения можно только по сообщению человека в чате. Если в прежнем есть ошибка, напишите поправку новым сообщением",
+      });
       const input = parseInput(rawInput);
       try {
         return input.action === "edit" ? await editMessage(dependencies, input, ctx) : await deleteMessage(dependencies, input, ctx);

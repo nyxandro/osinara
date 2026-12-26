@@ -22,10 +22,11 @@ import {
 } from "../agent-schedules/agent-schedule-repository-helpers.js";
 import { requireNoScheduleCreatedFromWakeup } from "../agent-schedules/agent-schedule-wakeup-update.js";
 import { AppError } from "../app-error.js";
+import { chatTimezoneOf } from "../chat-clock/chat-timezone.js";
 import { database } from "../database.js";
 import { withForeignTextNote } from "../foreign-text.js";
 import { escapeUntrustedContextJson } from "../untrusted-context-json.js";
-import { type FirstLookedCheck, LETTERS_BY_SENDERS, type ScheduleCheckSpec } from "./schedule-check-contract.js";
+import { type FirstLookedCheck, LETTERS_BY_SENDERS, lettersOnClock, type ScheduleCheckSpec } from "./schedule-check-contract.js";
 import { requireOwnDay } from "./schedule-check-input.js";
 import { startMailCheck } from "./schedule-check-mail.js";
 import { checkMayUse, SCRIPT_CHECK_TOOL } from "./schedule-check-rights.js";
@@ -119,11 +120,12 @@ async function tryScript(auth: AgentScheduleAuthorization, spec: ScheduleCheckSp
 
 async function tryMail(auth: AgentScheduleAuthorization, spec: ScheduleCheckSpec, owner: CheckOwner, at: Date): Promise<TriedScheduleCheck> {
   const started = await startMailCheck({ familyId: auth.familyId, scope: owner.scope, userId: owner.userId }, spec.condition);
+  const timezone = await chatTimezoneOf({ familyId: auth.familyId, groupType: auth.groupType, userId: auth.userId }) ?? "UTC";
   return {
     check: { firstLook: { at, position: started.position }, spec },
     report: {
       firstLook: withForeignTextNote(LETTERS_BY_SENDERS, {
-        latestLetters: started.latest,
+        latestLetters: started.latest.map((letter) => lettersOnClock(letter, timezone)),
         matchesLastWeek: started.matchesLastWeek,
         note: owner.repaced ? PACE_ONLY : started.latest.length > 0 ? ALREADY_SEEN : started.onlyOwnLetters ? ONLY_OWN_LETTERS : NEVER_MATCHED,
       }),

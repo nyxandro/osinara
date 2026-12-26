@@ -94,7 +94,7 @@ export default withCallExamples(defineTool({
     const trial = { getSandbox: () => ctx.getSandbox(), operationKey: ctx.callId };
     if (parsed.action === "create") {
       const { check, ...values } = parsed.values;
-      requireAgentScheduleTimeAhead(values.firstRunAt, new Date());
+      requireAgentScheduleTimeAhead(values.firstRunAt, new Date(), values.timezone);
       const tried = check === undefined ? null : await tryScheduleCheck(authorization, { action: "create", check, ...values }, trial);
       const schedule = await agentScheduleRepository.create(authorization, {
         ...values, ...(tried === null ? {} : { check: tried.check }), operationKey: ctx.callId,
@@ -103,7 +103,7 @@ export default withCallExamples(defineTool({
     }
     if (parsed.action === "update") {
       const { check, id, ...values } = parsed.values;
-      if (values.nextRunAt !== undefined) requireAgentScheduleTimeAhead(values.nextRunAt, new Date());
+      if (values.nextRunAt !== undefined) requireAgentScheduleTimeAhead(values.nextRunAt, new Date(), "UTC");
       const tried = check === undefined || check === null ? null : await tryScheduleCheck(authorization, { action: "update", check, id, ...values }, trial);
       const schedule = await agentScheduleRepository.update(authorization, id, {
         ...values, ...(check === undefined ? {} : { check: tried === null ? null : tried.check }), operationKey: ctx.callId,

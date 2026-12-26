@@ -51,7 +51,7 @@ export function createScheduleLook(dependencies: {
     if (sandbox === null) return { errorCode: NO_CHAT_CODE, kind: "unavailable" };
     return await dependencies.script({
       authorUserId: check.authorUserId, familyId: check.familyId, groupId: check.groupId, role: check.role, sandbox,
-      scope: check.scope, script: check.condition, telegramChatId: check.telegramChatId, telegramChatType: check.telegramChatType,
+      scope: check.scope, script: check.condition, telegramChatId: check.telegramChatId, telegramChatType: check.telegramChatType, timezone: check.timezone,
     }, check.state.position);
   };
 }

@@ -16,7 +16,7 @@ export interface CurrentTimeResult {
   /** Only without a timezone: says the UTC date is not the person's own. */
   note?: string;
   timezone: string | null;
-  timezoneSource: "explicit" | "not_configured" | "user_settings" | "group_config";
+  timezoneSource: "explicit" | "not_configured" | "schedule" | "user_settings" | "group_config";
   /** Only without a timezone: the UTC calendar date, so the weekday is never counted by hand (#451). */
   utcDate?: string;
   utcOffset: string | null;
