@@ -8,6 +8,7 @@
  *   its buttons, its files and, in a group, the messages it links to or answers (#640, #652) and
  *   foreign letters in its Russian text, named together: a corrected answer goes back once more only
  *   over foreign letters left inside a Russian word.
+ * - `checkTelegramCorrection`: the same for a new text of a message already sent.
  * - `prepareTelegramAnswerFiles`: the answer laid out for delivery, files that cannot go logged.
  *
  * Key construct:
@@ -98,7 +99,7 @@ async function messagesNotice(context: FinalAnswerContext): Promise<string | und
   }
 }
 
-export async function checkTelegramAnswer(context: FinalAnswerContext): Promise<string | undefined> {
+export async function checkTelegramAnswer(context: FinalAnswerContext & { readonly foreignWordsMeant?: boolean }): Promise<string | undefined> {
   if (isRestrictedChildTurn(context.session)) return undefined;
   // What a correction left of its tags, buttons and files is shown to the person as it is.
   if (context.timesReturned > 0) return context.channel.kind === "telegram" ? groupTextNotice(context) : undefined;
@@ -118,7 +119,19 @@ export async function checkTelegramAnswer(context: FinalAnswerContext): Promise<
     resolver: answerFileResolver,
     text: context.text,
   });
-  return joinedNotices([tags, buttons, files, await messagesNotice(context), groupTextNotice(context)]);
+  return joinedNotices([tags, buttons, files, await messagesNotice(context),
+    groupTextNotice(context.foreignWordsMeant === true ? { ...context, timesReturned: 1 } : context)]);
+}
+
+/**
+ * The same check for a new text of a message already sent (#641), told to the caller of a tool: a refused
+ * call has no second round, so a foreign word that stands by itself is the model's own choice here.
+ */
+export async function checkTelegramCorrection(context: Omit<FinalAnswerContext, "timesReturned">): Promise<string | undefined> {
+  const notice = await checkTelegramAnswer({ ...context, foreignWordsMeant: true, timesReturned: 0 });
+  return notice
+    ?.replace(/Your answer (?:was not delivered|has not gone out yet)/gu, "The message was not changed")
+    .replace(/\b([Ww])rite the whole answer again/gu, (_phrase, first: string) => `${first === "W" ? "C" : "c"}all edit again with the whole corrected text`);
 }
 
 export async function prepareTelegramAnswerFiles(input: {

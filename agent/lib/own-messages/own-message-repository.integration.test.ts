@@ -9,6 +9,7 @@
  */
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
+import { conversationTimelineRepository } from "../conversation-timeline-repository.js";
 import { closeDatabase, database } from "../database.js";
 import { groupMessageRepository } from "../message-links/group-message-repository.js";
 import { telegramGroupJournalRepository as journal } from "../telegram-group-journal-repository.js";
@@ -82,7 +83,17 @@ const answered = async (groupId: string, contentText: string, replyToEntryId: st
     const group = await createGroup("-1001");
     const answer = await answered(group.groupId, "Стрим пятого", null, ["9001"]);
 
-    await ownMessageRepository.recordEdit({ id: answer.entryId, kind: "journal" }, "Стрим шестого");
+    // A scenario's message of a group is also kept among the proactive deliveries, which the agent reads elsewhere.
+    await database().query(
+      `INSERT INTO proactive_deliveries (family_id, group_id, scope, source_kind, source_id, content_text, scheduled_for, delivered_at, telegram_chat_id, telegram_message_id)
+       VALUES ($1, $2, 'group', 'agent_schedule', gen_random_uuid(), 'Стрим пятого', now(), now(), '-1001', 9001)`,
+      [familyId, group.groupId],
+    );
+    const found = await ownMessageRepository.find({
+      conversationId: group.conversationId, currentEntryId: null, forumTopicId: null, telegramChatId: "-1001", which: { kind: "number", number: answer.sequenceId },
+    });
+    await ownMessageRepository.recordEdit(found!, "-1001", "Стрим шестого");
+    expect((await database().query("SELECT content_text FROM proactive_deliveries")).rows).toEqual([{ content_text: "Стрим шестого" }]);
 
     const search = async (query: string) => (await journal.search({
       allTopics: true, anchorEntryId: null, beforeSequence: null, groupId: group.groupId, limit: 5, messageThreadId: null, query,
@@ -95,11 +106,10 @@ const answered = async (groupId: string, contentText: string, replyToEntryId: st
     const first = await answered(group.groupId, "первое", null, ["9001"]);
     const second = await answered(group.groupId, "лишнее", null, ["9002", "9003"]);
 
-    await ownMessageRepository.recordDeletion({ id: second.entryId, kind: "journal" });
-
     const find = async (which: OwnMessageChoice) => await ownMessageRepository.find({
       conversationId: group.conversationId, currentEntryId: null, forumTopicId: null, telegramChatId: "-1001", which,
     });
+    await ownMessageRepository.recordDeletion((await find({ kind: "last" }))!, "-1001");
     expect(await find({ kind: "last" })).toMatchObject({ number: first.sequenceId });
     expect(await find({ kind: "number", number: second.sequenceId })).toBeNull();
     expect((await groupMessageRepository.find(group.groupId, [second.sequenceId])).size).toBe(0);
@@ -109,7 +119,7 @@ const answered = async (groupId: string, contentText: string, replyToEntryId: st
     expect(entries.map((entry) => entry.contentText)).toEqual(["первое", DELETED_OWN_MESSAGE_TEXT]);
   });
 
-  it("finds a scenario's private message only as the one being answered", async () => {
+  it("takes a scenario's or a reminder's private message for the last one when it came after the answer", async () => {
     const conversationId = (await database().query<{ id: string }>(
       "SELECT id FROM application_conversations WHERE owner_user_id = $1", [userId],
     )).rows[0]!.id;
@@ -119,14 +129,21 @@ const answered = async (groupId: string, contentText: string, replyToEntryId: st
       [familyId, userId],
     );
     const reply = await asked({ conversationId, groupId: null }, { replyToMessage: 700, sequence: 1, text: "удали это" });
-    const find = async (telegramChatId: string) => await ownMessageRepository.find({
-      conversationId, currentEntryId: reply, forumTopicId: null, telegramChatId, which: { kind: "replied" },
+    const find = async (telegramChatId: string, which: OwnMessageChoice = { kind: "replied" }) => await ownMessageRepository.find({
+      conversationId, currentEntryId: reply, forumTopicId: null, telegramChatId, which,
     });
+    const answer = async (at: string, id: string) => await conversationTimelineRepository.recordAgentResponse({
+      applicationSessionId: null, contentText: `ответ ${id}`, conversationId, deliveredAt: new Date(at), messageThreadId: null, replyToEntryId: null, telegramMessageIds: [id],
+    });
+    await answer("2026-01-01T00:00:00Z", "601");
+    expect(await find("101", { kind: "last" })).toMatchObject({ contentText: "Дайджест" });
+    await answer("2099-01-01T00:00:00Z", "801");
+    expect(await find("101", { kind: "last" })).toMatchObject({ contentText: "ответ 801" });
 
     const digest = await find("101");
     expect(digest).toMatchObject({ contentText: "Дайджест", own: true, record: { kind: "proactive" }, telegramMessageIds: ["700"] });
     expect(await find("999")).toBeNull();
-    await ownMessageRepository.recordDeletion(digest!.record);
-    expect(await find("101")).toMatchObject({ contentText: DELETED_OWN_MESSAGE_TEXT });
+    await ownMessageRepository.recordDeletion(digest!, "101");
+    expect(await find("101")).toBeNull();
   });
 });

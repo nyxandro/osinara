@@ -81,20 +81,27 @@ async function call(
 }
 
 export const ownMessageTelegram = {
-  async edit(input: { readonly chatId: string; readonly chunk: OwnMessageChunk; readonly messageId: string }): Promise<{ media: readonly SentRichMedia[] }> {
+  async edit(input: { readonly chatId: string; readonly chunk: OwnMessageChunk; readonly messageId: string }): Promise<{
+    /** The files the message shows; null when Telegram said nothing about them. */
+    media: readonly SentRichMedia[] | null;
+  }> {
     const { chunk } = input;
     const target = { chat_id: input.chatId, message_id: Number(input.messageId) };
     const payload = chunk.format === "rich"
       ? telegramRichMessageRequest(target, chunk.text, chunk.media)
       : { body: { ...target, ...linkPreviewOptions(chunk.text), text: chunk.text } };
     const response = await call("editMessageText", payload, NOT_MODIFIED);
-    if (response === null || chunk.media.length === 0) return { media: [] };
-    return { media: sentRichMediaOf(chunk.text, chunk.media, response) ?? [] };
+    if (chunk.media.length === 0) return { media: [] };
+    return { media: response === null ? null : sentRichMediaOf(chunk.text, chunk.media, response) ?? null };
   },
 
-  async delete(input: { readonly chatId: string; readonly messageIds: readonly string[] }): Promise<void> {
+  /** `removed` counts the messages that were still there: a person may have deleted them first. */
+  async delete(input: { readonly chatId: string; readonly messageIds: readonly string[] }): Promise<{ removed: number }> {
+    let removed = 0;
     for (const messageId of input.messageIds) {
-      await call("deleteMessage", { body: { chat_id: input.chatId, message_id: Number(messageId) } }, ALREADY_DELETED);
+      const response = await call("deleteMessage", { body: { chat_id: input.chatId, message_id: Number(messageId) } }, ALREADY_DELETED);
+      if (response !== null) removed += 1;
     }
+    return { removed };
   },
 };

@@ -11,8 +11,9 @@
  * Key constructs:
  * - The chat comes from the verified context: a number is looked up only in this conversation.
  * - A scenario's or a reminder's message in a private chat is not in the conversation's journal, only among the
- *   proactive deliveries; a person names it by answering it. Only the first Telegram message of such a
- *   delivery is known, so the caller must know that it was one.
+ *   proactive deliveries: it may well be the last message a person sees, and they name it by answering it.
+ *   Only the first Telegram message of such a delivery is known, so the caller must know that it was one.
+ * - In a group such a message is in both places, and both are changed: the agent reads either.
  * - A deleted message keeps its place in the history, without its words and without Telegram messages:
  *   nothing can link to it, forward it or take it for the last one.
  */
@@ -40,10 +41,24 @@ interface JournalRow {
   content_text: string | null;
   id: string;
   message_ids: string[] | null;
+  sent_at: Date;
   sequence_id: string;
 }
 
-const JOURNAL_COLUMNS = `message.id, message.sequence_id::text, message.actor_kind, message.content_text,
+interface DeliveryRow {
+  content_text: string;
+  id: string;
+  telegram_message_id: string;
+}
+
+function deliveredMessage(row: DeliveryRow): OwnMessage {
+  return {
+    addresseeTelegramUserId: null, contentText: row.content_text, number: null, own: true,
+    record: { id: row.id, kind: "proactive" }, telegramMessageIds: [row.telegram_message_id],
+  };
+}
+
+const JOURNAL_COLUMNS = `message.id, message.sequence_id::text, message.sent_at, message.actor_kind, message.content_text,
   answered.telegram_user_id AS addressee,
   (SELECT array_agg(alias.telegram_message_id::text ORDER BY alias.telegram_message_id)
      FROM telegram_group_message_ids alias WHERE alias.entry_id = message.id) AS message_ids`;
@@ -71,19 +86,42 @@ async function repliedMessage(currentEntryId: string, telegramChatId: string): P
     [currentEntryId],
   );
   if (replied.rows[0] !== undefined) return journalMessage(replied.rows[0]);
-  const delivered = await database().query<{ content_text: string; id: string; telegram_message_id: string }>(
+  const delivered = await database().query<DeliveryRow>(
     `SELECT delivery.id::text, delivery.content_text, delivery.telegram_message_id::text
        FROM telegram_group_messages current_message
        JOIN proactive_deliveries delivery
          ON delivery.telegram_message_id = current_message.reply_to_message_id AND delivery.telegram_chat_id = $2
-      WHERE current_message.id = $1`,
-    [currentEntryId, telegramChatId],
+      WHERE current_message.id = $1 AND delivery.content_text <> $3`,
+    [currentEntryId, telegramChatId, DELETED_OWN_MESSAGE_TEXT],
   );
-  const row = delivered.rows[0];
-  return row === undefined ? null : {
-    addresseeTelegramUserId: null, contentText: row.content_text, number: null, own: true,
-    record: { id: row.id, kind: "proactive" }, telegramMessageIds: [row.telegram_message_id],
-  };
+  return delivered.rows[0] === undefined ? null : deliveredMessage(delivered.rows[0]);
+}
+
+/** The last message a person sees from the agent: its answer, or what a scenario or a reminder sent later. */
+async function lastMessage(conversationId: string, forumTopicId: string | null, telegramChatId: string): Promise<OwnMessage | null> {
+  const answer = (await database().query<JournalRow>(
+    `SELECT ${JOURNAL_COLUMNS} FROM ${JOURNAL_SOURCE}
+      WHERE message.conversation_id = $1 AND message.message_thread_id IS NOT DISTINCT FROM $2::bigint AND message.actor_kind = 'agent_self'
+        AND EXISTS (SELECT 1 FROM telegram_group_message_ids alias WHERE alias.entry_id = message.id)
+      ORDER BY message.sequence_id DESC LIMIT 1`,
+    [conversationId, forumTopicId],
+  )).rows[0];
+  // A group's journal holds these messages itself.
+  const delivery = (await database().query<DeliveryRow>(
+    `SELECT id::text, content_text, telegram_message_id::text FROM proactive_deliveries
+      WHERE telegram_chat_id = $1 AND group_id IS NULL AND content_text <> $2 AND ($3::timestamptz IS NULL OR delivered_at > $3)
+      ORDER BY delivered_at DESC LIMIT 1`,
+    [telegramChatId, DELETED_OWN_MESSAGE_TEXT, answer?.sent_at ?? null],
+  )).rows[0];
+  return delivery === undefined ? journalMessage(answer) : deliveredMessage(delivery);
+}
+
+/** The same message as the proactive deliveries keep it, whichever record it was found by. */
+async function recordDelivered(message: OwnMessage, telegramChatId: string, contentText: string): Promise<void> {
+  await database().query(
+    "UPDATE proactive_deliveries SET content_text = $3 WHERE telegram_chat_id = $1 AND telegram_message_id = ANY($2::bigint[])",
+    [telegramChatId, message.telegramMessageIds, contentText],
+  );
 }
 
 export const ownMessageRepository = {
@@ -104,37 +142,28 @@ export const ownMessageRepository = {
         [input.conversationId, input.which.number],
       )).rows[0]);
     }
-    return journalMessage((await database().query<JournalRow>(
-      `SELECT ${JOURNAL_COLUMNS} FROM ${JOURNAL_SOURCE}
-        WHERE message.conversation_id = $1 AND message.message_thread_id IS NOT DISTINCT FROM $2::bigint AND message.actor_kind = 'agent_self'
-          AND EXISTS (SELECT 1 FROM telegram_group_message_ids alias WHERE alias.entry_id = message.id)
-        ORDER BY message.sequence_id DESC LIMIT 1`,
-      [input.conversationId, input.forumTopicId],
-    )).rows[0]);
+    return await lastMessage(input.conversationId, input.forumTopicId, input.telegramChatId);
   },
 
-  async recordEdit(record: OwnMessageRecord, contentText: string): Promise<void> {
-    await database().query(
-      record.kind === "journal"
-        ? "UPDATE telegram_group_messages SET content_text = $2 WHERE id = $1::uuid"
-        : "UPDATE proactive_deliveries SET content_text = $2 WHERE id = $1::bigint",
-      [record.id, contentText],
-    );
-  },
-
-  async recordDeletion(record: OwnMessageRecord): Promise<void> {
-    if (record.kind === "proactive") {
-      await database().query("UPDATE proactive_deliveries SET content_text = $2 WHERE id = $1::bigint", [record.id, DELETED_OWN_MESSAGE_TEXT]);
-      return;
+  async recordEdit(message: OwnMessage, telegramChatId: string, contentText: string): Promise<void> {
+    if (message.record.kind === "journal") {
+      await database().query("UPDATE telegram_group_messages SET content_text = $2 WHERE id = $1::uuid", [message.record.id, contentText]);
     }
-    // One statement: a record whose words are gone never keeps a link to a message that is not there.
-    await database().query(
-      `WITH unlinked AS (DELETE FROM telegram_group_message_ids WHERE entry_id = $1::uuid)
-       UPDATE telegram_group_messages
-          SET content_text = $2, attachment_kind = NULL, attachment_file_id = NULL, attachment_file_unique_id = NULL,
-              attachment_file_name = NULL, attachment_media_type = NULL, attachment_size = NULL, attachment_source_message_id = NULL
-        WHERE id = $1::uuid`,
-      [record.id, DELETED_OWN_MESSAGE_TEXT],
-    );
+    await recordDelivered(message, telegramChatId, contentText);
+  },
+
+  async recordDeletion(message: OwnMessage, telegramChatId: string): Promise<void> {
+    if (message.record.kind === "journal") {
+      // One statement: a record whose words are gone never keeps a link to a message that is not there.
+      await database().query(
+        `WITH unlinked AS (DELETE FROM telegram_group_message_ids WHERE entry_id = $1::uuid)
+         UPDATE telegram_group_messages
+            SET content_text = $2, attachment_kind = NULL, attachment_file_id = NULL, attachment_file_unique_id = NULL,
+                attachment_file_name = NULL, attachment_media_type = NULL, attachment_size = NULL, attachment_source_message_id = NULL
+          WHERE id = $1::uuid`,
+        [message.record.id, DELETED_OWN_MESSAGE_TEXT],
+      );
+    }
+    await recordDelivered(message, telegramChatId, DELETED_OWN_MESSAGE_TEXT);
   },
 };

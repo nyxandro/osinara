@@ -46,6 +46,11 @@ describe("ownMessageTelegram.edit", () => {
   it("takes an unchanged message for a done edit", async () => {
     telegram(refused("Bad Request: message is not modified"));
     await expect(ownMessageTelegram.edit(plain)).resolves.toEqual({ media: [] });
+
+    // With files the answer names none of them, so what is known about them stays.
+    telegram(refused("Bad Request: message is not modified"));
+    const media = [{ bytes: Buffer.from("x"), fileName: "a.png", id: "f1", kind: "photo" as const, mediaType: "image/png" }];
+    await expect(ownMessageTelegram.edit({ ...plain, chunk: { format: "rich", media: media as never, text: "![](tg://photo?id=f1)" } })).resolves.toEqual({ media: null });
   });
 
   it.each([
@@ -71,7 +76,7 @@ describe("ownMessageTelegram.delete", () => {
   it("deletes each part, one that is already gone included", async () => {
     const calls = telegram(json({ ok: true, result: true }), refused("Bad Request: message to delete not found"));
 
-    await ownMessageTelegram.delete({ chatId: "-1001", messageIds: ["8430", "8431"] });
+    expect(await ownMessageTelegram.delete({ chatId: "-1001", messageIds: ["8430", "8431"] })).toEqual({ removed: 1 });
 
     expect(calls.mock.calls.map((call) => JSON.parse(String(call[1].body)))).toEqual([
       { chat_id: "-1001", message_id: 8430 }, { chat_id: "-1001", message_id: 8431 },

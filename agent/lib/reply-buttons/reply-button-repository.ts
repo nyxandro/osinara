@@ -217,10 +217,13 @@ export const replyButtonRepository = {
   },
 
   /** The agent corrected the message (#641): the edit that answers a press rewrites the new words and files. */
-  async replaceMessage(id: string, messageText: string, media: readonly SentRichMedia[]): Promise<void> {
+  async replaceMessage(id: string, messageText: string, media: readonly SentRichMedia[] | null): Promise<void> {
     await database().query(
-      "UPDATE telegram_reply_button_sets SET message_text = $2, message_media = $3::jsonb WHERE id = $1",
-      [id, messageText, media.length === 0 ? null : JSON.stringify(media)],
+      `UPDATE telegram_reply_button_sets
+          SET message_text = $2, message_media = CASE WHEN $4 THEN message_media ELSE $3::jsonb END
+        WHERE id = $1`,
+      // Null: Telegram said nothing about the files, so what is known about them stays.
+      [id, messageText, media === null || media.length === 0 ? null : JSON.stringify(media), media === null],
     );
   },
 
