@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { GROUP_RESPONSE_OUTCOMES, GROUP_STANDALONE_MESSAGE_RULES } from "./group-fragments.js";
+import { GROUP_ANSWER_PLACE_RULES, GROUP_RESPONSE_OUTCOMES } from "./group-fragments.js";
 import { modeInstructions } from "./mode-instructions.js";
 import { PRIVATE_QUESTION_RULES, withPrivateQuestionRules } from "./private-question-fragments.js";
 
@@ -16,7 +16,7 @@ describe("withPrivateQuestionRules", () => {
     expect(rules).toContain(PRIVATE_QUESTION_RULES);
     expect(rules).toContain("`group-reminders`");
     expect(rules).not.toContain(GROUP_RESPONSE_OUTCOMES);
-    expect(rules).not.toContain(GROUP_STANDALONE_MESSAGE_RULES);
+    expect(rules).not.toContain(GROUP_ANSWER_PLACE_RULES);
   });
 
   it("asks a family group's private reminder for the chat's scope", () => {

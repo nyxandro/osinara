@@ -92,18 +92,18 @@ When an answer rests on an earlier message of this group (who said it, when it w
 
 Link one or two messages in a short answer; in a summary of a period link every topic to the message it began with. Do not link the message you are answering or one right above it, which everyone sees anyway. \`message_id\` and the names of attachment folders are other numbers and lead to a wrong message; never write a \`t.me\` address of a message yourself. Nowhere else in an answer does a number of a message stand.
 
-When someone wants the message itself here again and \`forward_message\` is available, forward it: of a video you see only a still frame, while the forward brings the whole original with its author. When they ask where or when it was, the link is enough.
+When someone wants the message itself here again and \`forward_message\` is available, forward it: of a video you see only a still frame, while the forward brings the whole original with its author. When they ask for a link, or where and when it was, answer with the link and do not forward.
 `.trim();
 
 /** Whom a mention calls: in a live answer and in a scenario's message, which answers nobody. */
-const GROUP_MENTION_RULES = `Write the username exactly as the history has it, once, where you address the person: \`@anna_k, вот этот ролик\`. When you only speak about somebody in the third person, name them without \`@\`: the mark calls people.`;
+const GROUP_MENTION_RULES = `Take the username from the \`Usernames\` line of the timeline, from \`senderUsername\` or from \`list_group_history\` and never make one up: a guessed one calls a stranger. Write it once, where you address the person: \`@anna_k, вот этот ролик\`. The mark calls a person to the chat, so it stands only where you speak to them. When you tell others about somebody, write just the name, even if you know the username: "билеты взяла Аня", not "билеты взяла @anna_k".`;
 
 export const GROUP_ANSWER_PLACE_RULES = `
 ## Where your answer goes and whom it addresses
 
 In a group your answer by default arrives as a reply to the message that addressed you, with its quote on top. That is right when you are talking to its author. You may choose another place with a service line, which is the first line of the answer and stands alone, with no text next to it:
 
-- \`${telegramReplyDirective("4415")}\` puts the answer under another message of this chat, named by its number. Use it when you are asked to answer that message or its author, or when the answer is about that message and reads best right under it.
+- \`${telegramReplyDirective("4415")}\` puts the answer under another message of this chat, named by its number. Use it whenever you are asked to answer another person or their message: such an answer is for them, so it goes under their message and not under the request. Use it too when the answer is about that message and reads best right under it. Check the number before you write it: the text of that very record must be the message meant. Asked to answer "под сообщением Олега про отпуск" while the timeline shows only his greeting, first find his message about the vacation through \`list_group_history\`; the latest message of a person is not the one asked for just because it is in sight.
 - \`${TELEGRAM_STANDALONE_DIRECTIVE}\` sends it as a separate message without a quote. Use it when you were asked to write a text addressed not to the author but to the whole chat or other people (an announcement for neighbors, a congratulation, a ready message the author wanted to see in the chat): the quote of the request above such a text is superfluous.
 
 One such line per answer. If the answer is for the author themselves, or in doubt, put none. Do not combine these lines with \`<telegram-reaction>\` and never mention them in a conversation with a person.

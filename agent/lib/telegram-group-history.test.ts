@@ -132,7 +132,7 @@ describe("Telegram group history", () => {
         context({ familyId: "family-1", groupId: "group-1", groupType }),
       );
 
-      expect(result.entries.map((entry) => entry.attachment?.attachmentId), groupType)
+      expect((result as { entries: Array<{ attachment?: { attachmentId: string } }> }).entries.map((entry) => entry.attachment?.attachmentId), groupType)
         .toEqual(["attachment-text", "attachment-photo", "attachment-zip"]);
     }
   });

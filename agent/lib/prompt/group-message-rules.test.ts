@@ -28,5 +28,5 @@ describe.each([
 });
 
 it("says nothing about group messages in a private chat", () => {
-  expect(rulesOf(modeInstructions({ environment: "private" }))).toEqual([]);
+  expect(rulesOf(modeInstructions({ environment: "private", owner: false }))).toEqual([]);
 });

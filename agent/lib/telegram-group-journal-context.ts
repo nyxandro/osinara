@@ -85,6 +85,27 @@ const TIMELINE_ACTOR_LABELS: Record<TelegramGroupJournalEntry["actorKind"], stri
   user: "user",
 };
 
+const TELEGRAM_USERNAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]{2,31}$/u;
+
+/**
+ * The usernames of the people below, once per person. A line shows only the name a person goes by, and a
+ * model that has to call somebody by `@username` would otherwise make one up and call a stranger (#652).
+ */
+function renderUsernames(entries: readonly TelegramGroupJournalEntry[]): string {
+  const people = new Map<string, { name: string; username: string | null }>();
+  for (const entry of entries) {
+    if (entry.actorKind !== "user" && entry.actorKind !== "telegram_bot") continue;
+    const username = entry.senderUsername !== null && TELEGRAM_USERNAME_PATTERN.test(entry.senderUsername) ? entry.senderUsername : null;
+    // The latest message has the name and the username the person goes by now.
+    people.set(entry.actorId, { name: entry.senderDisplayName ?? username ?? "", username });
+  }
+  const named = [...people.values()].filter(({ name, username }) => name !== "" && name !== username);
+  const known = named.filter(({ username }) => username !== null).map(({ name, username }) => `${escapeUntrustedContextJson(name)} @${username}`);
+  const without = named.filter(({ username }) => username === null).map(({ name }) => escapeUntrustedContextJson(name));
+  const parts = [known.join(", "), without.length === 0 ? "" : `without a username: ${without.join(", ")}`].filter((part) => part !== "");
+  return parts.length === 0 ? "" : `Usernames: ${parts.join("; ")}\n`;
+}
+
 function renderEntry(entry: TelegramGroupJournalEntry): string {
   const actor = TIMELINE_ACTOR_LABELS[entry.actorKind];
   const name = entry.senderDisplayName ?? entry.senderUsername ?? actor;
@@ -124,7 +145,7 @@ function renderTelegramGroupJournalContext(
     ? "\nPart of the history is omitted; if needed, call list_group_history when that tool is available."
     : `\nPart of the history before #${omission.beforeSequence} is omitted; if needed, call list_group_history when that tool is available.`;
   const notice = omission === null ? JOURNAL_NOTICE : JOURNAL_TRUNCATED_NOTICE;
-  return `${JOURNAL_OPEN_TAG}\n${notice}\n${renderEntries(entries).join("\n")}\n${JOURNAL_CLOSE_TAG}${gap}`;
+  return `${JOURNAL_OPEN_TAG}\n${notice}\n${renderUsernames(entries)}${renderEntries(entries).join("\n")}\n${JOURNAL_CLOSE_TAG}${gap}`;
 }
 
 function protectedReplyAncestry(
