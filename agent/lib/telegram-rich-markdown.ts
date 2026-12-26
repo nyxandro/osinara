@@ -27,6 +27,7 @@
 import { AppError } from "./app-error.js";
 import { nextFenceState, type FenceState } from "./markdown-code-fence.js";
 import { markdownCodeRanges, openTrailingFence, readMarkdownTree, trustedCodeRanges } from "./markdown-syntax.js";
+import { repairTelegramMarkup } from "./telegram-markup-repair.js";
 import { keepTelegramRichLineBreaks } from "./telegram-rich-line-breaks.js";
 import {
   canonicalTelegramRichTag,
@@ -484,7 +485,10 @@ export function fitsTelegramRichMessage(markdown: string): boolean {
 export function formatTelegramRichMessages(markdown: string): string[] {
   // The model's line breaks are part of what it wrote; Telegram would read most of them as spaces.
   // A gallery's tags go on lines of their own first, so Markdown reads its inside as Markdown.
-  const sanitized = keepTelegramRichLineBreaks(sanitizeTelegramRichMarkdown(separateTelegramRichContainers(markdown)).trim());
+  const { markdown: whole, repaired } = repairTelegramMarkup(markdown);
+  // Nobody sees that the model wrote a tag wrong unless it is said here.
+  if (repaired) console.warn(JSON.stringify({ code: "AGENT_TELEGRAM_MARKUP_REPAIRED" }));
+  const sanitized = keepTelegramRichLineBreaks(sanitizeTelegramRichMarkdown(separateTelegramRichContainers(whole)).trim());
   if (!sanitized) return [];
   if (characterLength(sanitized) <= TELEGRAM_RICH_MESSAGE_MAX_CHARACTERS &&
     estimateTelegramRichBlocks(sanitized) <= TELEGRAM_RICH_MESSAGE_MAX_BLOCKS) return [sanitized];
