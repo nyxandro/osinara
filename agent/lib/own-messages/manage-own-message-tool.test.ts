@@ -6,7 +6,8 @@
  *   the text in the history, record numbers of links included; the model gets the previous text.
  * - An answer sent in parts keeps its number of parts; another number is refused before any edit.
  * - An answer to somebody is never written over an old message, which the model did when asked to reply.
- * - A deletion removes every part and leaves a mark in the history.
+ * - A deletion removes every part and leaves a mark in the history. It cannot be undone, so a message named by number is
+ *   deleted only when it begins with the words the model gives for it; otherwise the model learns the right number.
  * - Only in a turn a person started, and only the agent's own message of this chat; in an external group only for the person it answered
  *   and for the family.
  * - A refusal of Telegram says what to do; an unconfirmed edit may be repeated, a deletion may not.
@@ -21,7 +22,7 @@ vi.mock("../message-links/answer-messages.js", async (importOriginal) => ({
 import type { ToolContext } from "../../runtime/tool.js";
 import { AppError } from "../app-error.js";
 import { createManageOwnMessageTool } from "../tools/manage_own_message.js";
-import type { OwnMessage } from "./own-message-repository.js";
+import type { OwnMessage, RecentOwnMessage } from "./own-message-repository.js";
 
 const GROUP = {
   groupId: "group-1", groupType: "external", role: "external", telegramChatId: "-1001", telegramChatType: "supergroup",
@@ -52,11 +53,13 @@ function dependencies(message: OwnMessage | null = ANSWER, buttons: unknown = nu
   return {
     buttons: { dismissForMessage: vi.fn(), findForMessage: vi.fn(async () => buttons), replaceMessage: vi.fn(), settle: vi.fn() },
     check: vi.fn(async (): Promise<string | undefined> => undefined),
-    messages: { find: vi.fn(async () => message), recordDeletion: vi.fn(), recordEdit: vi.fn() },
+    messages: { find: vi.fn(async () => message), recent: vi.fn(async (): Promise<readonly RecentOwnMessage[]> => []), recordDeletion: vi.fn(), recordEdit: vi.fn() },
     pause: vi.fn(async () => undefined),
     telegram: { delete: vi.fn(async () => ({ removed: 1 })), edit: vi.fn(async (): Promise<{ media: unknown[] | null }> => ({ media: [] })) },
   };
 }
+
+const recent = (number: string, contentText: string, addresseeTelegramUserId: string | null = "101"): RecentOwnMessage => ({ addresseeTelegramUserId, contentText, number });
 
 const execute = async (deps: ReturnType<typeof dependencies>, input: unknown, attributes: Record<string, string> = GROUP) =>
   await createManageOwnMessageTool(deps as never).execute(input as never, context(attributes)) as Record<string, unknown>;
@@ -270,7 +273,7 @@ describe("manage_own_message half-way", () => {
     deps.messages.recordEdit.mockRejectedValue(new Error("no connection"));
     deps.messages.recordDeletion.mockRejectedValue(new Error("no connection"));
 
-    expect(await execute(deps, { action, message: "4966", ...(action === "edit" ? { text: "Новый текст" } : {}) }))
+    expect(await execute(deps, { action, message: "4966", ...(action === "edit" ? { text: "Новый текст" } : { startsWith: "Стрим" }) }))
       .toMatchObject({ changed: action === "edit" ? "edited" : "deleted", projectionCompleted: false });
     expect(String(log.mock.calls[0]?.[0])).toContain("AGENT_OWN_MESSAGE_PROJECTION_FAILED");
     log.mockRestore();
@@ -281,7 +284,7 @@ describe("manage_own_message delete", () => {
   it("removes every part, its buttons and the text in the history", async () => {
     const deps = dependencies({ ...ANSWER, telegramMessageIds: ["8430", "8431"] });
 
-    const result = await execute(deps, { action: "delete", message: "4966" });
+    const result = await execute(deps, { action: "delete", message: "4966", startsWith: "Стрим 5" });
 
     expect(deps.telegram.delete).toHaveBeenCalledWith({ chatId: "-1001", messageIds: ["8430", "8431"] });
     expect(deps.buttons.dismissForMessage).toHaveBeenCalledWith("-1001", "8431");
@@ -302,9 +305,84 @@ describe("manage_own_message delete", () => {
     const deps = dependencies();
     deps.telegram.delete.mockRejectedValue(new AppError("AGENT_OWN_MESSAGE_UNCONFIRMED", "связь"));
 
-    await expect(execute(deps, { action: "delete", message: "4966" }))
+    await expect(execute(deps, { action: "delete", message: "4966", startsWith: "Стрим" }))
       .rejects.toMatchObject({ contract: { retryable: false, sideEffectStatus: "unknown" } });
     expect(deps.messages.recordDeletion).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["names the one that begins so", [recent("2097", "Дописала: завтра в семь")], "2097"],
+    ["lists those that begin so", [recent("2097", "Дописала: завтра"), recent("2050", "**Дописала**: вчера")], "2097, 2050"],
+    ["asks for a reply when none begins so", [recent("2095", "Каток в 12:00")], "реплаем"],
+  ])("deletes nothing when another message stands under the number and %s", async (_name, messages, hint) => {
+    const deps = dependencies({ ...ANSWER, contentText: "Сегодня после 15:00 пришло одно письмо", number: "2099" });
+    deps.messages.recent.mockResolvedValue(messages);
+
+    await expect(execute(deps, { action: "delete", message: "2099", startsWith: "Дописала" }, PRIVATE)).rejects.toMatchObject({
+      contract: {
+        code: "AGENT_OWN_MESSAGE_OTHER_TEXT", correction: expect.stringContaining(hint), reason: expect.stringContaining("Сегодня после 15:00"),
+        retryable: true, sideEffectStatus: "not_started",
+      },
+    });
+    expect(deps.messages.recent).toHaveBeenCalledWith("conversation-2");
+    expect(deps.telegram.delete).not.toHaveBeenCalled();
+    expect(deps.messages.recordDeletion).not.toHaveBeenCalled();
+  });
+
+  it.each([["a person's message", { ...ANSWER, own: false }], ["nothing", null]])("names the right one when %s stands under a missed number", async (_name, message) => {
+    const deps = dependencies(message);
+    deps.messages.recent.mockResolvedValue([recent("2097", "Дописала: завтра в семь")]);
+
+    await expect(execute(deps, { action: "delete", message: "2098", startsWith: "Дописала" }, PRIVATE)).rejects.toMatchObject({
+      contract: { code: "AGENT_OWN_MESSAGE_OTHER_TEXT", correction: expect.stringContaining("2097"), retryable: true },
+    });
+  });
+
+  it("does not trust a number guessed in a private chat when two messages begin alike, and trusts the one a group shows", async () => {
+    const alike = [recent("2099", "Доброе утро! Почта", "202"), recent("2090", "Доброе утро! Погода", "202")];
+    const message = { ...ANSWER, contentText: "Доброе утро! Почта", number: "2099" };
+    const guessed = dependencies(message);
+    guessed.messages.recent.mockResolvedValue(alike);
+    await expect(execute(guessed, { action: "delete", message: "2099", startsWith: "Доброе утро" }, PRIVATE))
+      .rejects.toMatchObject({ contract: { code: "AGENT_OWN_MESSAGE_SEVERAL_MATCH", reason: expect.stringContaining("2099, 2090") } });
+    expect(guessed.telegram.delete).not.toHaveBeenCalled();
+    expect(await execute(guessed, { action: "delete", message: "2099", startsWith: "Доброе утро! Почта" }, PRIVATE)).toMatchObject({ changed: "deleted" });
+
+    const shown = dependencies(message);
+    shown.messages.recent.mockResolvedValue(alike);
+    expect(await execute(shown, { action: "delete", message: "2099", startsWith: "Доброе утро" })).toMatchObject({ changed: "deleted" });
+  });
+
+  it("names to a stranger only what answered them", async () => {
+    const deps = dependencies();
+    deps.messages.recent.mockResolvedValue([recent("5001", "Каток в 12:00", "303"), recent("4990", "Каток закрыт", "202")]);
+
+    await expect(execute(deps, { action: "delete", message: "4966", startsWith: "Каток" })).rejects.toMatchObject({
+      contract: { correction: expect.stringMatching(/4990(?!.*5001)/u) },
+    });
+  });
+
+  it("says that nothing was deleted when the history cannot be read", async () => {
+    const deps = dependencies();
+    deps.messages.recent.mockRejectedValue(new Error("no connection"));
+
+    await expect(execute(deps, { action: "delete", message: "4966", startsWith: "Каток" }))
+      .rejects.toMatchObject({ contract: { code: "AGENT_OWN_MESSAGE_LOOKUP_FAILED", retryable: false, sideEffectStatus: "not_started" } });
+    expect(deps.telegram.delete).not.toHaveBeenCalled();
+  });
+
+  it("does not delete the last message when a scenario's one has come after the one the model means", async () => {
+    const deps = dependencies({ ...ANSWER, contentText: "Доброе утро! Почта за ночь", number: null });
+
+    await expect(execute(deps, { action: "delete", message: "last", startsWith: "Стрим 5 января" }, PRIVATE))
+      .rejects.toMatchObject({ contract: { code: "AGENT_OWN_MESSAGE_OTHER_TEXT", reason: expect.stringContaining("Доброе утро") } });
+    expect(deps.telegram.delete).not.toHaveBeenCalled();
+  });
+
+  it("believes a person's reply without comparing words: it may stand under a later part of a long answer", async () => {
+    const deps = dependencies({ ...ANSWER, telegramMessageIds: ["8430", "8431"] });
+
+    expect(await execute(deps, { action: "delete", message: "pointed", startsWith: "Вторая часть" })).toMatchObject({ changed: "deleted" });
   });
 });
 
@@ -334,14 +412,14 @@ describe("whose message may be changed", () => {
   ])("refuses %s", async (_name, message, code) => {
     const deps = dependencies(message);
 
-    await expect(execute(deps, { action: "delete", message: "4966" })).rejects.toMatchObject({ contract: { code, sideEffectStatus: "not_started" } });
+    await expect(execute(deps, { action: "delete", message: "4966", startsWith: "Стрим" })).rejects.toMatchObject({ contract: { code, sideEffectStatus: "not_started" } });
     expect(deps.telegram.delete).not.toHaveBeenCalled();
   });
 
   it.each(["edit", "delete"])("does not let a stranger %s what was written for somebody else in an external group", async (action) => {
     const deps = dependencies({ ...ANSWER, addresseeTelegramUserId: "303" });
 
-    await expect(execute(deps, { action, message: "4966", ...(action === "edit" ? { text: "Стрим отменён" } : {}) }))
+    await expect(execute(deps, { action, message: "4966", ...(action === "edit" ? { text: "Стрим отменён" } : { startsWith: "Другое" }) }))
       .rejects.toMatchObject({ contract: { code: "AGENT_OWN_MESSAGE_NOT_FOR_YOU", retryable: false } });
     expect(deps.telegram.edit).not.toHaveBeenCalled();
     expect(deps.telegram.delete).not.toHaveBeenCalled();
@@ -349,13 +427,14 @@ describe("whose message may be changed", () => {
 
   it("lets the family change it, and anyone in the family's own group", async () => {
     const foreign = { ...ANSWER, addresseeTelegramUserId: "303" };
-    expect(await execute(dependencies(foreign), { action: "delete", message: "4966" }, { ...GROUP, role: "owner" })).toMatchObject({ changed: "deleted" });
-    expect(await execute(dependencies(foreign), { action: "delete", message: "4966" }, { ...GROUP, groupType: "family_private", role: "member" }))
+    expect(await execute(dependencies(foreign), { action: "delete", message: "4966", startsWith: "Стрим" }, { ...GROUP, role: "owner" })).toMatchObject({ changed: "deleted" });
+    expect(await execute(dependencies(foreign), { action: "delete", message: "4966", startsWith: "Стрим" }, { ...GROUP, groupType: "family_private", role: "member" }))
       .toMatchObject({ changed: "deleted" });
   });
 
   it.each([
     [{ action: "edit", message: "4966" }], [{ action: "delete", message: "вчерашнее" }], [{ action: "delete", message: "4966", text: "x" }],
+    [{ action: "delete", message: "4966" }], [{ action: "delete", message: "4966", startsWith: " " }],
     [{ action: "edit", message: "4966", text: "  " }],
   ])("refuses the input %j", async (input) => {
     const deps = dependencies();
