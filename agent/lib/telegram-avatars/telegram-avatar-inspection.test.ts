@@ -6,7 +6,8 @@
  *   chat is looked up after the live scope check, their current avatar goes to vision with the
  *   question and is never written to the workspace.
  * - A person without a visible avatar is an answer, not a failure; a bot is a participant too.
- * - A channel, the agent itself, an unknown message number and a scope of another chat stop before
+ * - The agent's own avatar is reached by `self` or by the number of its message, and is the only one kept as a file.
+ * - A channel, an unknown message number and a scope of another chat stop before
  *   Telegram is asked.
  */
 import { describe, expect, it, type Mock, vi } from "vitest";
@@ -55,18 +56,21 @@ function inspector(input: {
     download: vi.fn().mockResolvedValue(JPEG),
     findAvatarAuthor: vi.fn().mockResolvedValue(input.author === undefined ? human : input.author),
     lookup: input.lookup ?? vi.fn<Lookup>().mockResolvedValue({ photo: PHOTO, status: "photo" }),
+    ownUserId: vi.fn().mockResolvedValue("777"),
     readBinary: vi.fn(),
+    saveOwnAvatar: vi.fn().mockResolvedValue(undefined),
   };
   const inspect = createWorkspaceImageInspector({
     analyze: calls.analyze,
     authorizeScope: calls.authorizeScope,
-    avatarSource: { download: calls.download, lookup: calls.lookup },
+    avatarSource: { download: calls.download, lookup: calls.lookup, ownUserId: calls.ownUserId },
     downloadTelegramAttachment: vi.fn(),
     extractAnimationStill: vi.fn(),
     findAvatarAuthor: calls.findAvatarAuthor,
     findTelegramAttachment: vi.fn(),
     readBinary: calls.readBinary,
     readTelegramInboxAttachment: vi.fn(),
+    saveOwnAvatar: calls.saveOwnAvatar,
   });
   return { calls, inspect };
 }
@@ -101,6 +105,52 @@ describe("avatar inspection", () => {
       question: "Есть ли на аватарке человек? Опиши внешность",
     }));
     expect(calls.readBinary).not.toHaveBeenCalled();
+    expect(calls.saveOwnAvatar).not.toHaveBeenCalled();
+  });
+
+  it("looks at its own avatar in a private chat, where it sees no numbers of its messages, and keeps it as a file (#651)", async () => {
+    const { calls, inspect } = inspector({});
+
+    await expect(inspect(privateChat, { avatarOfSequence: "self", question: "Как я выгляжу?", scope: "personal" })).resolves.toEqual({
+      analysis: "На аватарке мужчина в очках.",
+      savedPath: "/workspace/personal/avatars/my-telegram-avatar.jpg",
+      scope: "personal",
+      source: { avatarOfSequence: "self", kind: "own_avatar", mediaType: "image/jpeg", size: JPEG.byteLength },
+    });
+    expect(calls.authorizeScope).toHaveBeenCalledWith(privateChat, "personal");
+    expect(calls.findAvatarAuthor).not.toHaveBeenCalled();
+    expect(calls.lookup).toHaveBeenCalledWith("777");
+    expect(calls.saveOwnAvatar).toHaveBeenCalledWith(privateChat, { bytes: JPEG, mediaType: "image/jpeg", scope: "personal" });
+  });
+
+  it("takes the number of the agent's own message in a group for its own avatar", async () => {
+    const { calls, inspect } = inspector({ author: { ...human, actorKind: "agent_self", telegramUserId: null } });
+
+    await expect(inspect(externalGroup, { avatarOfSequence: "7", question: "Что на аватарке?", scope: "group" }))
+      .resolves.toMatchObject({ savedPath: "/workspace/group/avatars/my-telegram-avatar.jpg", source: { kind: "own_avatar" } });
+    expect(calls.lookup).toHaveBeenCalledWith("777");
+  });
+
+  it("still tells what it saw when the file could not be written, and names no path", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { calls, inspect } = inspector({});
+    calls.saveOwnAvatar.mockRejectedValue(new Error("ENOSPC: /host/workspaces/w1"));
+
+    const result = await inspect(privateChat, { avatarOfSequence: "self", question: "Как я выгляжу?", scope: "personal" });
+
+    expect(result).toMatchObject({ analysis: "На аватарке мужчина в очках.", notSaved: expect.stringContaining("не удалось") });
+    expect(result).not.toHaveProperty("savedPath");
+    expect(JSON.stringify(result)).not.toContain("/host/");
+    expect(String(log.mock.calls[0]?.[0])).toContain("AGENT_OWN_AVATAR_SAVE_FAILED");
+    log.mockRestore();
+  });
+
+  it("says that the agent has no avatar without saving anything", async () => {
+    const { calls, inspect } = inspector({ lookup: vi.fn<Lookup>().mockResolvedValue({ status: "none" }) });
+
+    await expect(inspect(privateChat, { avatarOfSequence: "self", question: "Как я выгляжу?", scope: "personal" }))
+      .resolves.toMatchObject({ avatar: "missing", reason: expect.stringContaining("У тебя") });
+    expect(calls.saveOwnAvatar).not.toHaveBeenCalled();
   });
 
   it("answers that the avatar is absent or hidden instead of failing, without a vision call", async () => {
@@ -135,11 +185,8 @@ describe("avatar inspection", () => {
     expect(calls.lookup).toHaveBeenCalledWith("202");
   });
 
-  it.each([
-    ["a channel", { ...human, actorKind: "telegram_channel", telegramUserId: null }],
-    ["the agent itself", { ...human, actorKind: "agent_self", telegramUserId: null }],
-  ] as const)("refuses %s before asking Telegram", async (_name, author) => {
-    const { calls, inspect } = inspector({ author });
+  it("refuses a channel before asking Telegram", async () => {
+    const { calls, inspect } = inspector({ author: { ...human, actorKind: "telegram_channel", telegramUserId: null } });
 
     await expect(inspect(externalGroup, {
       avatarOfSequence: "7",

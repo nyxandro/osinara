@@ -303,6 +303,9 @@ describe("model-facing tool input hardening", () => {
       question: "Что изображено?",
       scope: "group",
     }, context)).rejects.toThrowError(/AGENT_WORKSPACE_IMAGE_INPUT_INVALID/);
+    await expect(inspectWorkspaceImage.execute({ avatarOfSequence: "self", question: "Как я выгляжу?", scope: "personal" }, context))
+      .resolves.toEqual({ analysis: "Мужчина в очках" });
+    expect(toolCalls.inspectImage).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ avatarOfSequence: "self", scope: "personal" }));
     // A timeline number is a PostgreSQL bigint: a longer one is an input error, not a database failure.
     await expect(inspectWorkspaceImage.execute({
       avatarOfSequence: "1".repeat(19),

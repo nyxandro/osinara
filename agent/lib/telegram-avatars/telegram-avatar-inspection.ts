@@ -4,6 +4,7 @@
  * Exports:
  * - `TelegramAvatarInspectionDependencies`: the author lookup, the avatar source and the analysis.
  * - `inspectTelegramAvatar`: the avatar branch of `inspect_workspace_image`.
+ * - `OWN_AVATAR`: names the agent's own avatar instead of a message.
  *
  * Key constructs:
  * - The person is named by the number of one of their messages in the current chat, the `#N` the
@@ -11,8 +12,11 @@
  * - The scope is the current chat's own and is checked before live access to it: a scope of another
  *   chat would otherwise come back as a refused access the model must not retry, not as a slip it
  *   can correct.
- * - The bytes live only in memory for the vision call: nothing is written to the workspace, so
+ * - A person's bytes live only in memory for the vision call: nothing is written to the workspace, so
  *   there is nothing to clean up, and the next look fetches the avatar again.
+ * - The agent's own avatar is kept as a file, one per chat folder, so that it can draw itself from it (#651). A private
+ *   chat shows it no numbers of its own messages, so it is named by a word there. What was seen is told even when the
+ *   file could not be written: the look is done and paid for, and a repeated one would not mend the folder.
  * - A person without a visible avatar is an answer the agent passes on, not a failure.
  */
 import { VISION_MAX_FILE_BYTES } from "../../config.js";
@@ -20,6 +24,7 @@ import { AppError } from "../app-error.js";
 import { validateVisionImageBytes } from "../attachments/telegram-vision-attachment.js";
 import { ModelFacingError } from "../model-facing-error.js";
 import type { WorkspaceAuthorization, WorkspaceScope } from "../workspaces/workspace-repository.js";
+import { OWN_AVATAR_PATH, type OwnAvatarFile } from "./own-avatar-file.js";
 import type { TelegramAvatarAuthor } from "./telegram-avatar-author-repository.js";
 import type { TelegramAvatarSource } from "./telegram-avatar-source.js";
 
@@ -27,10 +32,14 @@ export interface TelegramAvatarInspectionDependencies {
   analyze(input: { abortSignal?: AbortSignal; bytes: Uint8Array; mediaType: string; question: string }): Promise<string>;
   authorizeScope(auth: WorkspaceAuthorization, scope: WorkspaceScope): Promise<void>;
   findAuthor(auth: WorkspaceAuthorization, sequenceId: string): Promise<TelegramAvatarAuthor | null>;
+  saveOwnAvatar(auth: WorkspaceAuthorization, file: OwnAvatarFile): Promise<void>;
   source: TelegramAvatarSource;
 }
 
+export const OWN_AVATAR = "self";
+
 const MISSING_AVATAR_REASON = "У этого человека нет аватарки или она скрыта от ботов настройками приватности Telegram.";
+const MISSING_OWN_AVATAR_REASON = "У тебя в Telegram нет аватарки: её ставит владелец бота.";
 
 function chatScope(auth: WorkspaceAuthorization): WorkspaceScope {
   if (auth.telegramChatType === "private") return "personal";
@@ -42,7 +51,7 @@ function chatScope(auth: WorkspaceAuthorization): WorkspaceScope {
 export async function inspectTelegramAvatar(
   dependencies: TelegramAvatarInspectionDependencies,
   auth: WorkspaceAuthorization,
-  input: { abortSignal?: AbortSignal; avatarOfSequence: string; question: string; scope: WorkspaceScope },
+  input: AvatarQuestion,
 ) {
   const scope = chatScope(auth);
   if (input.scope !== scope) {
@@ -58,7 +67,8 @@ export async function inspectTelegramAvatar(
     });
   }
   await dependencies.authorizeScope(auth, scope);
-  const author = await dependencies.findAuthor(auth, input.avatarOfSequence);
+  const author = input.avatarOfSequence === OWN_AVATAR ? null : await dependencies.findAuthor(auth, input.avatarOfSequence);
+  if (input.avatarOfSequence === OWN_AVATAR || author?.actorKind === "agent_self") return await inspectOwnAvatar(dependencies, auth, input);
   if (author === null) {
     throw new ModelFacingError({
       category: "not_found",
@@ -70,14 +80,14 @@ export async function inspectTelegramAvatar(
       sideEffectStatus: "not_started",
     });
   }
-  // A channel posts under the channel's name and the agent's own messages have no participant behind them.
+  // A channel posts under its own name: there is no participant behind such a message.
   if ((author.actorKind !== "user" && author.actorKind !== "telegram_bot") || author.telegramUserId === null) {
     throw new ModelFacingError({
       category: "input",
       code: "AGENT_TELEGRAM_AVATAR_NOT_A_PERSON",
-      correction: "Не повторяйте вызов с этим номером. Скажите, что это сообщение написал канал или сам агент, а не участник чата.",
+      correction: "Не повторяйте вызов с этим номером. Скажите, что это сообщение написал канал, а не участник чата.",
       field: "avatarOfSequence",
-      reason: "Это сообщение написал не участник чата, а канал или сам агент.",
+      reason: "Это сообщение написал не участник чата, а канал.",
       retryable: false,
       sideEffectStatus: "not_started",
     });
@@ -88,10 +98,40 @@ export async function inspectTelegramAvatar(
     senderDisplayName: author.senderDisplayName,
     senderUsername: author.senderUsername,
   };
-  const lookup = await dependencies.source.lookup(author.telegramUserId);
+  const seen = await lookAt(dependencies, author.telegramUserId, author.actorKind, input);
+  if (seen === null) return { avatar: "missing" as const, reason: MISSING_AVATAR_REASON, scope, source: person };
+  return { analysis: seen.analysis, scope, source: { ...person, mediaType: seen.mediaType, size: seen.bytes.byteLength } };
+}
+
+type AvatarQuestion = { abortSignal?: AbortSignal; avatarOfSequence: string; question: string; scope: WorkspaceScope };
+
+async function inspectOwnAvatar(dependencies: TelegramAvatarInspectionDependencies, auth: WorkspaceAuthorization, input: AvatarQuestion) {
+  const own = { avatarOfSequence: input.avatarOfSequence, kind: "own_avatar" as const };
+  const seen = await lookAt(dependencies, await dependencies.source.ownUserId(), "agent_self", input);
+  if (seen === null) return { avatar: "missing" as const, reason: MISSING_OWN_AVATAR_REASON, scope: input.scope, source: own };
+  let file: { savedPath: string } | { notSaved: string } = { savedPath: `/workspace/${input.scope}/${OWN_AVATAR_PATH}` };
+  try {
+    await dependencies.saveOwnAvatar(auth, { bytes: seen.bytes, mediaType: seen.mediaType, scope: input.scope });
+  } catch (error) {
+    console.error(JSON.stringify({ code: "AGENT_OWN_AVATAR_SAVE_FAILED", error: error instanceof Error ? error.message : String(error) }));
+    file = { notSaved: "Файл с аватаркой сохранить не удалось: опирайся на описание и не повторяй вызов ради файла." };
+  }
+  return {
+    analysis: seen.analysis,
+    ...file,
+    scope: input.scope,
+    source: { ...own, mediaType: seen.mediaType, size: seen.bytes.byteLength },
+  };
+}
+
+/** The current avatar and what vision says about it, or null when there is none to see. */
+async function lookAt(
+  dependencies: TelegramAvatarInspectionDependencies, telegramUserId: string, actorKind: TelegramAvatarAuthor["actorKind"], input: AvatarQuestion,
+): Promise<{ analysis: string; bytes: Buffer; mediaType: string } | null> {
+  const lookup = await dependencies.source.lookup(telegramUserId);
   if (lookup.status === "none") {
-    console.info(JSON.stringify({ actorKind: author.actorKind, avatar: "missing", code: "AGENT_TELEGRAM_AVATAR_INSPECTED" }));
-    return { avatar: "missing" as const, reason: MISSING_AVATAR_REASON, scope, source: person };
+    console.info(JSON.stringify({ actorKind, avatar: "missing", code: "AGENT_TELEGRAM_AVATAR_INSPECTED" }));
+    return null;
   }
   const bytes = await dependencies.source.download(lookup.photo);
   if (bytes.byteLength > VISION_MAX_FILE_BYTES) {
@@ -110,6 +150,6 @@ export async function inspectTelegramAvatar(
       "Vision-модель не смогла описать изображение. Уточните вопрос и попробуйте снова",
     );
   }
-  console.info(JSON.stringify({ actorKind: author.actorKind, avatar: "found", code: "AGENT_TELEGRAM_AVATAR_INSPECTED" }));
-  return { analysis, scope, source: { ...person, mediaType, size: bytes.byteLength } };
+  console.info(JSON.stringify({ actorKind, avatar: "found", code: "AGENT_TELEGRAM_AVATAR_INSPECTED" }));
+  return { analysis, bytes, mediaType };
 }

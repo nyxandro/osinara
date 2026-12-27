@@ -741,6 +741,7 @@ describe("external group tool surface", () => {
       question: "Есть ли на аватарке человек?",
       scope: "group",
     }).success).toBe(true);
+    expect((image.inputSchema as z.ZodType).safeParse({ avatarOfSequence: "self", question: "Как я выгляжу?", scope: "group" }).success).toBe(true);
     expect(image.description).toMatch(/avatarOfSequence/u);
 
     const trustedRemember = buildModeToolSurface({

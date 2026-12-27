@@ -770,7 +770,9 @@ person who wrote in the current chat. The model names a message number of that c
 resolves its author only inside that chat, asks `getUserProfilePhotos` for the current photo with
 the bot token, which never leaves the backend, and analyzes the bytes without writing them to the
 workspace. An absent avatar and one hidden from bots look the same and are an ordinary answer;
-channels and the agent itself have no avatar to show. The log carries `AGENT_TELEGRAM_AVATAR_INSPECTED`
+channels have no avatar to show. The agent's own avatar (`self`, or the number of its message; its id comes from
+`getMe`) is also written to `avatars/my-telegram-avatar.jpg` in the folder of the chat, over the former file, so that
+the agent can draw itself; a failed write leaves `AGENT_OWN_AVATAR_SAVE_FAILED` and the answer stays. The log carries `AGENT_TELEGRAM_AVATAR_INSPECTED`
 (`avatar` found or missing and the author kind, no personal data) and
 `AGENT_TELEGRAM_AVATAR_LOOKUP_FAILED` (`providerStatus` of a failed Telegram answer).
 
