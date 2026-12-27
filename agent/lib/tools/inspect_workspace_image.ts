@@ -96,7 +96,7 @@ function requireImageInput(input: Record<string, unknown>) {
 const TOOL_DESCRIPTION = [
   "When to use: a specific question about an image of the workspace or Telegram.",
   "When not to use: a file that is no image.",
-  "Input: for the reply ancestry or <telegram_attachment_refs> pass attachmentId; for the current Telegram attachment use {\"telegramMessageId\":\"773\",\"scope\":\"personal\",\"question\":\"Что изображено?\"}; for a file use a relative path {\"path\":\"photos/image.png\",\"scope\":\"personal\",\"question\":\"Что изображено?\"}. Pass exactly one source.",
+  "Input: for the reply ancestry or <telegram_attachment_refs> pass attachmentId; for the current attachment {\"telegramMessageId\":\"773\",\"scope\":\"personal\",\"question\":\"Что изображено?\"}; for a file its relative path {\"path\":\"photos/image.png\",\"scope\":\"personal\",\"question\":\"…\"}. Pass exactly one source.",
   "For a person's current avatar pass avatarOfSequence, not telegramMessageId: the #N of any of their messages in this chat, with the scope of the chat (personal or family), {\"avatarOfSequence\":\"53247\",\"scope\":\"personal\",\"question\":\"Опиши внешность, если виден человек\"}; it is fetched fresh and never saved.",
   "Your own avatar is {\"avatarOfSequence\":\"self\",…}: look before you describe or draw yourself; savedPath of the result is its file.",
   "Result: analysis, the actual path and scope. avatar=missing means the person has no avatar or hides it from bots.",
