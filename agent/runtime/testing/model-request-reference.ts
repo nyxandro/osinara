@@ -47,7 +47,7 @@ const VOLATILE_PATTERNS: ReadonlyArray<{ readonly label: string; readonly patter
   { label: "time", pattern: /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\b/gu },
   { label: "local-time", pattern: /\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\b/gu },
   // Group timeline context (telegram-group-journal-context.ts): a day line and each entry's clock.
-  { label: "timeline-day", pattern: /(?<=^-- )\d{4}-\d{2}-\d{2}(?= UTC --$)/gmu },
+  { label: "timeline-day", pattern: /(?<=^-- )\d{4}-\d{2}-\d{2}(?: \w+day)?(?=,? [\w/+-]+ --$)/gmu },
   { label: "timeline-clock", pattern: /(?<=^#\d+ \[[a-z:_]+\] "(?:[^"\\]|\\.)*"(?: reply:#\d+)? )\d{2}:\d{2}(?= )/gmu },
 ];
 

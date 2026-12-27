@@ -13,6 +13,7 @@
 import type { PoolClient } from "pg";
 
 import { AppError } from "../app-error.js";
+import { withLocalMoments } from "../chat-clock/local-moment.js";
 import { database } from "../database.js";
 import {
   chunkScheduledGroupHistory,
@@ -88,6 +89,7 @@ interface ReadChunkRow extends SnapshotRecordRow {
   current_cursor: string | null;
   entries: ScheduledGroupHistoryEntry[] | null;
   next_cursor: string | null;
+  timezone: string;
 }
 
 export interface ScheduledGroupHistorySnapshotResult {
@@ -257,7 +259,7 @@ export const scheduledGroupHistorySnapshotRepository = {
     }
     const result = await database().query<ReadChunkRow>(
       `WITH authorized AS (${AUTHORIZED_SNAPSHOT})
-       SELECT authorized.entry_count, authorized.chunk_count,
+       SELECT authorized.entry_count, authorized.chunk_count, authorized.timezone,
               authorized.window_start, authorized.window_end,
               chunk.cursor_token::text AS current_cursor, chunk.entries,
               next_chunk.cursor_token::text AS next_cursor
@@ -291,7 +293,8 @@ export const scheduledGroupHistorySnapshotRepository = {
       done: row.next_cursor === null,
       entryCount: row.entry_count,
       nextCursor: row.next_cursor,
-      timeline: serializeScheduledGroupHistoryChunk(entries),
+      // The records travel as one text, so their moments are put on the schedule's clock here.
+      timeline: serializeScheduledGroupHistoryChunk(withLocalMoments(entries, row.timezone)),
       windowEnd: row.window_end.toISOString(),
       windowStart: row.window_start.toISOString(),
     };

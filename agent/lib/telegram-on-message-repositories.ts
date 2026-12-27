@@ -18,6 +18,7 @@ import {
   createTelegramWorkspaceAttachmentImporter,
   type TelegramAttachmentImport,
 } from "./attachments/telegram-workspace-attachments.js";
+import { chatTimezoneRepository } from "./chat-clock/chat-timezone.js";
 import { conversationRepository } from "./conversation-repository.js";
 import { conversationTimelineRepository } from "./conversation-timeline-repository.js";
 import { familyRepository, type FamilyRepository } from "./family-repository.js";
@@ -43,6 +44,7 @@ import {
 import { telegramRepository, type TelegramRepository } from "./telegram-repository.js";
 import { workspaceBinaryRepository } from "./workspaces/workspace-binary-repository.js";
 import { apiKeyPublisher } from "./api-keys/api-key-projection.js";
+import { accessWasClosed, isFormerMember } from "./members/former-members.js";
 import type { ProjectionPublisher } from "./network-access/projection-file.js";
 import type {
   WorkspaceAuthorization,
@@ -76,7 +78,13 @@ export interface TelegramMessageRepositories {
   /** The sandbox proxy's file of API key grants, rewritten when a removed guest comes back (#474). */
   apiKeys: Pick<ProjectionPublisher, "publish">;
   family: Pick<FamilyRepository, "claimInvitation">;
+  /** Who the owner removed (#642): refused by name, and no longer recorded in the family's group. */
+  formerPeople: {
+    accessWasClosed(telegramUserId: string): Promise<boolean>;
+    isFormerMember(telegramUserId: string, familyId: string): Promise<boolean>;
+  };
   groupContext: { prepare: TelegramGroupTurnContextPreparer };
+  chatClock: typeof chatTimezoneRepository;
   hitl: Pick<TelegramHitlApprovalRepository, "authorizeReply">;
   journal: Pick<TelegramGroupJournalRepository, "record">;
   memoryReview: Pick<typeof memoryReviewRepository, "observeGroupMessage">;
@@ -92,6 +100,7 @@ export interface TelegramMessageRepositories {
 
 // Production wiring stays separate from authorization flow so tests can replace every side effect.
 export const productionTelegramMessageRepositories = {
+  chatClock: chatTimezoneRepository,
   attachmentReferences: telegramGroupAttachmentRepository,
   attachments: createTelegramWorkspaceAttachmentImporter({
     download: downloadTelegramAttachment,
@@ -102,6 +111,7 @@ export const productionTelegramMessageRepositories = {
   profilePolicies: profileProjectionPolicyRepository,
   apiKeys: apiKeyPublisher,
   family: familyRepository,
+  formerPeople: { accessWasClosed, isFormerMember: (telegramUserId, familyId) => isFormerMember(telegramUserId, familyId) },
   groupContext: { prepare: telegramGroupTurnContextPreparer },
   hitl: telegramHitlApprovalRepository,
   journal: telegramGroupJournalRepository,

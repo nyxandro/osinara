@@ -8,7 +8,7 @@
  *   narrower rules decide.
  * - Reading stays open to all of them.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ToolContext } from "../runtime/tool.js";
 
@@ -99,7 +99,13 @@ function run(tool: { execute: unknown }, input: unknown, turn: Turn): Promise<un
 }
 
 beforeEach(() => {
+  // The payloads name days of 2027: a run time that has passed is refused.
+  vi.useFakeTimers({ now: new Date("2026-12-25T12:00:00+03:00"), toFake: ["Date"] });
   for (const mock of Object.values(calls)) mock.mockReset().mockResolvedValue({});
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("a lasting change without a person", () => {
@@ -141,6 +147,15 @@ describe("schedules without a person", () => {
     expect(calls.updateSchedule).toHaveBeenCalledWith(expect.anything(), OWN, { enabled: false, operationKey: "call-1" });
     await run(manageAgentSchedule, { action: "list" }, "scenario");
     expect(calls.listSchedules).toHaveBeenCalledTimes(1);
+  });
+
+  it("a run by schedule may offer to run more rarely, which the repository checks against the question it was asked", async () => {
+    const rarer = { action: "update", id: OWN, nextRunAt: "2027-01-20T09:00:00+03:00", recurrence: { interval: 1, kind: "monthly" } };
+    await run(manageAgentSchedule, rarer, "scenario");
+    expect(calls.updateSchedule).toHaveBeenCalledTimes(1);
+    await expect(run(manageAgentSchedule, { ...rarer, id: OTHER }, "scenario")).rejects.toMatchObject({ code: "AGENT_SCHEDULE_CHANGE_NEEDS_PERSON" });
+    await expect(run(manageAgentSchedule, { ...rarer, userRequest: "Каждую минуту" }, "scenario")).rejects.toMatchObject({ code: "AGENT_SCHEDULE_CHANGE_NEEDS_PERSON" });
+    expect(calls.updateSchedule).toHaveBeenCalledTimes(1);
   });
 
   it.each(["background result", "delegated"] as const)("a %s turn has no schedule of its own to pause", async (turn) => {

@@ -5,6 +5,7 @@
  * - `createTelegramMessageHandler`: invitation, voice, HITL, and passive group routing.
  * - Unified timeline preparation retains exact forum and reply routing.
  * - Duplicate and unauthorized group updates stop before model dispatch.
+ * - A former member of the family is not recorded in its group (#642).
  */
 import type { TelegramMessage } from "../runtime/telegram/inbound.js";
 import { describe, expect, it } from "vitest";
@@ -31,6 +32,33 @@ describe("createTelegramMessageHandler group routing", () => {
     expect(result?.auth?.attributes.telegramTimelineEntryId).toBe("00000000-0000-4000-8000-000000000010");
     expect(repository.session.prepareTurn).toHaveBeenCalledOnce();
   });
+  it("neither records nor answers a person the owner removed, though they still sit in the family's group", async () => {
+    const repository = repositories();
+    repository.telegram.findGroup.mockResolvedValue({ familyId: "family-1", groupId: "group-1", messageMode: "all",
+      skillAllowlist: [], telegramChatId: "group-101", toolAllowlist: [], type: "family_private" });
+    repository.formerPeople.isFormerMember.mockResolvedValue(true);
+    const { context, sendMessage } = telegramContext();
+
+    await expect(createTelegramMessageHandler(repository)(context, groupMessage(`@${BOT_USERNAME} что нового?`))).resolves.toBeNull();
+
+    expect(repository.formerPeople.isFormerMember).toHaveBeenCalledWith("telegram-101", "family-1");
+    expect(repository.journal.record).not.toHaveBeenCalled();
+    expect(repository.memoryReview.observeGroupMessage).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("goes on recording them in an external group, where the owner's family is nobody's business", async () => {
+    const repository = repositories();
+    repository.telegram.findGroup.mockResolvedValue({ familyId: "family-1", groupId: "group-1", messageMode: "addressed_only",
+      skillAllowlist: [], telegramChatId: "group-101", toolAllowlist: [], type: "external" });
+    repository.formerPeople.isFormerMember.mockResolvedValue(true);
+    const { context } = telegramContext();
+
+    await createTelegramMessageHandler(repository)(context, groupMessage("просто сообщение"));
+
+    expect(repository.journal.record).toHaveBeenCalledOnce();
+  });
+
   // #569: the turn used to bind the unreviewed tail to itself and almost never saved from it, while
   // the tail counted as reviewed. Every group message now waits for the background review.
   it("leaves the group's unreviewed messages to the background review when the agent is addressed", async () => {
@@ -272,6 +300,7 @@ describe("createTelegramMessageHandler group routing", () => {
       messageThreadId: "42",
       replyTargetUnavailable: false,
       replyToSequenceId: null,
+      timezone: "Europe/Moscow",
       triggeredBy: "mention",
     });
     expect(result?.message).toContain("предыдущая реплика");

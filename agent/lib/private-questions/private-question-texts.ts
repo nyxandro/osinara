@@ -3,7 +3,7 @@
  * not written by the model; every refusal and failure carries its stable code.
  */
 export const PRIVATE_QUESTION_TEXTS = Object.freeze({
-  cancelled: "Ответ отменён. Спроси ещё раз. (AGENT_PRIVATE_QUESTION_CANCELLED)",
+  cancelled: "Ответ отменён: доступ к боту в этом чате закрыт. (AGENT_PRIVATE_QUESTION_CANCELLED)",
   emptyAnswer: "Не нашла, что ответить. Попробуй спросить иначе. (AGENT_PRIVATE_ANSWER_EMPTY)",
   emptyQuestion: "Напиши вопрос сразу после команды, например: /me что решили по срокам?",
   failed: "Не получилось ответить: внутренний сбой. Спроси ещё раз чуть позже. (AGENT_PRIVATE_QUESTION_FAILED)",

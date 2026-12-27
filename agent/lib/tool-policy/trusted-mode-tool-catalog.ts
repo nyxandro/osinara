@@ -19,6 +19,7 @@ import getCurrentTime from "../tools/get_current_time.js";
 import getMemorySource from "../tools/get_memory_source.js";
 import importTelegramAttachment from "../tools/import_telegram_attachment.js";
 import inspectWorkspaceImage from "../tools/inspect_workspace_image.js";
+import forwardMessage from "../tools/forward_message.js";
 import listGroupHistory from "../tools/list_group_history.js";
 import listProactiveDeliveries from "../tools/list_proactive_deliveries.js";
 import listTelegramAttachments from "../tools/list_telegram_attachments.js";
@@ -26,6 +27,7 @@ import manageAgentSchedule from "../tools/manage_agent_schedule.js";
 import manageBehaviorPreference from "../tools/manage_behavior_preference.js";
 import manageMemory from "../tools/manage_memory.js";
 import manageMemoryThread from "../tools/manage_memory_thread.js";
+import manageOwnMessage from "../tools/manage_own_message.js";
 import manageReminder from "../tools/manage_reminder.js";
 import manageSkill from "../tools/manage_skill.js";
 import notificationSettings from "../tools/notification_settings.js";
@@ -65,6 +67,7 @@ export const TRUSTED_MODE_TOOLS: ToolMap = {
   manage_behavior_preference: manageBehaviorPreference as unknown as AnyToolDefinition,
   manage_memory: manageMemory as unknown as AnyToolDefinition,
   manage_memory_thread: manageMemoryThread as unknown as AnyToolDefinition,
+  manage_own_message: manageOwnMessage as unknown as AnyToolDefinition,
   manage_reminder: manageReminder as unknown as AnyToolDefinition,
   read_profile_view: readProfileView as unknown as AnyToolDefinition,
   remember: remember as unknown as AnyToolDefinition,
@@ -101,6 +104,7 @@ export const OWNER_ONLY_TOOLS: ToolMap = {
 
 /** Lazy group attachments and stored group history exist only inside a registered family group. */
 export const FAMILY_ONLY_TOOLS: ToolMap = {
+  forward_message: forwardMessage as unknown as AnyToolDefinition,
   import_telegram_attachment: importTelegramAttachment as unknown as AnyToolDefinition,
   list_group_history: listGroupHistory as unknown as AnyToolDefinition,
   list_telegram_attachments: listTelegramAttachments as unknown as AnyToolDefinition,

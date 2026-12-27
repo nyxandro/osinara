@@ -16,6 +16,7 @@
 import type { SessionContext } from "../runtime/context.js";
 
 import { AppError } from "./app-error.js";
+import { IDLE_REVIEW_FIELDS } from "./schedule-checks/idle-review-update.js";
 import { turnPresence } from "./turn-presence.js";
 
 type TurnSession = Pick<SessionContext["session"], "auth" | "parent" | "turn">;
@@ -26,8 +27,8 @@ export function requirePersonTurn(session: TurnSession, refusal: { readonly code
 }
 
 /** The schedule an isolated run belongs to; the marks survive in the initiator when a button continues the run. */
-function ownScheduleId(session: TurnSession): string | null {
-  for (const context of [session.auth.current, session.auth.initiator]) {
+function ownScheduleId(session: TurnSession, contexts = [session.auth.current, session.auth.initiator]): string | null {
+  for (const context of contexts) {
     const { scheduledRunId, scheduleId } = context?.attributes ?? {};
     if (typeof scheduledRunId === "string" && scheduledRunId && typeof scheduleId === "string" && scheduleId) return scheduleId;
   }
@@ -36,11 +37,17 @@ function ownScheduleId(session: TurnSession): string | null {
 
 export function requireScheduleChangeAllowed(
   session: TurnSession,
-  change: { readonly action: string; readonly id?: string },
+  change: { readonly action: string; readonly fields?: readonly string[]; readonly id?: string },
 ): void {
   const presence = turnPresence(session);
   if (presence === "live" || presence === "wakeup") return;
-  if (presence === "scenario" && change.action === "pause" && change.id !== undefined && change.id === ownScheduleId(session)) return;
+  if (presence === "scenario" && change.id !== undefined) {
+    if (change.action === "pause" && change.id === ownScheduleId(session)) return;
+    // Whether the run was asked about a long silence, and whether the change makes it rarer, the repository decides by the run
+    // itself (#638): only that very run may try, not a turn a button continued, and never with a new task.
+    if (change.action === "update" && change.fields?.every((field) => IDLE_REVIEW_FIELDS.has(field)) === true &&
+      change.id === ownScheduleId(session, [session.auth.current])) return;
+  }
   throw new AppError(
     "AGENT_SCHEDULE_CHANGE_NEEDS_PERSON",
     "Запуск без человека может только поставить на паузу собственный сценарий (action pause, id из scheduled_agent_run). " +

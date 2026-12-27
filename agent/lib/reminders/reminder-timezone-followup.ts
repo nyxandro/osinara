@@ -133,6 +133,9 @@ async function claimDue(now: Date): Promise<DueRow[]> {
      FROM users AS author
      WHERE author.id = wait.author_user_id AND wait.status = 'waiting' AND wait.next_followup_at <= $1
        AND wait.followups_sent < 2
+       -- A person whose access was closed is not written to; the wait ends by itself or goes on if they return (#642).
+       AND EXISTS (SELECT 1 FROM family_memberships AS member
+                    WHERE member.family_id = wait.family_id AND member.user_id = wait.author_user_id)
        AND NOT EXISTS (SELECT 1 FROM user_notification_settings AS settings WHERE settings.user_id = wait.author_user_id)
      RETURNING wait.id, wait.family_id, wait.author_user_id, wait.content, wait.followups_sent,
                to_char(wait.local_first_run, 'YYYY-MM-DD"T"HH24:MI:SS') AS local_first_run,

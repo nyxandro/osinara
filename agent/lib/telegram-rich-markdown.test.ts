@@ -358,7 +358,7 @@ describe("sanitizeTelegramRichMarkdown", () => {
     expect(
       formatTelegramRichMessages("<details><summary>Результат\n\nОтвет без закрытия summary"),
     ).toEqual([
-      "&lt;details>&lt;summary>Результат\n\nОтвет без закрытия summary",
+      "&lt;details&gt;&lt;summary&gt;Результат\n\nОтвет без закрытия summary",
     ]);
   });
 });

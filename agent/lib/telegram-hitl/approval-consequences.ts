@@ -2,7 +2,7 @@
  * Consequence wording shared by approval composition and settlement.
  *
  * Exports:
- * - `DEFAULT_CONSEQUENCE`, the group policy sentences and the API key grant sentence.
+ * - `DEFAULT_CONSEQUENCE`, the group policy sentences, the API key grant sentence and the member removal one.
  * - `allApprovalConsequences`: every sentence a settled prompt may need stripped, the installed connectors'
  *   declared ones included.
  *
@@ -29,6 +29,9 @@ export const GROUP_TOOLS_NO_BASH_CONSEQUENCE =
 export const API_KEY_GRANT_CONSEQUENCE =
   "Скрипты там смогут вызывать сервис этого ключа, но само значение ключа никто не увидит. Каждый вызов учитывается. Отозвать доступ можно в любой момент.";
 
+export const MEMBER_REMOVAL_CONSEQUENCE =
+  "Доступ закроется сразу, идущие ответы остановятся. Личные записи, файлы и переписка этого человека сохранятся закрытыми, их никто не увидит. Вернуть человека можно приглашением в семью.";
+
 export function allApprovalConsequences(): string[] {
   return [
     DEFAULT_CONSEQUENCE,
@@ -36,6 +39,7 @@ export function allApprovalConsequences(): string[] {
     PROFILE_PROJECTION_DISABLE_CONSEQUENCE,
     GROUP_TOOLS_BASH_CONSEQUENCE, GROUP_TOOLS_NO_BASH_CONSEQUENCE,
     API_KEY_GRANT_CONSEQUENCE,
+    MEMBER_REMOVAL_CONSEQUENCE,
     ...CONNECTOR_DECLARATIONS.flatMap((declaration) => declaration.approvalConsequences),
   ];
 }

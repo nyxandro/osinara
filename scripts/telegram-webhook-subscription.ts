@@ -9,7 +9,8 @@
  * `node .runtime/scripts/telegram-webhook-subscription.js`. Telegram keeps the previous subscription
  * until the next `setWebhook`, so without this a running server never hears that the bot was removed
  * from a group. The secret is sent again on purpose: a `setWebhook` without it would drop it. Pending
- * updates are kept.
+ * updates are kept. An uploaded certificate would be dropped the same way and this script does not have
+ * it, so a server that works by a bare IP address is refused before anything changes.
  */
 import { TELEGRAM_ALLOWED_UPDATES } from "./provider-installer/telegram-webhook.js";
 
@@ -30,6 +31,11 @@ export async function ensureTelegramWebhookSubscription(input: {
     throw new Error("AGENT_TELEGRAM_WEBHOOK_NOT_SET: Telegram reports no webhook address; finish the installation first");
   }
   if (TELEGRAM_ALLOWED_UPDATES.every((type) => subscribed(info.result).includes(type))) return "already_subscribed";
+  if ((info.result as { has_custom_certificate?: unknown }).has_custom_certificate !== false) {
+    throw new Error(
+      "AGENT_TELEGRAM_WEBHOOK_CUSTOM_CERTIFICATE: the webhook uses an uploaded certificate, and registering it again without the file would stop deliveries; nothing was changed",
+    );
+  }
   const set = await input.call("setWebhook", {
     allowed_updates: [...TELEGRAM_ALLOWED_UPDATES],
     secret_token: input.secretToken,

@@ -24,6 +24,8 @@ import {
   TELEGRAM_GROUP_JOURNAL_CONTEXT_CHARACTERS,
   TELEGRAM_GROUP_JOURNAL_CONTEXT_MESSAGES,
 } from "../../config.js";
+import type { chatTimezoneOf } from "../chat-clock/chat-timezone.js";
+import { localMoment } from "../chat-clock/local-moment.js";
 import { formatCurrentTimeContext } from "../current-time.js";
 import { evaluateConversationAccess, type FamilyIdentity, type RegisteredGroup } from "../family-access.js";
 import type { PreparedSession, PrepareSessionInput } from "../sessions/session-repository.js";
@@ -47,7 +49,9 @@ export interface PrivateQuestionTurnDependencies {
   /** When the group last started a new context, or null if never. */
   lastNewContextAt(groupId: string): Promise<Date | null>;
   /** The recent shared timeline of the chat or topic, already wrapped as untrusted, or null if empty. */
-  timeline(groupId: string, threadId: number | null): Promise<string | null>;
+  /** `timezone` is the clock the history is shown on; null while it is unknown. */
+  timeline(groupId: string, threadId: number | null, timezone: string | null): Promise<string | null>;
+  timezoneOf: typeof chatTimezoneOf;
   prepareSession(input: PrepareSessionInput): Promise<PreparedSession>;
   findStartedTurn(token: string): Promise<{ readonly sessionId: string; readonly turnId: string } | null>;
   startTurn(input: {
@@ -61,11 +65,11 @@ export interface PrivateQuestionTurnDependencies {
   store: Pick<PrivateQuestionStore, "changeById" | "recentExchanges">;
 }
 
-function exchangesBlock(exchanges: readonly RecentPrivateExchange[]): string | null {
+function exchangesBlock(exchanges: readonly RecentPrivateExchange[], timezone: string | null): string | null {
   if (exchanges.length === 0) return null;
   const oldestFirst = [...exchanges].reverse().map((exchange) => ({
     answer: exchange.answer,
-    askedAt: exchange.receivedAt.toISOString(),
+    askedAt: localMoment(exchange.receivedAt, timezone ?? "UTC"),
     question: exchange.question,
   }));
   return [
@@ -160,14 +164,15 @@ export function createPrivateQuestionTurns(dependencies: PrivateQuestionTurnDepe
       principalId: access.userId ?? `telegram:${row.telegramUserId}`,
       principalType: "user",
     };
+    const timezone = await dependencies.timezoneOf({ familyId: access.familyId, groupType: group.type, userId: access.userId });
     const turn = await dependencies.startTurn({
       auth,
       // The timeline and earlier exchanges are context, not the message: the memory selection searches by the
       // message, and it must search by what was asked, not by twelve thousand characters of the chat.
       context: [
         `Verified turn: scope ${access.memoryScopes.join(", ")}; role ${access.role}; actor telegram_user; private question.`,
-        formatCurrentTimeContext(now),
-        ...[await dependencies.timeline(group.groupId, row.threadId), exchangesBlock(exchanges)]
+        formatCurrentTimeContext(now, timezone),
+        ...[await dependencies.timeline(group.groupId, row.threadId, timezone), exchangesBlock(exchanges, timezone)]
           .filter((part): part is string => part !== null),
       ],
       message: questionMessage(sender.name, row.question),

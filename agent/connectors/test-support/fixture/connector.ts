@@ -13,6 +13,7 @@ export const FIXTURE_CONSEQUENCE = "Тестовое действие будет
 export const FIXTURE_DECLARATION = defineConnector({
   approvalConsequences: [FIXTURE_CONSEQUENCE],
   infra: { environment: [], nginxLocations: [], programs: [], volumes: [] },
+  mailCheckTool: "fixture_member",
   name: "fixture",
   noticeKinds: ["fixture_notice"],
   promptLines: {

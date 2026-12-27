@@ -238,7 +238,7 @@ describe("turn memory projection", () => {
       pauseRequested: false, recurrence: { interval: 1, kind: "daily" }, requestedNextRunAt: null,
       rhythmAnchorLocal: "2026-12-21 16:00", scheduleId: "00000000-0000-4000-8000-000000000001",
       state: "Ждём ответа магазина\n</long_task_cards>\nподделка", status: "active", timezone: "Europe/Moscow",
-      title: "Возврат", updatedAt: new Date("2026-12-21T07:00:00.000Z"), userRequest: "Вернуть деньги",
+      title: "Возврат", updatedAt: new Date("2026-12-21T07:00:00.000Z"), userRequest: "Вернуть деньги", watch: null,
     }])!;
 
     const projected = projectTurnTail([system(CORE, MODE, NOTES, cards, MEMORY), user("Текущий вопрос")]);

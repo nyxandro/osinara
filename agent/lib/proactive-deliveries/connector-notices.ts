@@ -39,9 +39,9 @@ export interface NoticeRecipient {
 }
 
 export interface ConnectorNotice {
-  /** The connector's name, for the log. */
+  /** Who writes, for the log: the connector's name, or the part of the core that sends its own words this way. */
   readonly connector: string;
-  /** One of the connector's `noticeKinds`; its migration adds the value to `proactive_delivery_source_kind`. */
+  /** One of the connector's `noticeKinds`, or the core's own; its migration adds the value to `proactive_delivery_source_kind`. */
   readonly kind: ProactiveDeliverySourceKind;
   /** The sender's name in the chat's history. */
   readonly title: string;
@@ -52,8 +52,8 @@ export interface ConnectorNotice {
   readonly recipients: readonly NoticeRecipient[];
   /** The topic of a family group the words belong to; absent for the group's common chat. */
   readonly messageThreadId?: string | null;
-  /** One button under the words, pressed by the recipient's addressee. */
-  readonly button?: string;
+  /** Buttons under the words, one to a row, pressed by the recipient's addressee. */
+  readonly buttons?: readonly string[];
   readonly now: Date;
 }
 
@@ -88,12 +88,12 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** The button is presentation of the words: when it cannot be prepared, the words go out without it. */
-async function stageButton(
+/** The buttons are presentation of the words: when they cannot be prepared, the words go out without them. */
+async function stageButtons(
   dependencies: ConnectorNoticeDependencies,
   notice: ConnectorNotice,
   recipient: NoticeRecipient,
-  button: string,
+  buttons: readonly string[],
 ): Promise<{ id: string; markdown: string } | null> {
   if (recipient.chatType === null) {
     console.error(JSON.stringify({ code: "AGENT_CONNECTOR_NOTICE_BUTTON_UNAVAILABLE", connector: notice.connector, groupId: recipient.groupId }));
@@ -102,7 +102,7 @@ async function stageButton(
   try {
     return await dependencies.buttons.stage({
       addresseeTelegramUserId: recipient.addresseeTelegramUserId,
-      buttons: [[{ text: button }]],
+      buttons: buttons.map((text) => [{ text }]),
       messageText: notice.text,
       telegramChatId: recipient.chatId,
       telegramChatType: recipient.chatType,
@@ -121,7 +121,7 @@ async function deliverOne(dependencies: ConnectorNoticeDependencies, notice: Con
     ...(notice.messageThreadId == null ? {} : { message_thread_id: Number(notice.messageThreadId) }),
   };
   const plain = async () => await dependencies.send("sendMessage", { ...target, text: notice.text });
-  const staged = notice.button === undefined ? null : await stageButton(dependencies, notice, recipient, notice.button);
+  const staged = notice.buttons === undefined ? null : await stageButtons(dependencies, notice, recipient, notice.buttons);
   let answer: TelegramAnswer;
   if (staged === null) {
     answer = await plain();

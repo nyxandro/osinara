@@ -5,11 +5,16 @@
  * - `releaseEnvironmentFromManifest`: validates schema-v1 image digests and exact release version.
  * - `parseBootstrapProcessOutput`: accepts only the machine-readable one-time code contract.
  * - `buildTlsEnvironment` / `parseTlsEnvironment`: exact TLS env file round trip and fail-closed parsing.
+ * - `renderTraefikRoute`: the shipped route file for a name and for a bare IP address.
  */
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import {
   buildTlsEnvironment,
+  OWN_CERTIFICATE_KEY_PATH,
+  OWN_CERTIFICATE_PATH,
   parseBootstrapProcessOutput,
   parseTlsEnvironment,
   releaseEnvironmentFromManifest,
@@ -125,16 +130,53 @@ describe("tls environment contract", () => {
     expect(() => buildTlsEnvironment({ hostname: `${"a".repeat(63)}.example.com`, mode: "managed" })).not.toThrow();
   });
 
-  it("renders the bundled Traefik route with the installed hostname", () => {
-    const template = Buffer.from('rule: \'Host(`{{ env "OSINARA_HOSTNAME" }}`)\'\n');
-
-    expect(renderTraefikRoute(template, "bot.example.com").toString("utf8")).toBe("rule: 'Host(`bot.example.com`)'\n");
-    expect(() => renderTraefikRoute(Buffer.from("rule: 'Host(`x`)'\n"), "bot.example.com"))
-      .toThrowError(expect.objectContaining({ code: "OSINARA_INSTALL_BUNDLE_ENTRY_INVALID" }));
+  it("keeps a bare IP address only for our own Traefik, and refuses numbers that are not one", () => {
+    const bytes = buildTlsEnvironment({ hostname: "8.8.4.4", mode: "managed" });
+    expect(parseTlsEnvironment(bytes)).toEqual({ hostname: "8.8.4.4", mode: "managed" });
+    for (const [hostname, mode] of [["8.8.4.4", "external"], ["8.8.4", "managed"], ["999.8.4.4", "managed"], ["::1", "managed"]] as const) {
+      expect(() => buildTlsEnvironment({ hostname, mode }))
+        .toThrowError(expect.objectContaining({ code: "OSINARA_INSTALL_TLS_ENV_INVALID" }));
+      expect(() => parseTlsEnvironment(Buffer.from(`OSINARA_HOSTNAME=${hostname}\nOSINARA_TLS_MODE=${mode}\n`)))
+        .toThrowError(expect.objectContaining({ code: "OSINARA_OPERATION_TLS_ENV_INVALID" }));
+    }
   });
 
   it("refuses to build a file from an unsafe hostname", () => {
     expect(() => buildTlsEnvironment({ hostname: "bad host\nOSINARA_TLS_MODE=external", mode: "managed" }))
       .toThrowError(expect.objectContaining({ code: "OSINARA_INSTALL_TLS_ENV_INVALID" }));
+  });
+});
+
+describe("renderTraefikRoute", () => {
+  const template = readFileSync(new URL("../../infra/traefik/dynamic/osinara.yaml", import.meta.url));
+
+  it.each(["bot.example.com", "8-8-4-4.sslip.io"])("asks Let's Encrypt for the name %s", (hostname) => {
+    const route = renderTraefikRoute(template, hostname).toString("utf8");
+    expect(route).toContain(`Host(\`${hostname}\`)`);
+    expect(route).toContain("certResolver: letsencrypt");
+    expect(route).not.toContain("defaultCertificate");
+    expect(route).not.toContain("{{");
+  });
+
+  it("serves a bare IP with our certificate from the folder Traefik sees and never asks Let's Encrypt", () => {
+    const route = renderTraefikRoute(template, "8.8.4.4").toString("utf8");
+    const mount = readFileSync(new URL("../../infra/traefik/compose.yaml", import.meta.url), "utf8")
+      .match(/(\/opt\/osinara\/tls\/dynamic):(\S+):ro/u)!;
+    expect(route).toContain("Host(`8.8.4.4`)");
+    expect(route).not.toContain("letsencrypt");
+    expect(route).toContain("      tls: {}\n");
+    expect(route).toContain(`\ntls:\n  stores:\n    default:\n      defaultCertificate:\n        certFile: ${OWN_CERTIFICATE_PATH.replace(mount[1]!, mount[2]!)}\n`);
+    expect(route).toContain(`        keyFile: ${OWN_CERTIFICATE_KEY_PATH.replace(mount[1]!, mount[2]!)}\n`);
+  });
+
+  it("refuses a template without the expected places and an address that is neither a name nor an IP", () => {
+    for (const [source, hostname] of [
+      [Buffer.from("rule: 'Host(`x`)'\n"), "bot.example.com"],
+      [Buffer.from('rule: \'Host(`{{ env "OSINARA_HOSTNAME" }}`)\'\n'), "8.8.4.4"],
+      [template, "bad`) || Host(`other"],
+    ] as const) {
+      expect(() => renderTraefikRoute(source, hostname))
+        .toThrowError(expect.objectContaining({ code: "OSINARA_INSTALL_BUNDLE_ENTRY_INVALID" }));
+    }
   });
 });

@@ -1,23 +1,22 @@
 /**
- * Immutable installation bundle resolver.
+ * Files of one immutable Osinara release on GitHub.
  *
  * Exports:
- * - `ReleaseAssetsResolverDependencies`: embedded build metadata and bounded fetch dependencies.
- * - `createReleaseAssetsResolver`: downloads the exact installation bundle encoded in the CLI.
- *
- * Key constructs:
- * - Fixed canonical GitHub repository, tag, and asset name.
- * - Bounded response size and timeout before bytes cross the installer trust boundary.
+ * - `releaseAssetUrl`: address of one file of one exact version; `latest` is never followed.
+ * - `readBodyChunks`: a response body piece by piece.
+ * - `ReleaseAssetsResolverDependencies`, `createReleaseAssetsResolver`: downloads the installation
+ *   files whose version and hash are built into the program.
  */
 import type { ReleaseAssets } from "./contracts.js";
 import { InstallerError } from "./errors.js";
 
-const GITHUB_RELEASES_URL = "https://github.com/nyxandro/osinara/releases/download";
+const RELEASE_DOWNLOADS_URL = "https://github.com/nyxandro/osinara/releases/download";
 const INSTALLATION_ARCHIVE_NAME = "osinara-installation.tar.gz";
 const MAX_ARCHIVE_BYTES = 16 * 1024 * 1024;
-const MAX_TIMEOUT_MS = 120_000;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/u;
 const STABLE_SEMVER_PATTERN = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/u;
+const REPEAT_HINT = "Проверьте, что с сервера открывается https://github.com, и вставьте команду установки ещё раз: "
+  + "она продолжит с этого места.";
 
 export interface ReleaseAssetsResolverDependencies {
   readonly archiveSha256: string;
@@ -26,47 +25,43 @@ export interface ReleaseAssetsResolverDependencies {
   readonly version: string;
 }
 
-/** Reads a streaming body with an exact upper bound even when Content-Length is absent or false. */
-async function readBoundedArchive(response: Response): Promise<Uint8Array> {
-  const declaredLength = response.headers.get("content-length");
-  if (declaredLength !== null) {
-    const length = Number(declaredLength);
-    if (!Number.isSafeInteger(length) || length < 1 || length > MAX_ARCHIVE_BYTES) {
-      throw new InstallerError(
-        "OSINARA_INSTALL_RELEASE_ARCHIVE_TOO_LARGE",
-        `Installation bundle должен иметь размер от 1 до ${MAX_ARCHIVE_BYTES} байт`,
-      );
-    }
-  }
-  if (!response.body) {
-    throw new InstallerError(
-      "OSINARA_INSTALL_RELEASE_ARCHIVE_INVALID",
-      "GitHub Release не вернул обязательные байты installation bundle",
-    );
-  }
+export function releaseAssetUrl(version: string, name: string): string {
+  return `${RELEASE_DOWNLOADS_URL}/v${version}/${name}`;
+}
 
-  const reader = response.body.getReader();
+export async function* readBodyChunks(response: Response): AsyncGenerator<Uint8Array, void, undefined> {
+  const reader = response.body?.getReader();
+  if (reader === undefined) return;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      yield value;
+    }
+  } finally {
+    // Reached early when the reader of the chunks gave up: the rest must not keep downloading.
+    await reader.cancel();
+  }
+}
+
+function archiveInvalid(detail: string): InstallerError {
+  return new InstallerError(
+    "OSINARA_INSTALL_RELEASE_ARCHIVE_INVALID",
+    "GitHub прислал не те файлы установки, которые ожидались",
+    { cause: new Error(detail), hint: REPEAT_HINT },
+  );
+}
+
+/** The limit holds for the bytes themselves: a server may omit their count or lie about it. */
+async function readArchive(response: Response): Promise<Uint8Array> {
   const chunks: Uint8Array[] = [];
   let totalBytes = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    totalBytes += value.byteLength;
-    if (totalBytes > MAX_ARCHIVE_BYTES) {
-      await reader.cancel();
-      throw new InstallerError(
-        "OSINARA_INSTALL_RELEASE_ARCHIVE_TOO_LARGE",
-        `Installation bundle превышает допустимые ${MAX_ARCHIVE_BYTES} байт`,
-      );
-    }
-    chunks.push(value);
+  for await (const chunk of readBodyChunks(response)) {
+    totalBytes += chunk.byteLength;
+    if (totalBytes > MAX_ARCHIVE_BYTES) throw archiveInvalid(`archive exceeds ${MAX_ARCHIVE_BYTES} bytes`);
+    chunks.push(chunk);
   }
-  if (totalBytes === 0) {
-    throw new InstallerError(
-      "OSINARA_INSTALL_RELEASE_ARCHIVE_INVALID",
-      "GitHub Release вернул пустой installation bundle",
-    );
-  }
+  if (totalBytes === 0) throw archiveInvalid("archive is empty");
 
   const archive = new Uint8Array(totalBytes);
   let offset = 0;
@@ -77,54 +72,32 @@ async function readBoundedArchive(response: Response): Promise<Uint8Array> {
   return archive;
 }
 
-/** Creates a resolver whose version and expected hash are immutable build inputs of the SEA CLI. */
+/** The version and the expected hash are fixed when the program is built. */
 export function createReleaseAssetsResolver(
   dependencies: ReleaseAssetsResolverDependencies,
 ): () => Promise<ReleaseAssets> {
+  const { archiveSha256, fetch, timeoutMs, version } = dependencies;
   return async () => {
-    if (
-      !STABLE_SEMVER_PATTERN.test(dependencies.version)
-      || !SHA256_PATTERN.test(dependencies.archiveSha256)
-    ) {
+    if (!STABLE_SEMVER_PATTERN.test(version) || !SHA256_PATTERN.test(archiveSha256)) {
       throw new InstallerError(
         "OSINARA_INSTALL_RELEASE_METADATA_INVALID",
-        "В установщик встроена некорректная версия или SHA-256 installation bundle",
+        "Программа установки собрана с ошибкой: в ней нет версии или контрольной суммы Osinara",
+        { hint: "Вставьте команду установки ещё раз: она скачает последнюю программу." },
       );
     }
-    if (
-      !Number.isInteger(dependencies.timeoutMs)
-      || dependencies.timeoutMs < 1
-      || dependencies.timeoutMs > MAX_TIMEOUT_MS
-    ) {
-      throw new InstallerError(
-        "OSINARA_INSTALL_RELEASE_TIMEOUT_INVALID",
-        `Таймаут загрузки release должен быть целым числом от 1 до ${MAX_TIMEOUT_MS} мс`,
-      );
-    }
-
-    const url = `${GITHUB_RELEASES_URL}/v${dependencies.version}/${INSTALLATION_ARCHIVE_NAME}`;
     try {
-      const response = await dependencies.fetch(url, {
+      const response = await fetch(releaseAssetUrl(version, INSTALLATION_ARCHIVE_NAME), {
         headers: { Accept: "application/octet-stream" },
-        signal: AbortSignal.timeout(dependencies.timeoutMs),
+        signal: AbortSignal.timeout(timeoutMs),
       });
-      if (!response.ok) {
-        throw new InstallerError(
-          "OSINARA_INSTALL_RELEASE_DOWNLOAD_FAILED",
-          `GitHub Release отклонил загрузку installation bundle Osinara v${dependencies.version}`,
-        );
-      }
-      return {
-        archive: await readBoundedArchive(response),
-        archiveSha256: dependencies.archiveSha256,
-        version: dependencies.version,
-      };
+      if (!response.ok) throw new Error(`GitHub answered HTTP ${response.status}`);
+      return { archive: await readArchive(response), archiveSha256, version };
     } catch (error) {
       if (error instanceof InstallerError) throw error;
       throw new InstallerError(
         "OSINARA_INSTALL_RELEASE_DOWNLOAD_FAILED",
-        `Не удалось загрузить installation bundle Osinara v${dependencies.version}. Проверьте сеть и повторите операцию`,
-        { cause: error },
+        `Не удалось скачать с GitHub файлы установки Osinara ${version}`,
+        { cause: error, hint: REPEAT_HINT },
       );
     }
   };

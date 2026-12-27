@@ -2,72 +2,57 @@
  * Interactive model configuration command tests.
  *
  * Constructs covered:
- * - `runInteractiveConfigCommand`: selects, smokes, and atomically applies one live provider model.
- * - No apply before successful smoke and explicit optional voice selection.
+ * - `runInteractiveConfigCommand`: applies exactly what the conversation settled, and only then.
  */
 import { describe, expect, it, vi } from "vitest";
 
-import type { NormalizedModel, PromptAdapter } from "./contracts.js";
-import { runInteractiveConfigCommand } from "./config-command.js";
+import { runInteractiveConfigCommand, type ConfigCommandDependencies } from "./config-command.js";
+import { catalogModel, installerFailure, scriptedConversation } from "./model-setup-test-helpers.js";
 
-const model: NormalizedModel = {
-  contextWindowTokens: 64_000,
-  defaultReasoningOption: { type: "none" },
-  displayName: "Router Model",
-  id: "vendor/router-model",
-  maxOutputTokens: 8_000,
-  protocol: "openai-chat-completions",
-  reasoningOptions: [{ type: "none" }, { effort: "high", type: "effort" }],
-  supportsImageInput: false,
-  supportsTools: true,
-};
+const model = catalogModel({ reasoningOptions: [{ type: "none" }, { effort: "high", type: "effort" }] });
+const modelAnswers = ["openrouter", "model-key", "effort:high"];
 
-function prompts(): PromptAdapter {
+function configure(answers: readonly string[], overrides: Partial<ConfigCommandDependencies> = {}) {
+  const apply = vi.fn<ConfigCommandDependencies["apply"]>(async () => ({ primaryModelId: model.id }));
   return {
-    confirm: vi.fn().mockResolvedValue(false),
-    secret: vi.fn().mockResolvedValue("model-key"),
-    select: vi.fn()
-      .mockResolvedValueOnce("openrouter")
-      .mockResolvedValueOnce(model.id)
-      .mockResolvedValueOnce("effort:high"),
-    text: vi.fn(),
+    apply,
+    result: runInteractiveConfigCommand({
+      ...scriptedConversation(answers).dependencies,
+      apply,
+      checkKey: async () => ({ kind: "accepted" }),
+      listModels: async () => [model],
+      validateGroq: async () => undefined,
+      validateModel: async () => undefined,
+      ...overrides,
+    }),
   };
 }
 
 describe("runInteractiveConfigCommand", () => {
-  it("smokes and applies the exact selected model configuration", async () => {
-    const apply = vi.fn().mockResolvedValue({ primaryModelId: model.id, provider: "openrouter" });
-    const validateModel = vi.fn();
+  it.each([
+    ["with voice", "groq-key", { enabled: true, transcriptionModelId: "whisper-large-v3-turbo" }],
+    ["without voice", "", { enabled: false }],
+  ])("applies the checked model %s", async (_case, groqAnswer, voice) => {
+    const { apply, result } = configure([...modelAnswers, groqAnswer]);
 
-    await expect(runInteractiveConfigCommand({
-      apply,
-      listModels: vi.fn().mockResolvedValue([model]),
-      prompts: prompts(),
-      validateGroq: vi.fn(),
-      validateModel,
-    })).resolves.toEqual({ primaryModelId: model.id, provider: "openrouter" });
-
-    expect(validateModel).toHaveBeenCalledWith(
-      "openrouter", "model-key", model, { effort: "high", type: "effort" },
-    );
-    expect(apply).toHaveBeenCalledWith(expect.objectContaining({
-      groqApiKey: undefined,
-      modelApiKey: "model-key",
-    }));
-    const config = JSON.parse(vi.mocked(apply).mock.calls[0]?.[0].configBytes.toString("utf8"));
-    expect(config).toMatchObject({ provider: "openrouter", schemaVersion: 4, voice: { enabled: false } });
+    await expect(result).resolves.toEqual({ primaryModelId: model.id });
+    const input = apply.mock.calls[0]![0];
+    expect(input.modelApiKey).toBe("model-key");
+    expect(input.groqApiKey).toBe(groqAnswer === "" ? undefined : groqAnswer);
+    expect(JSON.parse(input.configBytes.toString("utf8"))).toMatchObject({
+      agent: { transport: { reasoning: { effort: "high" } } },
+      provider: "openrouter",
+      schemaVersion: 4,
+      voice,
+    });
   });
 
-  it("never applies when the real model smoke fails", async () => {
-    const apply = vi.fn();
+  it("changes nothing on the server until a model has answered", async () => {
+    const { apply, result } = configure(modelAnswers, {
+      validateModel: () => Promise.reject(installerFailure("AGENT_PROVIDER_NO_MONEY")),
+    });
 
-    await expect(runInteractiveConfigCommand({
-      apply,
-      listModels: vi.fn().mockResolvedValue([model]),
-      prompts: prompts(),
-      validateGroq: vi.fn(),
-      validateModel: vi.fn().mockRejectedValue(new Error("smoke failed")),
-    })).rejects.toThrow("smoke failed");
+    await expect(result).rejects.toThrow("Unexpected question");
     expect(apply).not.toHaveBeenCalled();
   });
 });

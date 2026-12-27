@@ -20,6 +20,7 @@ import {
   REMINDER_DISPATCH_MAX_SAFE_ATTEMPTS,
 } from "./reminder-config.js";
 import type { ReplyButtonRows } from "../reply-buttons/reply-button-contract.js";
+import { pauseFormerAuthorReminders } from "./reminder-former-author.js";
 import type { ReminderRecurrenceUnit, ReminderScope } from "./reminder-record.js";
 
 export interface ClaimedReminder {
@@ -198,16 +199,16 @@ export const reminderDispatchRepository = {
         [options.now, REMINDER_DISPATCH_MAX_SAFE_ATTEMPTS],
       );
 
-      // Removed memberships or changed trust zones invalidate a proactive destination fail-closed.
+      // A person the owner took out of the family: their reminders wait paused, and that is no failure (#642).
+      await pauseFormerAuthorReminders(client, options.now);
+
+      // Changed trust zones invalidate a proactive destination fail-closed.
       const invalid = await client.query<{ family_id: string; id: string }>(
         `UPDATE reminders AS reminder
          SET status = 'failed', last_error_code = 'AGENT_REMINDER_DESTINATION_REVOKED',
              updated_at = $1
          WHERE reminder.status = 'active' AND (
-            (reminder.scope <> 'group' AND NOT EXISTS (
-              SELECT 1 FROM family_memberships
-              WHERE family_id = reminder.family_id AND user_id = reminder.author_user_id
-            )) OR (
+            (
               reminder.scope = 'family' AND NOT EXISTS (
                 SELECT 1 FROM telegram_groups AS group_row
                 WHERE group_row.id = reminder.group_id AND group_row.family_id = reminder.family_id

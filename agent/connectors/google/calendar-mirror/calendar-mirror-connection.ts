@@ -2,7 +2,7 @@
  * The mirror calendar inside the Google connection's own actions.
  *
  * Exports:
- * - `removeCalendarBeforeDisconnect`, `finishDisconnect`: the calendar leaves Google before the
+ * - `removeCalendarBeforeDisconnect`, `removeCalendarWith`, `finishDisconnect`: the calendar leaves Google before the
  *   connection's token is deleted; meanwhile the minute cycle writes nothing new.
  * - `calendarMirrorStatus`: the calendar's state for the model's answer about the connection.
  * - `restoreRemindersCalendar`: «Вернуть календарь» after a person deleted it in Google.
@@ -19,7 +19,7 @@ import { AppError } from "../../host/tools.js";
 import { createGoogleCalendarClient } from "../google-workspace/google-calendar-client.js";
 import { withGoogleWorkspaceExecutionAccount } from "../google-workspace/google-execution-authorization.js";
 import { assertGoogleWorkspaceAccess } from "../google-workspace/google-integration-access.js";
-import type { GoogleIntegrationAuthorization } from "../google-workspace/google-integration-contract.js";
+import type { DecryptedGoogleAccount, GoogleIntegrationAuthorization } from "../google-workspace/google-integration-contract.js";
 import { refreshGoogleAccessToken } from "../google-workspace/google-oauth-client.js";
 import { requireGoogleOAuthEnvironment } from "../google-workspace/google-workspace-config.js";
 import { removeMirrorCalendar } from "./calendar-mirror-cleanup.js";
@@ -47,36 +47,44 @@ async function requireManagementRight(auth: GoogleIntegrationAuthorization): Pro
 export async function removeCalendarBeforeDisconnect(auth: GoogleIntegrationAuthorization): Promise<CalendarCleanup> {
   // Checked before anything leaves Google: a member who may not disconnect may not remove it either.
   await requireManagementRight(auth);
-  const profile = await calendarMirrorRepository.profile(auth.workspaceId);
+  return await removeCalendarWith(auth.workspaceId, (encryptionKey, operation) =>
+    withGoogleWorkspaceExecutionAccount(auth, encryptionKey, operation));
+}
+
+type AccountReader = <T>(encryptionKey: string, operation: (account: DecryptedGoogleAccount | null) => Promise<T>) => Promise<T>;
+
+/** The removal itself; whose right the account is read under is the caller's (`google-person-access.ts` has none to ask). */
+export async function removeCalendarWith(workspaceId: string, withAccount: AccountReader): Promise<CalendarCleanup> {
+  const profile = await calendarMirrorRepository.profile(workspaceId);
   if (profile === null) return "nothing_to_remove";
   // The minute cycle stays away until the disconnect ends, so it neither writes nor reports a loss.
-  await calendarMirrorRepository.markRemoving(auth.workspaceId);
+  await calendarMirrorRepository.markRemoving(workspaceId);
   if (profile.calendarId === null) return "nothing_to_remove";
   if (profile.state === "stopped_calendar_deleted") {
     // The person already deleted it in Google.
-    await calendarMirrorRepository.forgetCalendar(auth.workspaceId, "removing");
+    await calendarMirrorRepository.forgetCalendar(workspaceId, "removing");
     return "nothing_to_remove";
   }
   const calendarId = profile.calendarId;
   // Every copy counts as removed by the bot before Google is called (see `hideAllCopies`).
-  await calendarMirrorRepository.hideAllCopies(auth.workspaceId, HIDDEN_COPY_FINGERPRINT);
+  await calendarMirrorRepository.hideAllCopies(workspaceId, HIDDEN_COPY_FINGERPRINT);
   try {
     const config = requireGoogleOAuthEnvironment();
-    const removal = await withGoogleWorkspaceExecutionAccount(auth, config.encryptionKey, async (account) => {
+    const removal = await withAccount(config.encryptionKey, async (account) => {
       if (account === null) {
         throw new AppError("AGENT_GOOGLE_WORKSPACE_PROFILE_NOT_READY", "Профиль Google Workspace не готов");
       }
       const accessToken = (await refreshGoogleAccessToken(config, account.refreshToken)).accessToken;
       return await removeMirrorCalendar(createGoogleCalendarClient(accessToken), calendarId);
     });
-    await calendarMirrorRepository.forgetCalendar(auth.workspaceId, "removing");
+    await calendarMirrorRepository.forgetCalendar(workspaceId, "removing");
     return removal;
   } catch (error) {
     // The disconnect the person asked for still happens; the reply tells them what is left.
     console.error(JSON.stringify({
       code: "AGENT_CALENDAR_MIRROR_CLEANUP_FAILED",
       error: error instanceof Error ? error.message : String(error),
-      workspaceId: auth.workspaceId,
+      workspaceId,
     }));
     return "failed";
   }

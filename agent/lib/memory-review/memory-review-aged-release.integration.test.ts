@@ -8,6 +8,7 @@
  */
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
+import { localMoment } from "../chat-clock/local-moment.js";
 import { closeDatabase, database } from "../database.js";
 import { createMainAgentMemoryFixture } from "../memory-agent-write.integration-fixtures.js";
 import { MEMORY_REVIEW_BATCH_MAX_AGE_MILLISECONDS } from "./memory-review-config.js";
@@ -92,6 +93,10 @@ describeWithDatabase("memory review aged release", () => {
   it("выпускает короткий пакет, когда самое старое сообщение пережидало порог", async () => {
     // Свежее сообщение входит в тот же пакет: сбрасывается весь ждущий хвост, а не его просроченная часть.
     const fixture = await seedLane({ count: 2, seedSentAt: OUTWAITED, sentAt: beforeNow(60_000) });
+    await database().query(
+      `INSERT INTO user_notification_settings (user_id, timezone, timezone_source, timezone_set_at)
+       SELECT user_id, 'Asia/Tomsk', 'person', now() FROM family_memberships WHERE role = 'owner'`,
+    );
     const claims = await claimPending(NOW);
     expect(claims).toHaveLength(1);
     expect(claims[0]).toMatchObject({
@@ -99,6 +104,8 @@ describeWithDatabase("memory review aged release", () => {
       sourceCount: 3,
       status: "pending",
     });
+    // The day of a fact is counted from these stamps, so they are on the clock of the family, not in UTC.
+    expect(claims[0]!.prompt).toContain(`"sentAt":"${localMoment(OUTWAITED, "Asia/Tomsk")}"`);
     await expect(batchRows()).resolves.toEqual([{ aged_release_at: NOW, source_count: 3 }]);
   });
 

@@ -27,8 +27,11 @@ vi.mock("../../connectors/installed.js", () => ({
   }],
 }));
 
+// The first load of the whole tool surface alone takes seconds, more on a busy machine.
+const SURFACE_LOAD_TIMEOUT_MS = 60_000;
+
 describe("a connector tool named like a core tool", () => {
-  it("stops the surfaces from building at start", async () => {
+  it("stops the surfaces from building at start", { timeout: SURFACE_LOAD_TIMEOUT_MS }, async () => {
     await expect(import("./mode-tool-surface.js")).rejects.toMatchObject({
       code: "AGENT_CONNECTOR_CORE_NAME_CONFLICT",
       message: expect.stringContaining("web_search"),

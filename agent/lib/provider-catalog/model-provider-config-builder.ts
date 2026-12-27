@@ -66,10 +66,8 @@ function canonicalReasoning(selection: ReasoningSelection): string {
 /** Catalog output is an integration input, so required installer fields are checked at runtime. */
 function validateInstallerReadyModel(model: ProviderCatalogModel): void {
   const validContext = Number.isInteger(model.contextWindowTokens)
-    && model.contextWindowTokens !== null
     && model.contextWindowTokens > 0;
   const validOutput = Number.isInteger(model.maxOutputTokens)
-    && model.maxOutputTokens !== null
     && model.maxOutputTokens > 0
     && model.maxOutputTokens <= MODEL_PROVIDER_MAX_OUTPUT_TOKENS;
   const validId = typeof model.id === "string"
@@ -232,9 +230,9 @@ export function buildModelProviderConfig(
   const protocol = requireProviderProtocol(providerId, model.protocol);
   const selectedReasoning = requireReasoningSelection(model, reasoning);
   const primary = {
-    contextWindowTokens: model.contextWindowTokens as number,
+    contextWindowTokens: model.contextWindowTokens,
     id: model.id,
-    maxOutputTokens: model.maxOutputTokens as number,
+    maxOutputTokens: model.maxOutputTokens,
   };
 
   // Vision intentionally reuses the selected primary model; no second implicit model is invented.
@@ -245,7 +243,7 @@ export function buildModelProviderConfig(
         vision: model.supportsImageInput
           ? {
               id: model.id,
-              maxOutputTokens: model.maxOutputTokens as number,
+              maxOutputTokens: model.maxOutputTokens,
               supportsImageInput: true as const,
             }
           : { supportsImageInput: false as const },

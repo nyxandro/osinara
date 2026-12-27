@@ -13,7 +13,7 @@
  *   transport limit is still split further by the presentation layer, as any answer always was.
  * - The directive is transport syntax and never reaches a person: a whole-line directive splits,
  *   any other occurrence is removed. The retired tag-shaped spelling counts as well, so an old
- *   habit of the model cannot leak either. Fenced and indented code keeps its literal content.
+ *   habit of the model cannot leak either. Inside a collapsible block it separates nothing. Fenced and indented code keeps its literal content.
  */
 import { isIndentedCodeLine, nextFenceState, type FenceState } from "./markdown-code-fence.js";
 
@@ -27,6 +27,7 @@ const DIRECTIVE_SOURCE = "\\[\\[split\\]\\]|</?telegram-split\\s*/?>";
 // Column zero only: an indented directive belongs to a Markdown code block, not to the transport.
 const DIRECTIVE_LINE_PATTERN = new RegExp(`^(?:${DIRECTIVE_SOURCE})[ \\t\\r]*$`, "u");
 const INLINE_DIRECTIVE_PATTERN = new RegExp(DIRECTIVE_SOURCE, "gu");
+const DETAILS_TAG_PATTERN = /<(\/?)details(?:\s[^<>]*)?>/giu;
 const DIRECTIVE_PRESENCE_PATTERN = new RegExp(DIRECTIVE_SOURCE, "u");
 
 export interface TelegramAuthoredParts {
@@ -39,11 +40,37 @@ function withoutInlineDirective(line: string): string {
   return line.replace(INLINE_DIRECTIVE_PATTERN, "").replace(/[ \t]{2,}/gu, " ").trimEnd();
 }
 
+/**
+ * The lines that lie inside a collapsible block the author closed. A block cut in two would show its
+ * tags to the reader, so a directive there separates nothing (#649).
+ */
+function linesInsideBlocks(lines: readonly string[]): ReadonlySet<number> {
+  const inside = new Set<number>();
+  const opened: number[] = [];
+  let fence: FenceState | null = null;
+  for (const [index, line] of lines.entries()) {
+    const openFence = fence;
+    fence = nextFenceState(line, fence);
+    if (openFence || fence || isIndentedCodeLine(line)) continue;
+    for (const tag of line.matchAll(DETAILS_TAG_PATTERN)) {
+      if (tag[1] !== "/") {
+        opened.push(index);
+        continue;
+      }
+      const start = opened.pop();
+      if (start !== undefined) for (let covered = start; covered < index; covered += 1) inside.add(covered);
+    }
+  }
+  return inside;
+}
+
 function authoredParts(markdown: string): string[] {
   const parts: string[] = [];
   let current: string[] = [];
   let fence: FenceState | null = null;
-  for (const line of markdown.split("\n")) {
+  const lines = markdown.split("\n");
+  const insideBlocks = linesInsideBlocks(lines);
+  for (const [index, line] of lines.entries()) {
     const openFence = fence;
     fence = nextFenceState(line, fence);
     if (openFence || fence) {
@@ -51,6 +78,7 @@ function authoredParts(markdown: string): string[] {
       continue;
     }
     if (DIRECTIVE_LINE_PATTERN.test(line)) {
+      if (insideBlocks.has(index)) continue;
       parts.push(current.join("\n"));
       current = [];
       continue;

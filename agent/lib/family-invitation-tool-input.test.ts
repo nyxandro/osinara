@@ -46,6 +46,8 @@ vi.mock("./family-repository.js", () => ({
   },
 }));
 vi.mock("./telegram-delivery.js", () => ({ deliverFamilyInvitation }));
+const readmit = vi.hoisted(() => vi.fn());
+vi.mock("./members/family-group-access.js", () => ({ familyGroupAccess: { readmit } }));
 
 import manageFamilyInvitation, { MANAGE_FAMILY_INVITATION_CALL_EXAMPLES } from "./tools/manage_family_invitation.js";
 
@@ -115,6 +117,22 @@ describe("manage_family_invitation model input", () => {
     expect(approveInvitation).not.toHaveBeenCalled();
   });
 
+  it("lifts the ban of a returned member in the family's group, and says where it did not work (#642)", async () => {
+    const candidate = { candidateDisplayName: "Анна", candidateTelegramUserId: "123456789", invitationId: "00000000-0000-4000-8000-000000000001" };
+    approveInvitation.mockResolvedValue({ approved: true, returned: false });
+    await expect(manageFamilyInvitation.execute({ action: "approve", ...candidate } as never, context)).resolves.toEqual({ approved: true });
+    expect(readmit).not.toHaveBeenCalled();
+
+    approveInvitation.mockResolvedValue({ approved: true, returned: true });
+    readmit.mockResolvedValueOnce([]).mockResolvedValueOnce(["Дом"]);
+    const back = await manageFamilyInvitation.execute({ action: "approve", ...candidate } as never, context);
+    expect(back).toMatchObject({ approved: true, returned: true });
+    expect(back).not.toHaveProperty("ownerMustDo");
+    expect(readmit).toHaveBeenCalledWith({ familyId: "family-1", telegramUserId: "123456789" });
+    await expect(manageFamilyInvitation.execute({ action: "approve", ...candidate } as never, context))
+      .resolves.toMatchObject({ ownerMustDo: [expect.stringContaining("«Дом» всё ещё не пускает")] });
+  });
+
   it("does not send again when delivery completion fails and the runtime replays the call", async () => {
     const invitation = {
       code: "invite-code",
@@ -154,7 +172,7 @@ describe("manage_family_invitation model input", () => {
 
     expect(approvalFor(input)).toBe("user-approval");
     await expect(manageFamilyInvitation.execute(input, context)).resolves.toMatchObject({
-      delivered: true,
+      deliveredTo: expect.stringContaining("owner's private chat"),
     });
     expect(createInvitation).toHaveBeenCalledWith("family-1", "owner-1", "call-1", "member");
     expect(approveInvitation).not.toHaveBeenCalled();

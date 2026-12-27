@@ -8,19 +8,21 @@
  *   turn's answer with one goes back too.
  * - Foreign letters in Russian text send a group's answer back; in a private chat it goes out as it is.
  * - A corrected answer goes back only over foreign letters left inside a Russian word.
+ * - A new text of a message already sent (#641) is checked by the same rules, and the caller is told to call again
+ *   rather than to write its answer again.
  */
 import { describe, expect, it, vi } from "vitest";
 
-const resolve = vi.hoisted(() => vi.fn());
+const { measure, resolve } = vi.hoisted(() => ({ measure: vi.fn(), resolve: vi.fn() }));
 vi.mock("./answer-file-resolution.js", async (importOriginal) => ({
   ...await importOriginal<typeof import("./answer-file-resolution.js")>(),
-  answerFileResolver: { resolve },
+  answerFileResolver: { measure, resolve },
 }));
 
 const { timezoneOf } = vi.hoisted(() => ({ timezoneOf: vi.fn() }));
 vi.mock("../reminder-offers/reminder-offer-context.js", () => ({ reminderOfferContextRepository: { timezoneOf } }));
 
-import { checkTelegramAnswer } from "./telegram-answer-files.js";
+import { checkTelegramAnswer, checkTelegramCorrection } from "./telegram-answer-files.js";
 
 const text = "![](/workspace/personal/gone.jpg)";
 const session = { auth: { current: undefined }, id: "session-1", turn: { id: "turn-1", sequence: 1 } };
@@ -166,5 +168,44 @@ describe("answer file check scope", () => {
   it("does not check the answer of a turn that answers no Telegram chat", async () => {
     expect(await checkTelegramAnswer({ channel: { kind: "subagent" }, session: session as never, text, timesReturned: 0 })).toBeUndefined();
     expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it("does not lose a finished answer when the messages it names cannot be looked up", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const attributes = { groupId: "group-1", telegramChatId: "-1003141219398", telegramChatType: "supergroup" };
+
+    // No database in a unit test: the lookup itself fails.
+    expect(await checkTelegramAnswer({
+      channel: { kind: "telegram" },
+      session: { ...session, auth: { current: { attributes }, initiator: null } } as never,
+      text: "[вот он](#4415)",
+      timesReturned: 0,
+    })).toBeUndefined();
+    expect(String(log.mock.calls[0]?.[0])).toContain("AGENT_ANSWER_MESSAGES_CHECK_FAILED");
+    log.mockRestore();
+  });
+});
+
+describe("the check of a corrected message", () => {
+  const group = { ...session, auth: { current: { attributes: { telegramChatType: "supergroup" } } } };
+  const correction = async (corrected: string) =>
+    await checkTelegramCorrection({ channel: { kind: "telegram" }, session: group as never, text: corrected });
+
+  it("speaks of the call, whatever is wrong with the text", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    measure.mockResolvedValue({ ok: false, problem: "not_found" });
+    const notice = await correction([
+      "Созвон <tg-time at=\"2026-11-07T19:00\" format=\"wt\">суббота</tg-time>, да не糊ню я тебя.", text,
+      "<tg-button-row><tg-button type=\"url\" url=\"https://t.me/somebot?start=x\">🤖 Бот</tg-button></tg-button-row>",
+    ].join("\n\n"));
+
+    for (const problem of ["Telegram tags", "buttons cannot go out", "some files in it", "[не糊ню]"]) expect(notice).toContain(problem);
+    expect(notice).toContain("all edit again with the whole corrected text");
+    expect(notice).not.toMatch(/your answer|the whole answer/iu);
+  });
+
+  it("leaves a foreign word by itself to the model: a refused call would have no second round", async () => {
+    expect(await correction("Слово 糊 значит «клей».")).toBeUndefined();
+    expect(await correction("Стрим 6 января")).toBeUndefined();
   });
 });

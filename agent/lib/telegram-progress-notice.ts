@@ -18,6 +18,7 @@ import type { TelegramEventContext } from "../runtime/telegram/channel-types.js"
 import { presentTelegramAnswer } from "./answer-files/answer-file-delivery.js";
 import { answerWorkspaceAuthorization, prepareTelegramAnswerFiles } from "./answer-files/telegram-answer-files.js";
 import { isAppError } from "./app-error.js";
+import { withGroupMessageLinks } from "./message-links/answer-messages.js";
 import { postTelegramPresentationChunk } from "./telegram-presentation-post.js";
 import { telegramProgressNoticeRepository } from "./telegram-progress-notice-repository.js";
 
@@ -41,9 +42,15 @@ export async function deliverTelegramProgressNotice(input: {
 
   try {
     let firstMessageId: string | null = null;
+    const groupId = input.session.auth.current?.attributes.groupId;
     const notice = await prepareTelegramAnswerFiles({
       agentTurnId: input.agentTurnId,
-      markdown: input.message,
+      markdown: await withGroupMessageLinks({
+        groupId: typeof groupId === "string" ? groupId : null,
+        markdown: input.message,
+        telegramChatId: input.channel.telegram.chatId,
+        turnId: input.agentTurnId,
+      }),
       workspace: () => answerWorkspaceAuthorization(input.session),
     });
     for (const chunk of presentTelegramAnswer(notice, { replyButtons: false })) {

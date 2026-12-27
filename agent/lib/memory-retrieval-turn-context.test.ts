@@ -25,6 +25,9 @@ vi.mock("./memory-embedding-client.js", async (importOriginal) => ({
   embedMemoryQueryChunks: vi.fn(async () => [Array.from({ length: MEMORY_EMBEDDING_DIMENSIONS }, () => 0.1)]),
 }));
 // The records here stand for search results with no database behind them, and none is about a person.
+vi.mock("./memory-source-message.js", () => ({
+  withSourceMessages: vi.fn(async (_auth: unknown, memories: readonly unknown[]) => [...memories]),
+}));
 vi.mock("./memory-subject-person.js", async (importOriginal) => ({
   ...await importOriginal<typeof import("./memory-subject-person.js")>(),
   loadMemorySubjectPeople: vi.fn(async () => new Map()),

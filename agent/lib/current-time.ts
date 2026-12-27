@@ -2,20 +2,21 @@
  * Trusted current-time formatting.
  *
  * Exports:
- * - `CurrentTimeResult`: JSON-safe UTC and optional local civil-time snapshot.
- * - `formatCurrentTimeContext`: serializes the turn-start clock for inbound context.
+ * - `CurrentTimeResult`: JSON-safe snapshot of the clock, local where the timezone is known.
+ * - `formatCurrentTimeContext`: serializes the turn-start clock for inbound context, on the chat's own clock.
  * - `resolveCurrentTime`: validates a timezone and formats one current-time snapshot.
  */
 import { AppError } from "./app-error.js";
+import { localMoment, localMomentParts } from "./chat-clock/local-moment.js";
 
 export interface CurrentTimeResult {
-  capturedAtUtc: string;
+  capturedAt: string;
   localDate: string | null;
   localTime: string | null;
   /** Only without a timezone: says the UTC date is not the person's own. */
   note?: string;
   timezone: string | null;
-  timezoneSource: "explicit" | "not_configured" | "user_settings" | "group_config";
+  timezoneSource: "explicit" | "not_configured" | "schedule" | "user_settings" | "group_config";
   /** Only without a timezone: the UTC calendar date, so the weekday is never counted by hand (#451). */
   utcDate?: string;
   utcOffset: string | null;
@@ -74,10 +75,16 @@ function utcOffset(parts: Intl.DateTimeFormatPart[]): string {
   );
 }
 
-export function formatCurrentTimeContext(currentTime: Date): string {
+/** `timezone` is the chat's (`chatTimezone`); null when nobody has named one: the block then says it is UTC. */
+export function formatCurrentTimeContext(currentTime: Date, timezone: string | null): string {
+  const zone = timezone ?? UTC_TIMEZONE;
   return [
     "<current_time>",
-    `captured_at_utc: ${currentTime.toISOString()}`,
+    `now: ${localMoment(currentTime, zone)}`,
+    `weekday: ${localMomentParts(currentTime, zone)!.weekday}`,
+    timezone === null
+      ? "timezone: unknown; this is UTC, and the person's own time and date may differ"
+      : `timezone: ${timezone}`,
     "precision: turn_start",
     "</current_time>",
   ].join("\n");
@@ -94,7 +101,7 @@ export function resolveCurrentTime(
   if (timezone === null) {
     const utc = new Intl.DateTimeFormat("ru-RU", { ...LOCAL_TIME_FORMAT_OPTIONS, timeZone: UTC_TIMEZONE }).formatToParts(currentTime);
     return {
-      capturedAtUtc: currentTime.toISOString(),
+      capturedAt: currentTime.toISOString(),
       localDate: null,
       localTime: null,
       note: UNKNOWN_TIMEZONE_NOTE,
@@ -114,7 +121,7 @@ export function resolveCurrentTime(
     timeZone: validatedTimezone,
   }).formatToParts(currentTime);
   return {
-    capturedAtUtc: currentTime.toISOString(),
+    capturedAt: currentTime.toISOString(),
     localDate: `${part(parts, "year")}-${part(parts, "month")}-${part(parts, "day")}`,
     localTime: `${part(parts, "hour")}:${part(parts, "minute")}:${part(parts, "second")}`,
     timezone: validatedTimezone,

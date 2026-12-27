@@ -12,7 +12,8 @@
  * - A Telegram web address (`t.me` and its twins) opens a bot, a chat or a channel just the same,
  *   maybe with a start command. It may stay a link, but only with the address in sight: behind any
  *   other caption it turns into the caption and the address, itself a link when it reads back
- *   unchanged. URL readers disagree on odd host spellings, so a host counts as Telegram's when any
+ *   unchanged. The one exception is the exact address of a message, which starts nothing (#640).
+ *   URL readers disagree on odd host spellings, so a host counts as Telegram's when any
  *   common reading makes it one.
  * - Media would make Telegram fetch an address the model chose; it stays a plain link to it.
  * - A refused link becomes its caption and its address in parentheses: nothing is lost, nothing
@@ -29,6 +30,7 @@
  */
 import type { Nodes } from "mdast";
 
+import { isTelegramMessageAddress } from "./message-links/message-reference.js";
 import { nodeRange, readMarkdownTree, trustedCodeRanges, walkMarkdownTree, type SourceRange } from "./markdown-syntax.js";
 
 const ALLOWED_LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:", "tel:"]);
@@ -75,10 +77,13 @@ export function isTelegramWebAddress(url: string): boolean {
   return telegramAddress(url);
 }
 
-/** Whether a link may keep its caption: a safe address, and a Telegram one only when it is the caption. */
+/**
+ * Whether a link may keep its caption: a safe address, and a Telegram one only when it is the caption
+ * or opens a message of the reader's own chat (`message-links/message-reference.ts`).
+ */
 function keepsCaption(caption: string, url: string): boolean {
   if (!safeAddress(url)) return false;
-  if (!telegramAddress(url)) return true;
+  if (!telegramAddress(url) || isTelegramMessageAddress(url)) return true;
   const shown = caption.trim();
   return shown === url || shown === url.replace(/^https?:\/\//iu, "");
 }

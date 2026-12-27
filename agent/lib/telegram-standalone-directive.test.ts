@@ -6,6 +6,7 @@
  * - The directive never reaches a person, on its own line or inside text.
  * - Directives inside fenced or indented code stay literal content of the answer.
  * - Other transport directives are left for their own readers.
+ * - `[[reply:#N]]` names the message of the chat the answer goes under (#652) by the same rules.
  */
 import { describe, expect, it } from "vitest";
 
@@ -79,5 +80,33 @@ describe("readTelegramStandaloneDirective", () => {
       markdown: "",
       standalone: true,
     });
+  });
+
+  it.each([
+    ["its documented form", "[[reply:#4415]]"],
+    ["a number without the mark", "[[reply:4415]]"],
+    ["spaces around the number", "[[reply: #4415 ]]"],
+  ])("reads the message to answer from %s", (_name, line) => {
+    expect(readTelegramStandaloneDirective(`${line}\nДа, он на месте.`)).toEqual({
+      markdown: "Да, он на месте.",
+      replyTo: "4415",
+      standalone: false,
+    });
+  });
+
+  it("follows the first named message and lets it win over a standalone line", () => {
+    expect(readTelegramStandaloneDirective(`${directive}\n[[reply:#12]]\n[[reply:#13]]\nтекст`))
+      .toEqual({ markdown: "текст", replyTo: "12", standalone: false });
+  });
+
+  it("removes a reply line without a usable number and keeps the ordinary place", () => {
+    expect(readTelegramStandaloneDirective("[[reply:#0]]\nтекст")).toEqual({ markdown: "текст", standalone: false });
+    expect(readTelegramStandaloneDirective("[[reply:@nyx]]\nтекст")).toEqual({ markdown: "текст", standalone: false });
+  });
+
+  it("keeps a reply line inside code literal", () => {
+    const markdown = "Пример:\n```\n[[reply:#4415]]\n```";
+
+    expect(readTelegramStandaloneDirective(markdown)).toEqual({ markdown, standalone: false });
   });
 });

@@ -1,290 +1,184 @@
 /**
- * OpenRouter provider catalog tests.
+ * OpenRouter model catalog parser tests.
  *
  * Constructs covered:
- * - Tool and text-input capability filtering.
- * - Context, output, image, and display metadata normalization.
- * - Provider output limits are capped at the application-tested runtime maximum.
- * - Metadata-driven optional and mandatory reasoning choices and defaults.
- * - Null effort allowlists and contradictory metadata handling.
+ * - Which entries can run the agent: text, tools, chat completions, a known output limit.
+ * - Limits, prices, notes, and reasoning choices read from the published fields.
+ * - Unknown fields and values, which made the whole list unusable before 2026-12-24.
+ * - Recommendations computed from the weekly order and the entries' own properties.
  */
 import { describe, expect, it } from "vitest";
 
-import { fetchProviderCatalog, type ProviderCatalogModel } from "./provider-catalog.js";
-import {
-  createFetch,
-  expectAppError,
-  jsonResponse,
-  REQUEST_TIMEOUT_MS,
-} from "./provider-catalog-test-helpers.js";
+import { parseOpenRouterModels } from "./openrouter-model-parser.js";
+import { openRouterEntry } from "./provider-catalog-test-helpers.js";
+import type { ProviderCatalogModel } from "./provider-catalog-types.js";
 
-describe("OpenRouter provider catalog", () => {
-  it("filters models by tools and text input and derives reasoning choices", async () => {
-    const fetch = createFetch(jsonResponse({
-      data: [
-        {
-          architecture: { input_modalities: ["text", "image"], output_modalities: ["text"] },
-          context_length: 200_000,
-          id: "vendor/agent-model",
-          name: "Agent Model",
-          reasoning: {
-            default_effort: "medium",
-            default_enabled: true,
-            mandatory: false,
-            supported_efforts: ["high", "medium", "low"],
-          },
-          supported_parameters: ["tools", "tool_choice", "reasoning"],
-          top_provider: { is_moderated: false, max_completion_tokens: 32_000 },
-        },
-        {
-          architecture: { input_modalities: ["text"], output_modalities: ["text"] },
-          context_length: 64_000,
-          id: "vendor/no-tools",
-          name: "No Tools",
-          supported_parameters: ["reasoning"],
-          top_provider: { is_moderated: false, max_completion_tokens: 8_000 },
-        },
-        {
-          architecture: { input_modalities: ["image"], output_modalities: ["text"] },
-          context_length: 64_000,
-          id: "vendor/no-text",
-          name: "No Text",
-          supported_parameters: ["tools"],
-          top_provider: { is_moderated: false, max_completion_tokens: null },
-        },
-        {
-          architecture: { input_modalities: ["text"], output_modalities: ["text"] },
-          context_length: 64_000,
-          id: "vendor/no-output-limit",
-          name: "No Output Limit",
-          supported_parameters: ["tools"],
-          top_provider: { is_moderated: false, max_completion_tokens: null },
-        },
-      ],
-    }));
+function parseOne(overrides: Readonly<Record<string, unknown>>): ProviderCatalogModel {
+  const [result] = parseOpenRouterModels([openRouterEntry(overrides)]);
+  if (result?.kind !== "model") throw new Error(`The entry was skipped as ${result?.kind}`);
+  return result.model;
+}
 
-    const models = await fetchProviderCatalog({
-      fetch,
-      providerId: "openrouter",
-      timeoutMs: REQUEST_TIMEOUT_MS,
-    });
+function withReasoning(reasoning: unknown): ProviderCatalogModel {
+  return parseOne({ reasoning, supported_parameters: ["tools", "reasoning"] });
+}
 
-    expect(fetch).toHaveBeenCalledWith("https://openrouter.ai/api/v1/models", {
-      headers: {},
-      method: "GET",
-      signal: expect.any(AbortSignal),
-    });
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(models).toEqual<ProviderCatalogModel[]>([
-      {
-        contextWindowTokens: 200_000,
-        defaultReasoningOption: { effort: "medium", type: "effort" },
-        displayName: "Agent Model",
-        id: "vendor/agent-model",
-        maxOutputTokens: 32_000,
-        protocol: "openai-chat-completions",
-        reasoningOptions: [
-          { type: "none" },
-          { effort: "high", type: "effort" },
-          { effort: "medium", type: "effort" },
-          { effort: "low", type: "effort" },
-        ],
-        supportsImageInput: true,
-        supportsTools: true,
+describe("parseOpenRouterModels", () => {
+  it("reads everything an installation and a choice need", () => {
+    expect(parseOne({
+      reasoning: {
+        default_effort: "medium",
+        default_enabled: true,
+        mandatory: false,
+        supported_efforts: ["high", "medium", "low"],
       },
-    ]);
-  });
-
-  it("caps an upstream output limit at the canonical runtime maximum", async () => {
-    const fetch = createFetch(jsonResponse({
-      data: [{
-        architecture: { input_modalities: ["text"], output_modalities: ["text"] },
-        context_length: 1_000_000,
-        id: "vendor/large-output-model",
-        name: "Large Output Model",
-        supported_parameters: ["tools"],
-        top_provider: { is_moderated: false, max_completion_tokens: 384_000 },
-      }],
-    }));
-
-    const [model] = await fetchProviderCatalog({
-      fetch,
-      providerId: "openrouter",
-      timeoutMs: REQUEST_TIMEOUT_MS,
-    });
-
-    expect(model.maxOutputTokens).toBe(128_000);
-  });
-
-  it("uses mandatory and supported_parameters when building reasoning options", async () => {
-    const fetch = createFetch(jsonResponse({
-      data: [
-        {
-          architecture: { input_modalities: ["text"], output_modalities: ["text"] },
-          context_length: 100_000,
-          id: "vendor/mandatory-reasoning",
-          name: "Mandatory Reasoning",
-          reasoning: {
-            default_effort: "high",
-            default_enabled: true,
-            mandatory: true,
-            supported_efforts: ["high", "low", "none"],
-          },
-          supported_parameters: ["tools", "reasoning_effort"],
-          top_provider: { is_moderated: true, max_completion_tokens: 20_000 },
-        },
-        {
-          architecture: { input_modalities: ["text"], output_modalities: ["text"] },
-          context_length: 100_000,
-          id: "vendor/no-reasoning-control",
-          name: "No Reasoning Control",
-          reasoning: {
-            default_effort: "medium",
-            default_enabled: true,
-            mandatory: false,
-            supported_efforts: ["medium", "low"],
-          },
-          supported_parameters: ["tools", "include_reasoning"],
-          top_provider: { is_moderated: true, max_completion_tokens: 10_000 },
-        },
-      ],
-    }));
-
-    const models = await fetchProviderCatalog({
-      fetch,
-      providerId: "openrouter",
-      timeoutMs: REQUEST_TIMEOUT_MS,
-    });
-
-    expect(models).toEqual([
-      expect.objectContaining({
-        defaultReasoningOption: { effort: "high", type: "effort" },
-        id: "vendor/mandatory-reasoning",
-        reasoningOptions: [
-          { effort: "high", type: "effort" },
-          { effort: "low", type: "effort" },
-        ],
-      }),
-      expect.objectContaining({
-        defaultReasoningOption: null,
-        id: "vendor/no-reasoning-control",
-        reasoningOptions: [],
-      }),
-    ]);
-  });
-
-  it("uses none as the default only when metadata disables reasoning", async () => {
-    const fetch = createFetch(jsonResponse({
-      data: [{
-        architecture: { input_modalities: ["text"], output_modalities: ["text"] },
-        context_length: 32_000,
-        id: "vendor/optional-reasoning",
-        name: "Optional Reasoning",
-        reasoning: {
-          default_enabled: false,
-          mandatory: false,
-          supported_efforts: ["medium"],
-        },
-        supported_parameters: ["tools", "reasoning"],
-        top_provider: { is_moderated: false, max_completion_tokens: 4_000 },
-      }],
-    }));
-
-    const [model] = await fetchProviderCatalog({
-      fetch,
-      providerId: "openrouter",
-      timeoutMs: REQUEST_TIMEOUT_MS,
-    });
-
-    expect(model).toMatchObject({
-      defaultReasoningOption: { type: "none" },
+      supported_parameters: ["tools", "tool_choice", "reasoning"],
+    })).toEqual({
+      contextWindowTokens: 200_000,
+      defaultReasoningOption: { effort: "medium", type: "effort" },
+      displayName: "Vendor: Agent Model",
+      id: "vendor/agent-model",
+      isRecommended: true,
+      maxOutputTokens: 32_000,
+      priceUsdPerMillionTokens: { input: expect.closeTo(0.15), output: expect.closeTo(0.6) },
+      protocol: "openai-chat-completions",
       reasoningOptions: [
         { type: "none" },
+        { effort: "high", type: "effort" },
         { effort: "medium", type: "effort" },
+        { effort: "low", type: "effort" },
       ],
+      supportsImageInput: true,
+      supportsTools: true,
     });
   });
 
-  it("expands a null supported_efforts allowlist to documented gateway efforts", async () => {
-    const fetch = createFetch(jsonResponse({
-      data: [{
-        architecture: { input_modalities: ["text"], output_modalities: ["text"] },
-        context_length: 32_000,
-        id: "vendor/all-efforts",
-        name: "All Efforts",
-        reasoning: {
-          default_effort: "medium",
-          mandatory: false,
-          supported_efforts: null,
-        },
-        supported_parameters: ["tools", "reasoning_effort"],
-        top_provider: { is_moderated: false, max_completion_tokens: 4_000 },
-      }],
-    }));
-
-    const [model] = await fetchProviderCatalog({
-      fetch,
-      providerId: "openrouter",
-      timeoutMs: REQUEST_TIMEOUT_MS,
-    });
-
-    expect(model.reasoningOptions).toEqual([
-      { type: "none" },
-      { effort: "max", type: "effort" },
-      { effort: "xhigh", type: "effort" },
-      { effort: "high", type: "effort" },
-      { effort: "medium", type: "effort" },
-      { effort: "low", type: "effort" },
-      { effort: "minimal", type: "effort" },
+  it.each([
+    ["no tools", { supported_parameters: ["reasoning"] }, "unsuitable"],
+    ["no text input", { architecture: { input_modalities: ["image"], output_modalities: ["text"] } }, "unsuitable"],
+    ["no text output", { architecture: { input_modalities: ["text"], output_modalities: ["image"] } }, "unsuitable"],
+    ["only the Batch API", { endpoints: ["/api/v1/batches"], id: "vendor/agent-model:batch" }, "unsuitable"],
+    ["no published output limit", { top_provider: { max_completion_tokens: null } }, "unsuitable"],
+    ["no context length", { context_length: null }, "unreadable"],
+    ["a zero output limit", { top_provider: { max_completion_tokens: 0 } }, "unreadable"],
+    ["a fractional output limit", { top_provider: { max_completion_tokens: 1.5 } }, "unreadable"],
+    ["a blank name", { name: "  " }, "unreadable"],
+    ["renamed capabilities", { architecture: undefined }, "unreadable"],
+  ])("skips an entry with %s", (_case, overrides, kind) => {
+    expect(parseOpenRouterModels([openRouterEntry(overrides)])).toEqual([
+      { id: (overrides as { id?: string }).id ?? "vendor/agent-model", kind },
     ]);
   });
 
-  it("does not invent choices when supported_efforts metadata is absent", async () => {
-    const fetch = createFetch(jsonResponse({
-      data: [{
-        architecture: { input_modalities: ["text"], output_modalities: ["text"] },
-        context_length: 32_000,
-        id: "vendor/unknown-efforts",
-        name: "Unknown Efforts",
-        reasoning: { mandatory: false },
-        supported_parameters: ["tools", "reasoning"],
-        top_provider: { is_moderated: false, max_completion_tokens: 4_000 },
-      }],
-    }));
+  it("accepts entries of an answer without the endpoints field", () => {
+    expect(parseOne({ endpoints: undefined }).id).toBe("vendor/agent-model");
+  });
 
-    const [model] = await fetchProviderCatalog({
-      fetch,
-      providerId: "openrouter",
-      timeoutMs: REQUEST_TIMEOUT_MS,
+  it("takes the smaller of the model's and the serving provider's context", () => {
+    expect(parseOne({
+      context_length: 1_024_000,
+      top_provider: { context_length: 262_144, max_completion_tokens: 32_000 },
+    }).contextWindowTokens).toBe(262_144);
+    expect(parseOne({
+      top_provider: { context_length: null, max_completion_tokens: 32_000 },
+    }).contextWindowTokens).toBe(200_000);
+  });
+
+  it("caps an upstream output limit at the canonical runtime maximum", () => {
+    expect(parseOne({ top_provider: { max_completion_tokens: 384_000 } }).maxOutputTokens).toBe(128_000);
+  });
+
+  it("does not require fields the installer never uses", () => {
+    expect(parseOne({ pricing: undefined, top_provider: { max_completion_tokens: 32_000 } }))
+      .not.toHaveProperty("priceUsdPerMillionTokens");
+  });
+
+  it("shows no price for a router that charges for whatever it picks", () => {
+    expect(parseOne({ pricing: { completion: "-1", prompt: "-1" } })).not.toHaveProperty("priceUsdPerMillionTokens");
+  });
+
+  it("marks free variants and models with a shutdown date", () => {
+    expect(parseOne({ id: "vendor/agent-model:free", pricing: { completion: "0", prompt: "0" } })).toMatchObject({
+      priceUsdPerMillionTokens: { input: 0, output: 0 },
+      restriction: "free-daily-limit",
+    });
+    expect(parseOne({ expiration_date: "2027-01-28" }).expiresOn).toBe("2027-01-28");
+  });
+
+  describe("reasoning", () => {
+    it("offers only provider efforts when reasoning is mandatory", () => {
+      expect(withReasoning({ default_effort: "high", mandatory: true, supported_efforts: ["high", "low", "none"] }))
+        .toMatchObject({
+          defaultReasoningOption: { effort: "high", type: "effort" },
+          reasoningOptions: [{ effort: "high", type: "effort" }, { effort: "low", type: "effort" }],
+        });
     });
 
-    expect(model).toMatchObject({
-      defaultReasoningOption: null,
-      reasoningOptions: [],
+    it("uses none as the default only when metadata disables reasoning", () => {
+      expect(withReasoning({ default_enabled: false, mandatory: false, supported_efforts: ["medium"] }))
+        .toMatchObject({ defaultReasoningOption: { type: "none" } });
+    });
+
+    it("expands a null allowlist to every effort", () => {
+      expect(withReasoning({ mandatory: false, supported_efforts: null }).reasoningOptions).toHaveLength(7);
+    });
+
+    it("keeps the model when an unknown field and an unknown effort appear", () => {
+      expect(withReasoning({
+        default_effort: "colossal",
+        mandatory: true,
+        persistent: true,
+        supported_efforts: ["colossal", "medium"],
+      })).toMatchObject({
+        defaultReasoningOption: null,
+        reasoningOptions: [{ effort: "medium", type: "effort" }],
+      });
+    });
+
+    it.each([
+      ["unreadable", { mandatory: "sometimes", supported_efforts: ["low"] }],
+      ["without a list of efforts", { mandatory: false }],
+      ["absent", undefined],
+    ])("offers no control when metadata is %s", (_case, reasoning) => {
+      expect(withReasoning(reasoning)).toMatchObject({ defaultReasoningOption: null, reasoningOptions: [] });
+    });
+
+    it("offers no control when requests cannot carry it", () => {
+      expect(parseOne({
+        reasoning: { mandatory: false, supported_efforts: ["low"] },
+        supported_parameters: ["tools", "include_reasoning"],
+      }).reasoningOptions).toEqual([]);
     });
   });
 
-  it("rejects an inconsistent reasoning default", async () => {
-    const fetch = createFetch(jsonResponse({
-      data: [{
-        architecture: { input_modalities: ["text"], output_modalities: ["text"] },
-        context_length: 32_000,
-        id: "vendor/broken-reasoning",
-        name: "Broken Reasoning",
-        reasoning: {
-          default_effort: "high",
-          mandatory: true,
-          supported_efforts: ["low"],
-        },
-        supported_parameters: ["tools", "reasoning_effort"],
-        top_provider: { is_moderated: false, max_completion_tokens: 4_000 },
-      }],
-    }));
+  describe("recommendations", () => {
+    function recommended(entries: readonly Record<string, unknown>[]): string[] {
+      return parseOpenRouterModels(entries).flatMap((result) =>
+        result.kind === "model" && result.model.isRecommended ? [result.model.id] : []);
+    }
 
-    await expectAppError(
-      fetchProviderCatalog({ fetch, providerId: "openrouter", timeoutMs: REQUEST_TIMEOUT_MS }),
-      "AGENT_PROVIDER_CATALOG_RESPONSE_INVALID",
-      "Провайдер openrouter вернул каталог моделей в неподдерживаемом формате",
-    );
+    it("takes the most popular model of each author, eight at most", () => {
+      const entries = Array.from({ length: 10 }, (_value, author) => [
+        openRouterEntry({ id: `author-${author}/first` }),
+        openRouterEntry({ id: `author-${author}/second` }),
+      ]).flat();
+
+      expect(recommended(entries)).toEqual(Array.from({ length: 8 }, (_value, author) => `author-${author}/first`));
+    });
+
+    it.each([
+      ["reads no images", { architecture: { input_modalities: ["text"], output_modalities: ["text"] } }],
+      ["also draws", { architecture: { input_modalities: ["text", "image"], output_modalities: ["text", "image"] } }],
+      ["has a small context", { context_length: 64_000 }],
+      ["is about to be switched off", { expiration_date: "2027-01-28" }],
+      ["is a variant", { id: "vendor/agent-model:free" }],
+      ["is a moving alias", { id: "~vendor/agent-latest" }],
+      ["is a router", { id: "openrouter/auto" }],
+    ])("does not recommend a model that %s, but keeps it in the list", (_case, overrides) => {
+      const entries = [openRouterEntry(overrides), openRouterEntry({ id: "other/model" })];
+
+      expect(recommended(entries)).toEqual(["other/model"]);
+      expect(parseOpenRouterModels(entries).every(({ kind }) => kind === "model")).toBe(true);
+    });
   });
 });

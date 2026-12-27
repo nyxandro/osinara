@@ -16,7 +16,7 @@ import type { TelegramGroupJournalEntry } from "./telegram-group-journal-context
 import { createTelegramGroupTurnContextPreparer, currentTelegramMessageReply, currentTelegramMessageText } from "./telegram-group-turn-context.js";
 
 const input = {
-  applicationSessionId: "session-1", conversationId: "personal-1", currentEntryId: "entry-100", currentSenderDisplayName: "Анна", currentSenderUsername: "anna",
+  applicationSessionId: "session-1", conversationId: "personal-1", currentEntryId: "entry-100", currentSenderDisplayName: "Анна", timezone: null, currentSenderUsername: "anna",
   currentSequence: "100", groupId: null, messageText: "Сделай короче", messageThreadId: null, replyTargetUnavailable: false, replyToSequenceId: "40",
 };
 const snapshot = (contentText: string) => ({ contentText, senderDisplayName: "Осинара", senderUsername: "osinara_bot" });

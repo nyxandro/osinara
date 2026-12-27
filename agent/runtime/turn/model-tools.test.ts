@@ -81,7 +81,7 @@ describe("step tool order", () => {
 const CHANGED_AFTER_RECORDING = new Set([
   "export_memory", "get_current_time", "manage_agent_schedule", "manage_behavior_preference",
   "manage_memory", "manage_memory_thread",
-  "manage_reminder", "remember", "manage_skill", "notification_settings", "owner_settings", "search_memories",
+  "manage_own_message", "manage_reminder", "remember", "manage_skill", "notification_settings", "owner_settings", "search_memories",
   "send_contact", "send_location", "send_poll", "send_voice_message", "send_widget", "update_widget", "web_search",
   // Arrived after the recording: background tasks (#519, 17.11.2026).
   "background_task",

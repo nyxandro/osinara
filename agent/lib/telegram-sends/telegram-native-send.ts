@@ -7,6 +7,7 @@
  * - `TelegramNativeSendCodes`: the stable codes and texts of a refused and an unconfirmed send.
  * - `TelegramNativeSendRefusal`: a refusal the calling tool recognizes by Telegram's description.
  * - `sendTelegramNativeMessage`: calls one Bot API send method and returns the sent message's id.
+ * - `forwardTelegramMessages`: forwards messages of a chat into the same chat and returns the new ids (#652).
  * - `groupReplyToMessageId`: in a group, the message that addressed the agent, which a sent
  *   message answers like a text answer does.
  *
@@ -16,6 +17,8 @@
  * - A refusal from Telegram is definitive. A lost connection, a server error or an answer without a
  *   message id leaves open whether the chat already shows the message, so it is reported as
  *   ambiguous and never repeated automatically.
+ * - `forwardMessages` leaves out what it cannot forward (deleted or protected messages) and still
+ *   answers `ok`: fewer ids than asked, down to none, is a definitive answer, not an unknown one.
  */
 import type { ToolContext } from "../../runtime/tool.js";
 import type { JsonObject } from "../../runtime/json.js";
@@ -58,18 +61,30 @@ function sentMessageId(body: unknown): number | null {
   return ok === true && typeof messageId === "number" && Number.isSafeInteger(messageId) ? messageId : null;
 }
 
-export async function sendTelegramNativeMessage(
-  input: {
-    /** The Bot API address, when the method lives elsewhere (the widget methods on the beta address). */
-    apiBaseUrl?: string;
-    body: JsonObject;
-    codes: TelegramNativeSendCodes;
-    method: "sendContact" | "sendLocation" | "sendPoll" | "sendVenue" | "sendWidget";
-    refusals?: readonly TelegramNativeSendRefusal[];
-    target: TelegramNativeSendTarget;
-  },
-  fetchImplementation: typeof fetch = fetch,
-): Promise<{ telegramMessageId: string }> {
+function forwardedMessageIds(body: unknown): string[] | null {
+  if (!body || typeof body !== "object") return null;
+  const { ok, result } = body as { ok?: unknown; result?: unknown };
+  if (ok !== true || !Array.isArray(result)) return null;
+  const ids = result.map((sent) => (sent as { message_id?: unknown } | null)?.message_id);
+  return ids.every((id) => typeof id === "number" && Number.isSafeInteger(id)) ? ids.map(String) : null;
+}
+
+interface TelegramNativeSendInput {
+  /** The Bot API address, when the method lives elsewhere (the widget methods on the beta address). */
+  apiBaseUrl?: string;
+  body: JsonObject;
+  codes: TelegramNativeSendCodes;
+  method: "forwardMessages" | "sendContact" | "sendLocation" | "sendPoll" | "sendVenue" | "sendWidget";
+  refusals?: readonly TelegramNativeSendRefusal[];
+  target: TelegramNativeSendTarget;
+}
+
+/** One call of a send method; `sent` reads the ids Telegram confirmed, or null for an answer without them. */
+async function callTelegramSend<Sent>(
+  input: TelegramNativeSendInput,
+  sent: (body: unknown) => Sent | null,
+  fetchImplementation: typeof fetch,
+): Promise<Sent> {
   const { codes, target } = input;
   // A missing token is a configuration failure, not a send that may have happened.
   const botToken = await resolveTelegramBotToken(process.env.TELEGRAM_BOT_TOKEN);
@@ -114,12 +129,51 @@ export async function sendTelegramNativeMessage(
     }));
     throw new AppError(refusal?.code ?? codes.failed, refusal?.message ?? codes.failedMessage);
   }
-  const messageId = sentMessageId(response.body);
-  if (messageId === null) {
+  const confirmed = sent(response.body);
+  if (confirmed === null) {
     console.error(JSON.stringify({ code: codes.ambiguous, method: input.method, providerStatus: response.status }));
     throw new AppError(codes.ambiguous, codes.ambiguousMessage);
   }
-  return { telegramMessageId: String(messageId) };
+  return confirmed;
+}
+
+export async function sendTelegramNativeMessage(
+  input: TelegramNativeSendInput & { method: Exclude<TelegramNativeSendInput["method"], "forwardMessages"> },
+  fetchImplementation: typeof fetch = fetch,
+): Promise<{ telegramMessageId: string }> {
+  return { telegramMessageId: String(await callTelegramSend(input, sentMessageId, fetchImplementation)) };
+}
+
+const NOTHING_TO_FORWARD: TelegramNativeSendRefusal = {
+  code: "AGENT_FORWARD_NOTHING_SENT",
+  message: "Telegram ничего не переслал: сообщение удалено или его нельзя пересылать",
+  telegramError: "there are no messages to forward",
+};
+
+export async function forwardTelegramMessages(
+  input: {
+    readonly codes: TelegramNativeSendCodes;
+    /** In rising order, up to 100: Telegram's own rule. */
+    readonly messageIds: readonly number[];
+    readonly target: Omit<TelegramNativeSendTarget, "replyToMessageId">;
+  },
+  fetchImplementation: typeof fetch = fetch,
+): Promise<{ telegramMessageIds: string[] }> {
+  try {
+    return {
+      telegramMessageIds: await callTelegramSend({
+        body: { from_chat_id: input.target.chatId, message_ids: [...input.messageIds] },
+        codes: input.codes,
+        method: "forwardMessages",
+        refusals: [NOTHING_TO_FORWARD],
+        target: input.target,
+      }, forwardedMessageIds, fetchImplementation),
+    };
+  } catch (error) {
+    // Some of the messages gone is an answer with fewer ids; all of them gone is this refusal.
+    if (error instanceof AppError && error.code === NOTHING_TO_FORWARD.code) return { telegramMessageIds: [] };
+    throw error;
+  }
 }
 
 export function groupReplyToMessageId(ctx: ToolContext, chatId: string): number | undefined {

@@ -3,25 +3,31 @@
  *
  * Export:
  * - `load`: a static tool per zone, a member's tool kept from scenarios, a tool shown only to a linked group, a card, a route, a schedule,
- *   a capture, a reminder copy, a skill preamble and a service skill (its skills are in the folder). Which group
+ *   a capture, a mail check, a reminder copy, a skill preamble and a service skill (its skills are in the folder). Which group
  *   is linked is set by tests through `setFixtureLinkedGroup`.
- * - `setFixtureLinkedGroup`, `setFixtureReminderCopy`, `FIXTURE_CAPTURED`, `FIXTURE_SKILL_PREAMBLE`: test hooks
+ * - `setFixtureLinkedGroup`, `setFixtureReminderCopy`, `setFixtureMailLook`, `FIXTURE_CAPTURED`, `FIXTURE_SKILL_PREAMBLE`: test hooks
  *   and the text put before its skills.
  */
 import { z } from "zod";
 
-import { defineConnectorRuntime, type ConnectorCaller, type ConnectorRuntime } from "../../host/contract.js";
+import { defineConnectorRuntime, type ConnectorCaller, type ConnectorRuntime, type MailCheck } from "../../host/contract.js";
 import { defineTool } from "../../host/tools.js";
 import { FIXTURE_CONSEQUENCE } from "./connector.js";
 
 let linkedGroup: string | null | Error = null;
 let reminderCopy: string | Error = "fixture_will_show";
+let fixtureMailLook: Awaited<ReturnType<MailCheck["look"]>> = { kind: "quiet", position: { fixture: 1 } };
 export const FIXTURE_CAPTURED: string[] = [];
 export const FIXTURE_SKILL_PREAMBLE = "Fixture preamble: every fixture tool answers in one line.";
 
 /** `null` — no group is linked; an `Error` — the live check fails. */
 export function setFixtureLinkedGroup(value: string | null | Error): void {
   linkedGroup = value;
+}
+
+/** What the fixture's mail check finds at every look. */
+export function setFixtureMailLook(value: Awaited<ReturnType<MailCheck["look"]>>): void {
+  fixtureMailLook = value;
 }
 
 /** What the reminder copy slot answers; an `Error` — it fails. */
@@ -58,6 +64,11 @@ export function load(): ConnectorRuntime {
         if (caller.zone !== "external" || caller.groupId !== linkedGroup) return [];
         return [{ child: "read", definition: echo("fixture_linked"), name: "fixture_linked", privateQuestion: "read", readActions: ["read"], readView: READ_VIEW, scenario: true }];
       },
+    },
+    mailCheck: {
+      look: async () => fixtureMailLook,
+      refusal: () => null,
+      start: async () => ({ kind: "ready", latest: ["id 1, from fixture"], matchesLastWeek: 1, onlyOwnLetters: false, position: { fixture: 1 } }),
     },
     async reminderCopy() {
       if (reminderCopy instanceof Error) throw reminderCopy;

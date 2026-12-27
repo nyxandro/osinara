@@ -38,10 +38,12 @@ import {
 import {
   applyReminderUpdate,
   recordReminderOperation,
+  reminderUpdateRevives,
   requireReminderNotLeased,
 } from "./reminder-mutation.js";
 import { instantToLocal } from "../scheduling/wall-clock.js";
 import { applyTimezoneToReminders, type TimezoneApplication } from "./reminder-timezone-activation.js";
+import { adoptFormerAuthorReminder } from "./reminder-former-author.js";
 import { lockPersonReminders } from "./reminder-timezone-wait-repository.js";
 import {
   type NotificationSettingsInput,
@@ -298,6 +300,7 @@ export const reminderRepository = {
       const reminder = await selectReminder(client, auth.familyId, id, true);
       if (!reminder) throw new AppError("AGENT_REMINDER_NOT_FOUND", "Напоминание не найдено");
       await requireReminderMutationAccess(client, auth, reminder);
+      if (reminderUpdateRevives(reminder, { enabled: input.enabled, firstRunAt })) await adoptFormerAuthorReminder(client, auth, reminder);
       // A countdown set without the person's zone lives in UTC: a repeat by days would follow UTC's
       // calendar for good, so it waits for a reminder named by the person's clock (#451).
       if (recurrence && !countdownNeedsNoTimezone(recurrence) && reminder.timezone === COUNTDOWN_TIMEZONE) {

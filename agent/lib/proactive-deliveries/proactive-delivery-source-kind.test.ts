@@ -30,7 +30,7 @@ describe("delivery source kinds", () => {
       sourceId: "00000000-0000-4000-8000-000000000001",
       sourceKind,
       title: "Календарь",
-    }], 4_000);
+    }], null, 4_000);
 
     expect(sourceKind).toBeNull();
     expect(context).toContain("Календарь отключён");

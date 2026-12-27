@@ -40,6 +40,7 @@ function expectAddressesInSight(markdown: string): void {
 describe("Telegram addresses in a rich message", () => {
   it.each([
     ["a bot with a start command", "[подробнее](https://t.me/evil_bot?start=x)", "https://t.me/evil_bot?start=x"],
+    ["a message address with anything after it", "[ролик](https://t.me/c/1/2?comment=3)", "https://t.me/c/1/2?comment=3"],
     ["a channel subdomain", "[новости](https://news.t.me)", "https://news.t.me"],
     ["another Telegram domain", "[чат](http://telegram.me/x)", "http://telegram.me/x"],
     ["the third Telegram domain in capitals", "[бот](https://TELEGRAM.DOG/x)", "https://TELEGRAM.DOG/x"],
@@ -98,6 +99,7 @@ describe("Telegram addresses in a rich message", () => {
   });
 
   it.each([
+    ["the server's link to a message, which only opens it for the chat's members", "[тот ролик](https://t.me/c/3141219398/7877)"],
     ["a link captioned with its own address", "[https://t.me/durov](https://t.me/durov) и [t.me/durov](https://t.me/durov)"],
     ["a bare address", "Канал: https://t.me/durov и www.t.me/durov"],
     ["a lookalike domain", "[сайт](https://t.me.example.com/x) и [сайт](https://notat.me/x)"],

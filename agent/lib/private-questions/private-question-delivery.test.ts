@@ -3,6 +3,9 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
+const groupMessages = vi.hoisted(() => ({ find: vi.fn() }));
+vi.mock("../message-links/group-message-repository.js", () => ({ groupMessageRepository: groupMessages }));
+
 import type { TurnRecord } from "../../runtime/turn/turn-types.js";
 import { createPrivateQuestionObserver, privateAnswerContent } from "./private-question-delivery.js";
 import type { PrivateQuestionChange, PrivateQuestionRow } from "./private-question-repository.js";
@@ -88,6 +91,21 @@ describe("createPrivateQuestionObserver", () => {
     expect(replies).toEqual([]);
     expect(changes).toEqual([{ answer: "Решили сдвинуть релиз на пятницу.", state: "answered" }]);
     expect(sessionTurns).toEqual(["completed"]);
+  });
+
+  it("shows a link to a message of the group and keeps its number for the next private question (#640)", async () => {
+    groupMessages.find.mockResolvedValue(new Map([["871", { telegramMessageIds: ["7877"] }]]));
+    const { changes, edits, observer } = harness();
+    const attributes = { ...TURN.auth.current!.attributes, groupId: "group" };
+    await observer.turnFinished({
+      outcome: { status: "completed", text: "Да, [решили 10 декабря](#871)." },
+      turn: { ...TURN, auth: { ...TURN.auth, current: { ...TURN.auth.current!, attributes } } },
+    });
+
+    // The fixture's chat is an ordinary group, which has no message addresses: the words stay.
+    expect(groupMessages.find).toHaveBeenCalledWith("group", ["871"]);
+    expect(edits).toMatchObject([{ content: { markdown: "Да, решили 10 декабря." } }]);
+    expect(changes).toEqual([{ answer: "Да, [решили 10 декабря](#871).", state: "answered" }]);
   });
 
   it("shows the failure text when the turn fails, and a separate one when the model is unavailable", async () => {

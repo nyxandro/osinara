@@ -15,6 +15,7 @@ import { readdirSync, readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
+import { EDGE_NETWORK } from "../scripts/provider-installer/state/docker-resources.js";
 import {
   CONNECTOR_VOLUMES,
   executeComposeSecurityPredicate,
@@ -376,6 +377,12 @@ describe("release workflow contract", () => {
     expect(workflow).toContain("install.sh");
     expect(workflow).toContain("INSTALLATION_ARCHIVE_SHA256");
     expect(workflow).toContain("sha256sum --check osinara-linux-x64.sha256");
+    // People run install.sh without arguments, so the version and the checksum have to be inside it.
+    expect(workflow).toMatch(
+      /sha256sum --check osinara-linux-x64\.sha256[\s\S]*?build-bootstrap\.sh \\\n\s+"\$\{GITHUB_WORKSPACE\}\/install\.sh" "\$RELEASE_VERSION" "\$CLI_SHA256"/u,
+    );
+    expect(workflow).toContain("RELEASE_BOOTSTRAP_DIGEST_MISMATCH");
+    expect(workflow).not.toContain("provider-installer/bootstrap.sh");
     expect(workflow).toMatch(
       /gh release upload[\s\S]*?osinara-linux-x64[\s\S]*?osinara-linux-x64\.sha256/u,
     );
@@ -667,7 +674,6 @@ describe("production edge and installer contract", () => {
 
   it("exposes only edge on the dedicated frontend network", () => {
     const compose = readProjectFile("compose.production.yaml");
-    const hostOperations = readProjectFile("scripts/provider-installer/production-host-operations.ts");
     const valid = resolvedComposeSecurityFixture();
     const unsafe = structuredClone(valid) as {
       services: Record<string, { networks?: Record<string, null> }>;
@@ -676,7 +682,7 @@ describe("production edge and installer contract", () => {
 
     expect(compose.match(/      - edge-frontend/g)).toHaveLength(1);
     expect(compose).toContain("  edge-frontend:\n    name: osinara-production-edge-frontend");
-    expect(hostOperations).toContain('"osinara-production-edge-frontend"');
+    expect(EDGE_NETWORK).toBe("osinara-production-edge-frontend");
     expect(() => executeComposeSecurityPredicate(valid)).not.toThrow();
     expect(() => executeComposeSecurityPredicate(unsafe)).toThrow();
   });

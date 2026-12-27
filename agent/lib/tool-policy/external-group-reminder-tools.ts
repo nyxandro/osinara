@@ -176,7 +176,7 @@ const MANAGE_DESCRIPTION = [
   "List, create, change, pause, resume or delete a reminder of this chat: at the given time the bot itself posts its ready-made text here, without calling the model. Load the group-reminders skill before a change: it holds the text and time rules.",
   "List shows the active reminders of this chat page by page, nearest first, paused ones included and delivered ones not: {\"action\":\"list\"}. Any participant sees them. Use it before a change or deletion to find the record's id by the name the person said. The result is {items,nextCursor}; a not-null nextCursor goes back unchanged as cursor for the next page.",
   "content is read at the moment of delivery: no words like \"завтра\" or \"через час\", name the event time by the Moscow clock.",
-  "<current_time> is UTC and Moscow is always UTC+03:00: count \"через час\" or \"завтра утром\" from it and add three hours for Moscow time.",
+  "<current_time> is already Moscow time: count \"через час\" or \"завтра утром\" straight from it.",
   "content is laid out like your answers: Markdown and a file of this chat's folder on its own line as ![caption](/workspace/group/...); a file is checked now and read at delivery, so it must stay in place. A group reminder carries no buttons: write a link or a text to copy into content itself.",
   `Limit: no more than ${GROUP_REMINDER_MAX_PER_CHAT} active reminders for the whole chat. The chat's timezone is always ${GROUP_REMINDER_TIMEZONE}.`,
   "Create payload: {\"action\":\"create\",\"content\":\"Созвон по проекту\",\"firstRunAt\":\"2026-09-04T18:00:00+03:00\",\"recurrence\":null}.",

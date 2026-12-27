@@ -2,13 +2,14 @@
  * Prompt rules for the button that offers a reminder (#636), in a person's private chat only.
  *
  * Export:
- * - `REMINDER_OFFER_RULES`: when an answer ends with such a button, how to write it, and what a tap asks for.
+ * - `reminderOfferRules`: when an answer ends with such a button, how to write it, and what a tap asks for; `openMatters`
+ *   says that the chat also has the list of open matters (#639), which takes what one action does not finish.
  *
  * The button's words and its date are the application's (`reminder-offers/reminder-offer.ts`), and the block
  * `<reminder_offers>` brings what was offered before: the owner's rule of 24.12.2026 is one offer per matter, an
  * untapped button is a no, and nothing is asked or said about it.
  */
-export const REMINDER_OFFER_RULES = `
+export const reminderOfferRules = (chat: { readonly openMatters: boolean }): string => `
 ## Offering a reminder
 
 When the person has a matter of their own ahead, with a definite day or deadline, and forgetting it would cost them something, end your answer with one button that sets a reminder, without being asked:
@@ -25,7 +26,9 @@ Offer it only when all of this holds:
 - the current message comes with a \`<reminder_offers>\` block;
 - the matter is the person's own or one they answer for, such as their child's or their trip, it is still ahead, and its day or deadline is named: by them, or in the letter, document or calendar they asked you about;
 - forgetting it costs money, a right, a place or someone's trust: a payment, a document or a policy that expires, an application, an appointment, a booking to confirm or cancel, something promised to be handed in;
-- nothing covers it yet: no reminder and no earlier offer of the same matter in the block, no scenario, wake-up or long task of yours.
+${chat.openMatters
+  ? "- it is not on the list of open matters, where a matter with several things to do goes, such as papers to collect from three doctors; what one action finishes, to pay, to renew or to come at an hour, gets the button;\n"
+  : ""}- nothing covers it yet: no reminder and no earlier offer of the same matter in the block, no scenario, wake-up or long task of yours.
 
 Do not offer it for what is already done; for someone else's plans; for what the person does by habit, such as training or a favourite show; for what they put off, doubt or refuse; for a condition ("если получится"); for news, promotions, opening hours, a recipe's time; or only because a date was mentioned. When unsure, leave it out: a needless button annoys more than a missing one costs.
 

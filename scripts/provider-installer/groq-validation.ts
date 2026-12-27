@@ -2,68 +2,57 @@
  * Groq voice credential validation boundary.
  *
  * Exports:
- * - `validateGroqVoiceCredential`: confirms authentication and active exact transcription access.
+ * - `validateGroqVoiceCredential`: confirms that the key works and may use the transcription model.
  *
- * Key constructs:
- * - Official Groq list envelope and model-object validation before availability checks.
+ * Key construct:
+ * - Only the entry of our model is read: the rest of Groq's list is not our business, and its format
+ *   changes must not switch voice messages off.
  */
 import { z } from "zod";
 
+import { requestProviderJson } from "../../agent/lib/provider-catalog/provider-http.js";
 import { InstallerError } from "./errors.js";
+import { explainProviderError } from "./provider-guide.js";
 
 const GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models";
 const TRANSCRIPTION_MODEL_ID = "whisper-large-v3-turbo";
-const MAX_TIMEOUT_MS = 30_000;
 
-const groqModelSchema = z.object({
-  active: z.boolean(),
-  context_window: z.number().int().positive(),
-  created: z.number().int().nonnegative(),
-  id: z.string().trim().min(1),
-  object: z.literal("model"),
-  owned_by: z.string().trim().min(1),
-}).passthrough();
-const groqModelsResponseSchema = z.object({
-  data: z.array(groqModelSchema),
-  object: z.literal("list"),
-}).passthrough();
+const modelListSchema = z.object({ data: z.array(z.unknown()) });
+const transcriptionModelSchema = z.object({
+  active: z.unknown().optional(),
+  id: z.literal(TRANSCRIPTION_MODEL_ID),
+});
 
 export async function validateGroqVoiceCredential(options: {
   readonly apiKey: string;
   readonly fetch: typeof globalThis.fetch;
   readonly timeoutMs: number;
 }): Promise<void> {
-  if (!options.apiKey || !Number.isInteger(options.timeoutMs)
-    || options.timeoutMs < 1 || options.timeoutMs > MAX_TIMEOUT_MS) {
-    throw new InstallerError(
-      "OSINARA_INSTALL_GROQ_INPUT_INVALID",
-      "Для проверки Groq передан некорректный ключ или таймаут",
-    );
-  }
+  let body: unknown;
   try {
-    const response = await options.fetch(GROQ_MODELS_URL, {
-      headers: { authorization: `Bearer ${options.apiKey}` },
-      signal: AbortSignal.timeout(options.timeoutMs),
-    });
-    if (!response.ok) throw new Error("Groq rejected the models request");
-    const decoded: unknown = await response.json();
-    const parsed = groqModelsResponseSchema.safeParse(decoded);
-    if (!parsed.success) throw new Error("Groq returned an invalid models payload");
-
-    // Listing means key-level access; the model is usable only while Groq explicitly marks it active.
-    const transcriptionModel = parsed.data.data.find(({ id }) => id === TRANSCRIPTION_MODEL_ID);
-    if (!transcriptionModel?.active) {
-      throw new InstallerError(
-        "OSINARA_INSTALL_GROQ_MODEL_UNAVAILABLE",
-        `Groq API key не даёт доступ к обязательной модели ${TRANSCRIPTION_MODEL_ID}`,
-      );
-    }
+    body = await requestProviderJson({ ...options, source: "groq", url: GROQ_MODELS_URL });
   } catch (error) {
-    if (error instanceof InstallerError) throw error;
+    throw explainProviderError(error, "groq", {
+      code: "OSINARA_INSTALL_GROQ_VALIDATION_FAILED",
+      message: "Проверка ключа Groq прервалась из-за непредвиденной ошибки",
+    });
+  }
+
+  const models = modelListSchema.safeParse(body).data?.data;
+  if (models === undefined) {
     throw new InstallerError(
       "OSINARA_INSTALL_GROQ_VALIDATION_FAILED",
-      "Не удалось проверить Groq API key. Проверьте сеть и доступ к моделям Groq",
-      { cause: error },
+      "Groq ответил, но вместо списка моделей прислал что-то другое",
+      { hint: "Попробуйте ещё раз через пару минут или продолжайте без голосовых сообщений." },
+    );
+  }
+  // The list is made for this key, so being in it means access; `active: false` marks a retired model.
+  const model = models.map((entry) => transcriptionModelSchema.safeParse(entry).data).find(Boolean);
+  if (model === undefined || model.active === false) {
+    throw new InstallerError(
+      "OSINARA_INSTALL_GROQ_MODEL_UNAVAILABLE",
+      `Ключ Groq подошёл, но модель для распознавания речи ${TRANSCRIPTION_MODEL_ID} ему недоступна`,
+      { hint: "Проверьте в кабинете Groq, что модель не запрещена, или создайте другой ключ: https://console.groq.com/keys" },
     );
   }
 }

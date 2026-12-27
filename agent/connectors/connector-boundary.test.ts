@@ -39,7 +39,9 @@ const PERMANENT_MENTIONS: Readonly<Record<string, string>> = {
     "reminders created from calendar events before #596 carry only `source: google_calendar` in the stored journal",
   "agent/lib/reminders/reminder-timezone-wait.integration.test.ts": "proves the stored `source: google_calendar` mark is still read",
   "agent/lib/telegram-content/telegram-content-description.ts": "`google_place_type` is a field of Telegram's venue",
-  "scripts/provider-installer/production-host-operations.ts":
+  "scripts/provider-installer/install/address-proof.ts":
+    "warns the person that Google sign-in refuses a bare IP address, before the address becomes one",
+  "scripts/provider-installer/state/docker-resources.ts":
     "lists the production Docker volumes, a connector's among them; the infrastructure test checks them against the declarations",
   "services/sandbox-egress-proxy/public-dns-resolver.test.ts": "uses a Google host as an example of an outer address",
   "services/sandbox-egress-proxy/server-logging.test.ts": "uses a Google host as an example of an outer address",
