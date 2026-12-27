@@ -30,6 +30,8 @@ type Service = typeof privateTopicService;
 const TITLE_MAX_LENGTH = 64;
 const BRIEF_MAX_LENGTH = 2_000;
 const COMMON_CHAT = "common";
+const ABOUT_TABS =
+  "Вкладка «Все» показывает сообщения изо всех тем подряд, это устройство Telegram. place переносит только сценарии (kind scenario): пробуждение остаётся в разговоре, где поставлено.";
 const SCHEDULES_MAX = 20;
 
 const title = z.string().trim().min(1).max(TITLE_MAX_LENGTH).regex(/^[^\n\r]+$/u);
@@ -104,14 +106,8 @@ export function createManageChatTopicsTool(service: Service): AnyToolDefinition 
         ? "user-approval"
         : { reason: "Темы с таким topicId и названием в этом чате нет. Возьмите topicId и title из list", type: "denied" };
     },
-    description: [
-      "Separate topics of the person's private chat: each is a tab with a conversation of its own, while memory, files, notes and reminders stay common to the whole chat. Reminders always come to the common chat.",
-      "Call it only when the person asks for it: to make a topic, to put a scenario into one, to turn topics on or off. Never offer topics yourself and never make one because a matter looks long.",
-      "create makes a topic and turns topics on when they are off; on brings the former topics back, and scenarios to them. Then give the person the link of the topic as [title](link): the conversation goes on when they write there, and you cannot write there from here.",
-      "place moves scenarios (kind scenario) between a topic and the common chat; a wakeup stays in the conversation it was set in.",
-      "off sends everything to the common chat again and deletes nothing. delete removes a topic with all its messages for good and asks for confirmation; use it only when the person wants the messages gone.",
-      "Telegram's tab «Все» shows the messages of all topics together: say so if the person expects a topic's messages to disappear from there.",
-    ].join(" "),
+    // Short on purpose: it is read on every turn and used rarely. What to do next comes with each result.
+    description: "Topics (tabs) of this private chat, each a conversation of its own; memory, files and reminders stay common. Only when the person asks: never offer or make one yourself. list shows topics and where scenarios write; create also turns topics on; place moves scenarios; off hides topics and deletes nothing; delete destroys a topic with its messages.",
     inputSchema,
     async execute(rawInput, ctx) {
       requirePersonTurn(ctx.session, {
@@ -121,7 +117,7 @@ export function createManageChatTopicsTool(service: Service): AnyToolDefinition 
       const input = parseInput(rawInput);
       const chat = chatOf(ctx);
       switch (input.action) {
-        case "list": return shown(await service.overview(chat.telegramChatId));
+        case "list": return { ...shown(await service.overview(chat.telegramChatId)), note: ABOUT_TABS };
         case "on": {
           await service.turnOn(chat);
           const overview = await service.overview(chat.telegramChatId);
@@ -145,7 +141,7 @@ export function createManageChatTopicsTool(service: Service): AnyToolDefinition 
           const { created, topic } = await service.create(chat, { brief: input.brief ?? null, title: input.title });
           return {
             created, ...shownTopic(topic),
-            nextStep: created ? "Дай ссылку на тему: разговор в ней начнётся, когда человек напишет туда." : "Такая тема уже есть, новая не создана. Дай ссылку на неё.",
+            nextStep: created ? "Дай ссылку на тему как [название](link): разговор в ней начнётся, когда человек напишет туда, отсюда туда не написать." : "Такая тема уже есть, новая не создана. Дай ссылку на неё.",
           };
         }
         case "rename": return { renamed: true, ...shownTopic(await service.rename(chat, input.topicId, input.title)) };

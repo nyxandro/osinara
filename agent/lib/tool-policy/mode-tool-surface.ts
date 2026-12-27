@@ -121,7 +121,7 @@ const EXTERNAL_DIRECT_TOOL_PRESENTATION: Readonly<
       "Analyze an image of the current external group from exactly one source: attachmentId, avatarOfSequence, telegramMessageId or path.",
       "For path pass a relative path inside the group scope, for example photos/image.png, not /workspace/group/photos/image.png.",
       "For a participant's current avatar pass avatarOfSequence, not telegramMessageId: the #N of any of their messages in this group, {\"avatarOfSequence\":\"53247\",\"scope\":\"group\",\"question\":\"Есть ли на аватарке человек? Если да, опиши внешность\"}; the avatar is fetched fresh every time and never saved.",
-      "Your own avatar is {\"avatarOfSequence\":\"self\",…}: look at it when somebody asks how you look or whether you see your avatar, and before you draw or describe yourself. Every look also saves it anew as a file: savedPath of the result is the picture to draw yourself from; keep your drawings under other names.",
+      "Your own avatar is {\"avatarOfSequence\":\"self\",…}: look before you describe or draw yourself; savedPath of the result is its file.",
       "The result contains analysis, path and scope; the analysis does not save Telegram bytes. avatar=missing means the participant has no avatar or hides it from bots.",
     ].join(" "),
     inputSchema: z

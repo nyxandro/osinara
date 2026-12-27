@@ -449,9 +449,9 @@ export function createManageOwnMessageTool(dependencies: ManageOwnMessageDepende
       "Correct (edit) or remove (delete) a message you sent to this chat earlier.",
       "It never answers anybody: an edit replaces your old words and notifies nobody. To answer or tell something, just write your answer.",
       "Use edit when a person points out a mistake in it, asks to change or add something in it (a list, a plan, an announcement), or when you notice your own mistake. text is the whole message as it must read now.",
-      "Use delete only when asked to remove your message; Telegram allows it for 48 hours and gives nothing back. A message named by number is deleted only when it begins with startsWith; otherwise the refusal names the right number.",
+      "Use delete only when asked to remove your message; Telegram allows it for 48 hours. A number needs startsWith too.",
       "A GIF, a voice message, a place, a poll or a forwarded message can only be deleted. Buttons that wait for a press stay by themselves; link and copy buttons of a message without such buttons must be written in text again.",
-      "Change one message per call and wait for its result. Then follow nextStep; on an error follow correction.",
+      "One message per call, then follow nextStep.",
     ].join(" "),
     inputSchema,
     async execute(rawInput, ctx) {
