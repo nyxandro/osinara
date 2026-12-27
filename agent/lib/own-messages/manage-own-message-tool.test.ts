@@ -78,7 +78,7 @@ describe("manage_own_message edit", () => {
 
   it.each([
     ["last", { kind: "last" }],
-    ["replied", { kind: "replied" }],
+    ["pointed", { kind: "replied" }],
   ])("finds the %s message without a number in a private chat", async (message, which) => {
     const deps = dependencies({ ...ANSWER, number: null });
 
@@ -297,8 +297,13 @@ describe("whose message may be changed", () => {
     expect(deps.messages.find).not.toHaveBeenCalled();
   });
 
+  it("sends a model that only wanted to answer somebody back to its own words", async () => {
+    await expect(execute(dependencies(null), { action: "edit", message: "pointed", text: "Филипп, билет 2 340 ₽" }))
+      .rejects.toMatchObject({ contract: { code: "AGENT_OWN_MESSAGE_NOT_FOUND", correction: expect.stringContaining("обычным ответом") } });
+  });
+
   it("does not ask for a reply from a person who has just replied", async () => {
-    await expect(execute(dependencies(null), { action: "delete", message: "replied" }))
+    await expect(execute(dependencies(null), { action: "delete", message: "pointed" }))
       .rejects.toMatchObject({ contract: { code: "AGENT_OWN_MESSAGE_NOT_FOUND", correction: expect.not.stringContaining("реплаем") } });
   });
 

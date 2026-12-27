@@ -71,7 +71,7 @@ const PREVIOUS_TEXT_MAX_CHARACTERS = 4_000;
 const UNCONFIRMED_EDIT_PAUSE_MS = 2_000;
 
 const message = z.string().trim().min(1).max(20)
-  .describe("Which message: its number after # in the history, for example \"4966\"; \"last\" for the last one you sent to this chat; \"replied\" for the one answered by the message you are answering now, the one that started this turn");
+  .describe("Which of your messages: its number after # in the history, for example \"4966\"; \"last\" for the last one you sent to this chat; \"pointed\" for the one the person points at, when the message that started this turn is a Telegram reply to it");
 
 const inputSchema = flatActionInput(z.discriminatedUnion("action", [
   z.object({
@@ -103,7 +103,9 @@ function refusal(code: string, reason: string, correction: string): ModelFacingE
 
 function choiceOf(value: string): OwnMessageChoice | null {
   const named = value.trim().toLowerCase().replace(/^#/u, "");
-  if (named === "last" || named === "replied") return { kind: named };
+  if (named === "last") return { kind: named };
+  // Not "replied" for the model: asked to answer somebody, it took the word for a way to reply and rewrote an old message.
+  if (named === "pointed") return { kind: "replied" };
   return MESSAGE_NUMBER_PATTERN.test(named) ? { kind: "number", number: named } : null;
 }
 
@@ -114,7 +116,7 @@ function parseInput(raw: unknown): Input {
     throw correctable(
       "AGENT_OWN_MESSAGE_INPUT_INVALID",
       "Параметры не прошли проверку.",
-      "Для edit передай message и text, для delete только message. message — номер сообщения после # из истории, \"last\" или \"replied\". text — сообщение целиком, до 30000 знаков. Затем повтори вызов один раз.",
+      "Для edit передай message и text, для delete только message. message — номер сообщения после # из истории, \"last\" или \"pointed\". text — сообщение целиком, до 30000 знаков. Затем повтори вызов один раз.",
     );
   }
   return parsed.data.action === "edit" ? { action: "edit", text: parsed.data.text, which } : { action: "delete", which };
@@ -142,7 +144,7 @@ async function changeableMessage(dependencies: ManageOwnMessageDependencies, inp
     throw correctable(
       "AGENT_OWN_MESSAGE_NOT_FOUND",
       "Сообщение, на которое ответил человек, не найдено среди твоих сообщений, или его уже удалили.",
-      "Найди сообщение в истории чата и повтори вызов один раз с его номером или \"last\". Если его там нет, скажи, что изменить его не получится, и при необходимости напиши новое.",
+      "Если нужно ответить человеку или что-то ему сказать, этот инструмент не нужен: напиши слова обычным ответом. Если нужно исправить прежнее сообщение, найди его в истории чата и повтори вызов один раз с его номером или \"last\". Если его там нет, скажи, что изменить его не получится.",
     );
   }
   if (found === null) {
@@ -370,6 +372,7 @@ export function createManageOwnMessageTool(dependencies: ManageOwnMessageDepende
   return defineTool({
     description: [
       "Correct (edit) or remove (delete) a message you sent to this chat earlier.",
+      "It never answers anybody: an edit replaces the old words of your message, and nobody is notified. To answer or tell something to a person, just write your answer.",
       "Use edit when a person points out a mistake in it, asks to change or add something in it (a list, a plan, an announcement), or when you notice your own mistake: one right message is better than a wrong one and a correction under it. text is the whole message as it must read now.",
       "Use delete only when asked to remove your message; Telegram allows it for 48 hours.",
       "Only your own text messages: a GIF, a voice message, a place, a poll or a forwarded message can only be deleted. Buttons that wait for a press stay by themselves; link and copy buttons of a message without such buttons must be written in text again, or they disappear.",
