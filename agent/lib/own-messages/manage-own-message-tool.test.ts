@@ -5,6 +5,7 @@
  * - A correction goes through the layout of an answer, keeps the buttons of the message and replaces
  *   the text in the history, record numbers of links included; the model gets the previous text.
  * - An answer sent in parts keeps its number of parts; another number is refused before any edit.
+ * - An answer to somebody is never written over an old message, which the model did when asked to reply.
  * - A deletion removes every part and leaves a mark in the history.
  * - Only in a turn a person started, and only the agent's own message of this chat; in an external group only for the person it answered
  *   and for the family.
@@ -190,6 +191,26 @@ describe("manage_own_message edit", () => {
     await expect(execute(deps, { action: "edit", message: "4966", text: "Первое\n[[split]]\nВторое" }))
       .rejects.toMatchObject({ contract: { code: "AGENT_OWN_MESSAGE_GONE" } });
     expect(deps.messages.recordDeletion).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a line that places an answer", "Стрим 5 января", "[[reply:#1437]]\nСтрим 6 января"],
+    ["no word of a message it would replace", "Кто идёт на каток 28 декабря: Аня, Борис, Филипп, Сергей с сыном", "@filippok, плацкарт поезда 112 стоит 2 340 рублей, смотри расписание вокзала"],
+  ])("does not let an answer to somebody replace an old message: %s", async (_name, contentText, text) => {
+    const deps = dependencies({ ...ANSWER, contentText });
+
+    await expect(execute(deps, { action: "edit", message: "last", text })).rejects.toMatchObject({
+      contract: { code: "AGENT_OWN_MESSAGE_TEXT_UNRELATED", correction: expect.stringContaining("обычным ответом"), sideEffectStatus: "not_started" },
+    });
+    expect(deps.telegram.edit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Кто идёт на каток 28 декабря: Аня, Борис, Филипп, Сергей с сыном", "Отменено"],
+    ["Да", "Нет, встречаемся завтра вечером возле главного входа вокзала"],
+    ["Каток переносим на воскресенье, встречаемся возле входа, коньки возьмём там", "Катаемся в субботу: сбор у входа, коньки есть на месте, горячий чай с собой"],
+  ])("lets a correction be as short or as different as it has to be: «%s»", async (contentText, text) => {
+    expect(await execute(dependencies({ ...ANSWER, contentText }), { action: "edit", message: "last", text })).toMatchObject({ changed: "edited" });
   });
 
   it("refuses a text that makes another number of messages before touching any", async () => {

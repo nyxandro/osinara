@@ -10,6 +10,8 @@
  *   The history keeps what the model wrote, record numbers of links included.
  * - One answer may be several Telegram messages. A correction keeps their number, so no part is left
  *   behind with old words and none appears out of its place in the chat.
+ * - Asked to answer somebody, the production model now and then wrote the answer over an old message. The words of the
+ *   description did not end that, so a text that is no correction of the message is refused.
  * - Buttons that wait for a press stay under the corrected message with their own markup. The caption of
  *   a choice already made goes away with the old words; its link and copy buttons stay. A copy button never
  *   outlives the words it copies. Buttons dismissed while the edit was on its way get their caption back.
@@ -69,6 +71,10 @@ export interface ManageOwnMessageDependencies {
 const TEXT_MAX_LENGTH = 30_000;
 const PREVIOUS_TEXT_MAX_CHARACTERS = 4_000;
 const UNCONFIRMED_EDIT_PAUSE_MS = 2_000;
+const STEM_CHARACTERS = 4;
+const COMPARED_MIN_WORDS = 5;
+/** The line that chooses the message an answer stands under (`message-links/`): an edit has a place already. */
+const REPLY_PLACE_PATTERN = /\[\[reply:/iu;
 
 const message = z.string().trim().min(1).max(20)
   .describe("Which of your messages: its number after # in the history, for example \"4966\"; \"last\" for the last one you sent to this chat; \"pointed\" for the one the person points at, when the message that started this turn is a Telegram reply to it");
@@ -220,6 +226,19 @@ async function recorded(ctx: ToolContext, work: () => Promise<void>): Promise<bo
   }
 }
 
+/** Beginnings of the words that carry a meaning: «каток» and «катка» are one. */
+function wordStems(text: string): ReadonlySet<string> {
+  return new Set([...text.toLowerCase().matchAll(/[\p{L}\p{N}]{4,}/gu)].map(([word]) => word.slice(0, STEM_CHARACTERS)));
+}
+
+/** A corrected text keeps something of what it corrects; one without a word in common is an answer put in the wrong place. */
+function sharesNoWord(previous: string, next: string): boolean {
+  const [before, after] = [wordStems(previous), wordStems(next)];
+  // «Отменено» in place of an announcement and any new text in place of «Да» are corrections.
+  if (before.size < COMPARED_MIN_WORDS || after.size < COMPARED_MIN_WORDS) return false;
+  return [...after].every((stem) => !before.has(stem));
+}
+
 function shownPreviousText(message: OwnMessage): string {
   const previous = Array.from(message.contentText);
   return previous.length <= PREVIOUS_TEXT_MAX_CHARACTERS ? message.contentText : `${previous.slice(0, PREVIOUS_TEXT_MAX_CHARACTERS).join("")}…`;
@@ -254,6 +273,13 @@ async function editMessage(dependencies: ManageOwnMessageDependencies, input: In
   const { output } = telegramOutputWithoutMemoryDirective({ finishReason: "stop", message: input.text });
   if (output?.kind !== "message" || containsEmptyDeliveryMarker(input.text)) {
     throw correctable("AGENT_OWN_MESSAGE_TEXT_INVALID", "В новом тексте нет слов для людей.", "Передай в text сообщение целиком. Чтобы убрать сообщение, вызови delete.");
+  }
+  if (REPLY_PLACE_PATTERN.test(input.text) || sharesNoWord(found.contentText, output.message)) {
+    throw correctable(
+      "AGENT_OWN_MESSAGE_TEXT_UNRELATED",
+      "Новый текст — не исправление прежнего сообщения, и оно осталось как было.",
+      "Чтобы ответить человеку или что-то сказать, напиши эти слова обычным ответом, без инструмента. Если человек просит заменить своё прежнее сообщение целиком другим, удали его через delete и ответь заново.",
+    );
   }
   const written = output.replyButtons?.rows ?? null;
   if (written !== null && hasAnswerButtons(written)) {
@@ -372,11 +398,11 @@ export function createManageOwnMessageTool(dependencies: ManageOwnMessageDepende
   return defineTool({
     description: [
       "Correct (edit) or remove (delete) a message you sent to this chat earlier.",
-      "It never answers anybody: an edit replaces the old words of your message, and nobody is notified. To answer or tell something to a person, just write your answer.",
-      "Use edit when a person points out a mistake in it, asks to change or add something in it (a list, a plan, an announcement), or when you notice your own mistake: one right message is better than a wrong one and a correction under it. text is the whole message as it must read now.",
+      "It never answers anybody: an edit replaces your old words and notifies nobody. To answer or tell something, just write your answer.",
+      "Use edit when a person points out a mistake in it, asks to change or add something in it (a list, a plan, an announcement), or when you notice your own mistake. text is the whole message as it must read now.",
       "Use delete only when asked to remove your message; Telegram allows it for 48 hours.",
-      "Only your own text messages: a GIF, a voice message, a place, a poll or a forwarded message can only be deleted. Buttons that wait for a press stay by themselves; link and copy buttons of a message without such buttons must be written in text again, or they disappear.",
-      "Change one message per call and make the next call only after the result: \"last\" may mean another message by then. After the result follow nextStep; on an error follow correction.",
+      "A GIF, a voice message, a place, a poll or a forwarded message can only be deleted. Buttons that wait for a press stay by themselves; link and copy buttons of a message without such buttons must be written in text again.",
+      "Change one message per call and wait for its result. Then follow nextStep; on an error follow correction.",
     ].join(" "),
     inputSchema,
     async execute(rawInput, ctx) {
