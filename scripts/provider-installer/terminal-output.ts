@@ -29,6 +29,9 @@ const DETAIL_INTERVAL_MS = 10_000;
 const UNSIZED_TERMINAL_COLUMNS = 80;
 
 const CLEAR_LINE = "\r\u001b[K";
+// A window title and other commands with a text of their own, closed or cut off. Node takes them out only since a
+// later 24.x and before that leaves the words of a title that is not Latin.
+const OPERATING_SYSTEM_COMMAND = /\u001b\][^\u0007\u001b\n]*(?:\u0007|\u001b\\|(?=\n)|$)/gu;
 const STYLES = { bold: 1, green: 32, red: 31, yellow: 33 } as const;
 type Style = keyof typeof STYLES;
 
@@ -48,7 +51,7 @@ interface Screen {
 
 /** Keeps line breaks and tabs; colours, cursor moves and other control bytes are dropped. */
 export function printableText(text: string): string {
-  return stripVTControlCharacters(text)
+  return stripVTControlCharacters(text.replace(OPERATING_SYSTEM_COMMAND, ""))
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/gu, "");
 }
 

@@ -114,6 +114,16 @@ describe("createTerminalOutput", () => {
     expect(text()).toBe("допосле\n");
   });
 
+  it.each([
+    ["closed by a string terminator", "до\u001b]0;взлом\u001b\\после", "допосле\n"],
+    ["never closed", "до\u001b]0;взлом", "до\n"],
+    ["with a link", "\u001b]8;;https://example.com\u0007текст\u001b]8;;\u0007", "текст\n"],
+  ])("takes out a terminal command %s, whatever the version of Node", (_name, outside, shown) => {
+    const { stream, text } = screen(null);
+    createTerminalOutput({ log: memoryLog().log, stream }).info(outside);
+    expect(text()).toBe(shown);
+  });
+
   it("outlives a closed terminal and notes it once", async () => {
     const { log, events } = memoryLog();
     const { stream, writes } = screen({ columns: 80 });
