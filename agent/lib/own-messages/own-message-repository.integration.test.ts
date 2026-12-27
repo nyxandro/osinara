@@ -6,6 +6,7 @@
  *   one the current message answers, a scenario's private message included.
  * - A corrected text is what the history holds and finds; a deleted message keeps its place without its
  *   words and is never found, linked or taken for the last one again.
+ * - The recent ones are the agent's own of this conversation that Telegram still lets it delete, the newest first.
  */
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -136,6 +137,29 @@ const answered = async (groupId: string, contentText: string, replyToEntryId: st
       allTopics: true, anchorEntryId: null, beforeSequence: null, groupId: group.groupId, limit: 5, messageThreadId: null,
     });
     expect(entries.map((entry) => entry.contentText)).toEqual(["первое", DELETED_OWN_MESSAGE_TEXT]);
+  });
+
+  it("lists its own messages of the chat that can still be deleted, the newest first", async () => {
+    const group = await createGroup("-1001");
+    const other = await createGroup("-1002");
+    const old = await answered(group.groupId, "позавчерашнее", null, ["9001"]);
+    await database().query("UPDATE telegram_group_messages SET sent_at = now() - interval '49 hours' WHERE id = $1", [old.entryId]);
+    const first = await answered(group.groupId, "первое", null, ["9002"]);
+    const gone = await answered(group.groupId, "лишнее", null, ["9003"]);
+    const second = await answered(group.groupId, "второе", null, ["9004", "9005"]);
+    const question = await asked(group, { sequence: 70, text: "вопрос" });
+    const third = await answered(group.groupId, "третье", question, ["9007"]);
+    await answered(other.groupId, "чужой чат", null, ["9006"]);
+    const found = await ownMessageRepository.find({
+      conversationId: group.conversationId, currentEntryId: null, forumTopicId: null, telegramChatId: "-1001", which: { kind: "number", number: gone.sequenceId },
+    });
+    await ownMessageRepository.recordDeletion(found!, "-1001");
+
+    expect(await ownMessageRepository.recent(group.conversationId)).toEqual([
+      { addresseeTelegramUserId: "202", contentText: "третье", number: third.sequenceId },
+      { addresseeTelegramUserId: null, contentText: "второе", number: second.sequenceId },
+      { addresseeTelegramUserId: null, contentText: "первое", number: first.sequenceId },
+    ]);
   });
 
   it("takes a scenario's or a reminder's private message for the last one when it came after the answer", async () => {

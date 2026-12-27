@@ -45,7 +45,7 @@ import { apiKeyGrantPrompt } from "./api-key-approval.js";
 
 const OWNER = { familyId: "family-1", role: "owner", telegramChatId: "101", userId: "owner-1" };
 const GUEST = { guestDisplayName: "Пётр", guestUserId: "00000000-0000-4000-8000-000000000007" };
-const context = { callId: "call-1" } as ToolContext;
+const context = { callId: "call-1", session: { auth: { current: { attributes: {} }, initiator: null } } } as unknown as ToolContext;
 const request = {
   action: "request",
   authHeader: "Authorization",
@@ -130,6 +130,7 @@ describe("manage_api_keys", () => {
       expiresAt: expect.any(Date),
       familyId: "family-1",
       guardUntil: expect.any(Date),
+      messageThreadId: null,
       name: "neuraldeep",
       ownerUserId: "owner-1",
       purpose: "генерация картинок",

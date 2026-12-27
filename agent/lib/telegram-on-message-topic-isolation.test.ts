@@ -5,6 +5,7 @@
  * - Ordinary supergroup reply threads share the main group journal.
  * - Verified forum topics retain isolated journal reads.
  * - Runtime delivery routing keeps the original Telegram thread in both cases.
+ * - A topic of a private chat is a conversation of its own: session, history and rights carry its number (#644).
  */
 import type { TelegramMessage } from "../runtime/telegram/inbound.js";
 import { describe, expect, it } from "vitest";
@@ -12,6 +13,7 @@ import { describe, expect, it } from "vitest";
 import {
   BOT_USERNAME,
   groupMessage,
+  privateMessage,
   repositories,
   telegramContext,
 } from "./telegram-on-message.test-fixtures.js";
@@ -105,5 +107,21 @@ describe("Telegram group journal topic isolation", () => {
       telegramForumTopicId: 310,
     }));
     expect(result?.auth?.attributes).toMatchObject({ telegramMessageThreadId: "310" });
+  });
+});
+
+describe("a topic of a private chat (#644)", () => {
+  it("opens the topic's own conversation and tells the model where it is", async () => {
+    const repository = registeredRepositories();
+    repository.privateTopics.findByThread.mockResolvedValue({ brief: "Плитка выбрана", createdAt: new Date(0), id: "topic-1", messageThreadId: "700", title: "Ремонт" });
+    const base = privateMessage("когда приедет мастер?");
+
+    const result = await createTelegramMessageHandler(repository)(telegramContext().context, { ...base, messageThreadId: 700, raw: { ...base.raw, is_topic_message: true, message_thread_id: 700 } });
+
+    expect(repository.session.prepareTurn).toHaveBeenCalledWith(expect.objectContaining({ baseContinuationToken: "telegram-101:700:", scope: "personal", telegramForumTopicId: 700 }));
+    expect(repository.groupContext.prepare).toHaveBeenCalledWith(expect.objectContaining({ messageThreadId: "700", wholeChat: false }));
+    expect(repository.proactiveDeliveries.listPendingContext).toHaveBeenCalledWith(expect.objectContaining({ messageThreadId: "700", wholeChat: false }));
+    expect(result?.auth?.attributes).toMatchObject({ telegramForumTopicId: "700", telegramMessageThreadId: "700" });
+    expect(result?.context?.join("\n")).toContain('"title":"Ремонт","brief":"Плитка выбрана"');
   });
 });

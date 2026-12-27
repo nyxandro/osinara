@@ -302,6 +302,7 @@ describe("createTelegramMessageHandler group routing", () => {
       replyToSequenceId: null,
       timezone: "Europe/Moscow",
       triggeredBy: "mention",
+      wholeChat: false,
     });
     expect(result?.message).toContain("предыдущая реплика");
     expect(result?.context?.join("\n")).not.toContain("предыдущая реплика");

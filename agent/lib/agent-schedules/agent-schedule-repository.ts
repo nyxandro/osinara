@@ -182,10 +182,11 @@ export const agentScheduleRepository = {
             user_request, scenario_prompt, timezone, recurrence_kind,
             recurrence_interval, recurrence_days_of_week, recurrence_anchor_local, recurrence_anchor_at,
               next_run_at, telegram_chat_id, telegram_chat_type, message_thread_id, forum_topic_id, max_runs,
-              execution_context, conversation_session_id, ingress_queue_id)
+              execution_context, conversation_session_id, ingress_queue_id, home_topic_id)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
                   $13::timestamptz AT TIME ZONE $9, $13, $13, $14, $15, $16::bigint, $17::bigint, $18,
-                  $19, $20::uuid, $21::uuid)
+                  $19, $20::uuid, $21::uuid,
+                  (SELECT id FROM private_chat_topics WHERE $5::agent_schedule_scope = 'personal' AND $20::uuid IS NULL AND telegram_chat_id = $14::text AND message_thread_id = $17::bigint AND deleted_at IS NULL))
          RETURNING ${AGENT_SCHEDULE_COLUMNS}`,
         [
           auth.familyId,
@@ -203,8 +204,9 @@ export const agentScheduleRepository = {
           firstRunAt,
           auth.telegramChatId,
           auth.telegramChatType,
-          input.scope === "personal" ? null : auth.messageThreadId,
-          input.scope === "personal" ? null : auth.forumTopicId,
+          // Of a private chat only a topic counts (#644): there both columns are the topic's number.
+          input.scope === "personal" ? auth.forumTopicId : auth.messageThreadId,
+          auth.forumTopicId,
           maxRuns === undefined ? null : maxRuns,
           input.executionContext,
           binding?.conversationSessionId ?? null,

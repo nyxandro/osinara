@@ -237,6 +237,8 @@ export default defineTool({
     }
 
     requireStorage();
+    const topic = ctx.session.auth.current?.attributes.telegramForumTopicId;
+    const messageThreadId = typeof topic === "string" ? topic : null;
     const expiresAt = new Date(Date.now() + API_KEY_INTAKE_MINUTES * MINUTE_MILLISECONDS);
     const { keyId } = await apiKeyRepository.openIntake({
       authHeader: input.authHeader,
@@ -244,6 +246,7 @@ export default defineTool({
       expiresAt,
       familyId: owner.familyId,
       guardUntil: new Date(expiresAt.getTime() + API_KEY_INTAKE_GUARD_HOURS * HOUR_MILLISECONDS),
+      messageThreadId,
       name: input.name,
       ownerUserId: owner.userId,
       purpose: input.purpose,
@@ -259,7 +262,7 @@ export default defineTool({
       throw error;
     }
     try {
-      await apiKeyTelegram.sendMessage(owner.telegramChatId, intakeMessage(input));
+      await apiKeyTelegram.sendMessage(owner.telegramChatId, intakeMessage(input), messageThreadId);
     } catch (error) {
       await apiKeyRepository.cancelIntake({ keyId, telegramChatId: owner.telegramChatId });
       throw new AppError(

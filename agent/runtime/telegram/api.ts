@@ -8,11 +8,15 @@
  * - `splitTelegramMessageText`: chunks within Telegram's 4096-character cap.
  * - `registerTelegramGroupSendGate`, `requireTelegramGroupWritable`: the application's check before any
  *   write to a group chat.
+ * - `isLostPrivateTopic`, `logLostPrivateTopic`: the refusal of a private chat's topic that is not there now.
  *
  * The bot token is passed in; there is no environment fallback.
  * The core knows nothing of groups the application stopped working for. The application registers one
  * check at startup; every call that writes to a group chat (a negative chat id; reads `get*` are never
  * written) asks it first, and a closed group gets nothing, whichever path forgot its own check (#465).
+ * A private chat's topic may be gone when a message is sent: topics were switched off or the topic was deleted (#644).
+ * Telegram then refuses the call, so nothing was sent, and the same call goes once to the common chat: an answer or a
+ * scenario's digest must not be lost with the tab it was meant for.
  * Contains code adapted from eve 0.40.0 (Apache-2.0); see THIRD_PARTY_NOTICES.md.
  */
 import { isObject, parseJsonObject, type JsonObject } from "../json.js";
@@ -130,6 +134,29 @@ export async function requireTelegramGroupWritable(method: string, chatIdValue: 
   throw new Error(`AGENT_GROUP_DISCONNECTED_SEND_BLOCKED: ${method} to a disconnected group was not sent`);
 }
 
+const BAD_REQUEST_STATUS = 400;
+const PRIVATE_CHAT_ID_PATTERN = /^[1-9]\d*$/u;
+const LOST_TOPIC_PATTERN = /message thread not found/iu;
+
+/** Whether Telegram refused a message only because the topic of this private chat is not there now. */
+export function isLostPrivateTopic(chatId: unknown, threadId: unknown, refusal: { readonly description: unknown; readonly status: number }): boolean {
+  return threadId !== undefined && threadId !== null && PRIVATE_CHAT_ID_PATTERN.test(String(chatId)) &&
+    refusal.status === BAD_REQUEST_STATUS && typeof refusal.description === "string" && LOST_TOPIC_PATTERN.test(refusal.description);
+}
+
+export function logLostPrivateTopic(method: string): void {
+  console.warn(JSON.stringify({ code: "AGENT_PRIVATE_TOPIC_UNAVAILABLE", method }));
+}
+
+function withoutTopic(input: { readonly body?: JsonObject; readonly form?: FormData }): { readonly body?: JsonObject; readonly form?: FormData } {
+  if (input.form !== undefined) {
+    input.form.delete("message_thread_id");
+    return { form: input.form };
+  }
+  const { message_thread_id: _lost, ...body } = input.body ?? {};
+  return { body };
+}
+
 /** Low-level Telegram API call: a JSON body, or multipart fields when it uploads files. */
 export async function callTelegramApi(input: {
   readonly apiBaseUrl?: string;
@@ -159,11 +186,14 @@ export async function callTelegramApi(input: {
     )}`,
     init,
   );
-  return {
-    body: await parseResponseBody(response),
-    ok: response.ok,
-    status: response.status,
-  };
+  const answer = { body: await parseResponseBody(response), ok: response.ok, status: response.status };
+  const description = isObject(answer.body) ? answer.body.description : undefined;
+  const sentTo = input.form === undefined ? [input.body?.chat_id, input.body?.message_thread_id] : [input.form.get("chat_id"), input.form.get("message_thread_id")];
+  // Managing topics is about the topic itself: without its number the call would mean another thing.
+  if (input.method.endsWith("ForumTopic") || !isLostPrivateTopic(sentTo[0], sentTo[1], { description, status: answer.status })) return answer;
+  logLostPrivateTopic(input.method);
+  const { body: _body, form: _form, ...call } = input;
+  return await callTelegramApi({ ...call, ...withoutTopic(input) });
 }
 
 /** Sends a text message through Telegram's `sendMessage` method. */

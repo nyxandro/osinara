@@ -73,6 +73,7 @@ export function repositories() {
     attachments: {
       persist: vi.fn().mockResolvedValue([]),
     },
+    privateTopics: { findByThread: vi.fn().mockResolvedValue(null), isEnabled: vi.fn().mockResolvedValue(false) },
     conversations: {
       getByChatId: vi.fn().mockResolvedValue({
         familyId: "family-1",

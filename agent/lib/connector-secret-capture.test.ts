@@ -78,8 +78,8 @@ describe("connector secret capture", () => {
     await expect(handle(update(SECRET))).resolves.toEqual({ kind: "consumed" });
 
     expect(deleteMessage).toHaveBeenCalledWith("101", "7");
-    expect(sendMessage).toHaveBeenCalledWith("101", expect.stringContaining(FIXTURE_DECLARATION.title));
-    expect(sendMessage).toHaveBeenCalledWith("101", expect.stringContaining("AGENT_CONNECTOR_CAPTURE_FAILED"));
+    expect(sendMessage).toHaveBeenCalledWith("101", expect.stringContaining(FIXTURE_DECLARATION.title), null);
+    expect(sendMessage).toHaveBeenCalledWith("101", expect.stringContaining("AGENT_CONNECTOR_CAPTURE_FAILED"), null);
     expect(logged(errors)).toEqual([expect.objectContaining({ code: "AGENT_CONNECTOR_CAPTURE_FAILED", connector: "fixture" })]);
   });
 
@@ -89,7 +89,7 @@ describe("connector secret capture", () => {
 
     await expect(handle(update(SECRET))).resolves.toEqual({ kind: "consumed" });
 
-    expect(sendMessage).toHaveBeenCalledWith("101", expect.stringContaining("AGENT_CONNECTOR_CAPTURE_FAILED"));
+    expect(sendMessage).toHaveBeenCalledWith("101", expect.stringContaining("AGENT_CONNECTOR_CAPTURE_FAILED"), null);
     expect(logged(errors)).toEqual([expect.objectContaining({ code: "AGENT_CONNECTOR_CAPTURE_FAILED", connector: "fixture" })]);
     expect(JSON.stringify(logged(errors))).not.toContain(SECRET);
   });
@@ -113,7 +113,7 @@ describe("connector secret capture", () => {
 
     await handle(update(SECRET));
 
-    expect(sendMessage).toHaveBeenCalledWith("101", expect.stringContaining(FIXTURE_DECLARATION.title));
+    expect(sendMessage).toHaveBeenCalledWith("101", expect.stringContaining(FIXTURE_DECLARATION.title), null);
   });
 
   it("lets every other message go on", async () => {

@@ -31,6 +31,7 @@ const EXPECTED_TOOL_MODULES = [
   "manage_agent_schedule.ts",
   "manage_api_keys.ts",
   "manage_behavior_preference.ts",
+  "manage_chat_topics.ts",
   "manage_external_group_schedule.ts",
   "manage_family_invitation.ts",
   "manage_family_member.ts",

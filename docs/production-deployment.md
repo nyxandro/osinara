@@ -770,9 +770,23 @@ person who wrote in the current chat. The model names a message number of that c
 resolves its author only inside that chat, asks `getUserProfilePhotos` for the current photo with
 the bot token, which never leaves the backend, and analyzes the bytes without writing them to the
 workspace. An absent avatar and one hidden from bots look the same and are an ordinary answer;
-channels and the agent itself have no avatar to show. The log carries `AGENT_TELEGRAM_AVATAR_INSPECTED`
+channels have no avatar to show. The agent's own avatar (`self`, or the number of its message; its id comes from
+`getMe`) is also written to `avatars/my-telegram-avatar.jpg` in the folder of the chat, over the former file, so that
+the agent can draw itself; a failed write leaves `AGENT_OWN_AVATAR_SAVE_FAILED` and the answer stays. The log carries `AGENT_TELEGRAM_AVATAR_INSPECTED`
 (`avatar` found or missing and the author kind, no personal data) and
 `AGENT_TELEGRAM_AVATAR_LOOKUP_FAILED` (`providerStatus` of a failed Telegram answer).
+
+A person may ask the agent for separate topics in their private chat (#644, tool `manage_chat_topics`). Telegram has one
+switch for the whole bot (`setMySettings.has_topics_enabled`), so the application keeps a mark for every chat
+(`private_topic_chats`) and holds the switch on while at least one needs it; do not change it in BotFather. A topic has its
+own conversation, ingress queue and sandbox session; memory, files, notes and reminders stay common, and reminders always
+come to the common chat. With topics off scenarios write to the common chat and remember their topic
+(`agent_schedules.home_topic_id`). `AGENT_PRIVATE_TOPIC_UNAVAILABLE` (warning) says that Telegram refused a message to a topic
+that is not there now and the message went to the common chat; a few after topics were switched off are expected.
+`AGENT_CHAT_TOPICS_PROVIDER_FAILED` carries Telegram's refusal to create, rename, delete or switch;
+`AGENT_CHAT_TOPICS_SWITCH_UNKNOWN` means that after a failure the switch could not be set by the marks again (the next change
+does it), and `AGENT_CHAT_TOPIC_UNRECORDED` that an empty tab stayed in a person's chat. A release without topics answers every
+message written in a topic with `AGENT_SESSION_SCOPE_MISMATCH`: before returning to one, have topics turned off in every chat.
 
 Since v0.71.0 the owner may let in guests, people outside the family (#471): section `guests` of
 `owner_settings` (`manage_guest_access`) creates a one-time link (an `invitations` row with

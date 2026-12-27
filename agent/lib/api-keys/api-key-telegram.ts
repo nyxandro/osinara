@@ -27,5 +27,7 @@ async function call(method: string, body: Record<string, number | string>): Prom
 export const apiKeyTelegram = {
   deleteMessage: (chatId: string, messageId: string) =>
     call("deleteMessage", { chat_id: chatId, message_id: Number(messageId) }),
-  sendMessage: (chatId: string, text: string) => call("sendMessage", { chat_id: chatId, text }),
+  /** `messageThreadId`: the topic of the private chat the notice answers in (#644). */
+  sendMessage: (chatId: string, text: string, messageThreadId: string | null) =>
+    call("sendMessage", { chat_id: chatId, ...(messageThreadId === null ? {} : { message_thread_id: Number(messageThreadId) }), text }),
 };

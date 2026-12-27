@@ -85,6 +85,8 @@ describe("createTelegramMessageHandler", () => {
       scope: "personal",
       telegramChatId: "telegram-101",
       timezone: "Europe/Moscow",
+      // A chat that never asked for topics sees everything, as before them (#644).
+      wholeChat: true,
     });
     expect(repository.chatClock.timezoneOf).toHaveBeenCalledWith({ familyId: "family-1", groupType: null, userId: "user-1" });
     expect(result?.context).toContain(

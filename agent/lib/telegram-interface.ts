@@ -23,6 +23,9 @@ const MANAGED_ACTION_LABELS: Readonly<Record<string, Readonly<Record<string, str
   manage_api_keys: {
     grant: "выдать ключ API. Скрипты получателя смогут вызывать сервис ключа, само значение никто не увидит",
   },
+  manage_chat_topics: {
+    delete: "удалить тему этого чата вместе со всеми сообщениями в ней. Вернуть их будет нельзя",
+  },
   manage_external_group_schedule: EXTERNAL_SCHEDULE_ACTION_LABELS,
   manage_family_invitation: {
     approve: "добавить участника в семью",
@@ -142,6 +145,8 @@ function approvalParameterLines(toolName: string, input: Record<string, unknown>
         ...(hasAllowlist ? [`Разрешённые инструменты: ${allowlist || "пуст"}`] : []),
       ];
     }
+    case "manage_chat_topics":
+      return line("Тема", "title");
     case "manage_family_invitation":
       if (input.action === "create") return [];
       return [

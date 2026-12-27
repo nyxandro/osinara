@@ -82,6 +82,8 @@ export interface LongTaskCard {
   status: "active" | "completed" | "failed" | "leased" | "paused";
   timezone: string;
   title: string;
+  /** The topic of a private chat the task runs in (#644); null in the common chat and in a group. */
+  topicTitle: string | null;
   updatedAt: Date;
   userRequest: string;
   watch: ScheduleWatch | null;
@@ -127,13 +129,15 @@ export const longTaskCardsRepository = {
       pause_requested: boolean; recurrence_days_of_week: number[] | null; recurrence_interval: number;
       recurrence_kind: AgentScheduleRecurrenceKind; requested_next_run_at: Date | null; rhythm_anchor_local: string;
       scenario_prompt: string; status: LongTaskCard["status"]; timezone: string; title: string; updated_at: Date;
-      user_request: string; watch: StoredScheduleCheck | null;
+      topic_title: string | null; user_request: string; watch: StoredScheduleCheck | null;
     }>(
       `SELECT id::text, title, status::text AS status, next_run_at, timezone, completed_runs, max_runs, last_error_code,
               pause_requested, user_request, scenario_prompt, updated_at, recurrence_kind, recurrence_interval,
               recurrence_days_of_week, requested_next_run_at,
               to_char(recurrence_anchor_local, 'YYYY-MM-DD HH24:MI') AS rhythm_anchor_local,
-              ${SCHEDULE_CHECK_JSON("agent_schedules")} AS watch
+              ${SCHEDULE_CHECK_JSON("agent_schedules")} AS watch,
+              (SELECT topic.title FROM private_chat_topics topic WHERE scope = 'personal' AND topic.telegram_chat_id = agent_schedules.telegram_chat_id
+                  AND topic.message_thread_id = agent_schedules.message_thread_id AND topic.deleted_at IS NULL) AS topic_title
          FROM agent_schedules
         WHERE family_id = $1 AND telegram_chat_id = $2 AND execution_context = 'conversation'
           AND (CASE WHEN $3::boolean
@@ -168,6 +172,7 @@ export const longTaskCardsRepository = {
       status: row.status,
       timezone: row.timezone,
       title: row.title,
+      topicTitle: row.topic_title,
       updatedAt: row.updated_at,
       userRequest: row.user_request,
       watch: scheduleWatch(row.watch),
@@ -206,6 +211,7 @@ export function formatLongTaskCards(cards: readonly LongTaskCard[]): string | nu
     state: card.state,
     status: statusOf(card),
     title: card.title,
+    ...(card.topicTitle === null ? {} : { runsInTopic: card.topicTitle }),
     ...(card.watch === null ? {} : { watch: describeScheduleWatch(card.watch, card.timezone) }),
   }));
   return [LONG_TASK_CARDS_OPEN_TAG, CARDS_GUIDE, escapeUntrustedContextJson({ tasks }), LONG_TASK_CARDS_CLOSE_TAG].join("\n");

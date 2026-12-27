@@ -86,7 +86,13 @@ export function replyButtonTarget(attributes: AuthAttributes | undefined, telegr
   ) {
     return null;
   }
-  return { addresseeTelegramUserId: addressee, telegramChatId, telegramChatType: chatType };
+  const topic = attributes.telegramForumTopicId;
+  return {
+    addresseeTelegramUserId: addressee,
+    ...(chatType === "private" && typeof topic === "string" ? { messageThreadId: topic } : {}),
+    telegramChatId,
+    telegramChatType: chatType,
+  };
 }
 
 /**

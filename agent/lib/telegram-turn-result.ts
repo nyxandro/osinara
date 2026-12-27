@@ -33,6 +33,7 @@ import {
 } from "./conversation-wakeups/conversation-wakeup-context.js";
 import type { TurnInterjectionContentKind } from "./turn-interjection/turn-interjection-repository.js";
 import { formatBackgroundTasksContext } from "./background-tasks/background-task-context.js";
+import { chatTopicContext, type PrivatePlace } from "./private-topics/private-topic-place.js";
 import { REMINDER_OFFERS_ATTRIBUTE } from "./reminder-offers/reminder-offer.js";
 import { formatReminderOffersContext, type ReminderOfferFacts } from "./reminder-offers/reminder-offer-context.js";
 import type { BackgroundTask } from "./background-tasks/background-task-records.js";
@@ -77,6 +78,8 @@ export function buildTelegramTurnResult(input: {
   pendingDelivery: { context: string; cursor: string } | null;
   /** Open wake-ups of this chat's conversation, so the message can be related to them. */
   plannedWakeups: readonly PlannedConversationWakeup[];
+  /** The topic or the common chat of a private chat (#644); null in a group. */
+  privatePlace: PrivatePlace | null;
   /** The person's clock, reminders and past offers in their private chat; null where no reminder is offered (#636). */
   reminderOffers: ReminderOfferFacts | null;
   profileReplyTimelineSequence: string | null;
@@ -102,6 +105,8 @@ export function buildTelegramTurnResult(input: {
     formatCurrentTimeContext(input.turnStartedAt, input.timezone),
   ];
   const storedFiles = input.storedAttachments.filter((item): item is StoredTelegramAttachment => !("unreceived" in item));
+  const chatTopic = input.privatePlace === null ? null : chatTopicContext(input.privatePlace);
+  if (chatTopic !== null) context.push(chatTopic);
   if (storedFiles.length > 0) context.push(formatStoredTelegramAttachments(storedFiles));
   // What did not come through is said once each, for the agent to explain to the person (16.11.2026).
   for (const item of input.storedAttachments) {

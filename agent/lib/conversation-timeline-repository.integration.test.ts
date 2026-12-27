@@ -4,6 +4,7 @@
  * Constructs covered:
  * - A message Telegram delivers again keeps which message it answers, a missing target included.
  * - An entry is read by its number only inside its own conversation.
+ * - A topic's turn sees only its topic, the common chat only itself, and the whole chat once topics are off (#644).
  */
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -72,5 +73,26 @@ describeWithDatabase("conversationTimelineRepository in a private chat", () => {
 
     await expect(conversationTimelineRepository.findEntry({ conversationId: own, sequenceId })).resolves.toMatchObject({ contentText: "купи молоко", sequenceId });
     await expect(conversationTimelineRepository.findEntry({ conversationId: other, sequenceId })).resolves.toBeNull();
+  });
+
+  it("keeps the messages of a topic out of the common chat until topics are off", async () => {
+    const conversationId = await privateConversation("5001");
+    const inTopic = (id: string, text: string, thread: number): TelegramMessage => {
+      const base = message("5001", id, text);
+      return { ...base, messageThreadId: thread, raw: { ...base.raw, is_topic_message: true, message_thread_id: thread } };
+    };
+    await conversationTimelineRepository.recordInbound(conversationId, message("5001", "10", "привет"));
+    await conversationTimelineRepository.recordInbound(conversationId, inTopic("11", "какую плитку взять?", 700));
+    await conversationTimelineRepository.recordAgentResponse({
+      applicationSessionId: null, contentText: "Матовую", conversationId, deliveredAt: new Date(), messageThreadId: "700", replyToEntryId: null, telegramMessageIds: ["12"],
+    });
+    await conversationTimelineRepository.recordInbound(conversationId, inTopic("13", "когда выезд?", 701));
+    const seen = async (messageThreadId: string | null, wholeChat: boolean) => (await conversationTimelineRepository.listRecent({
+      beforeSequence: "100", conversationId, limit: 10, place: { messageThreadId, wholeChat },
+    })).map((entry) => entry.contentText);
+
+    expect(await seen("700", false)).toEqual(["какую плитку взять?", "Матовую"]);
+    expect(await seen(null, false)).toEqual(["привет"]);
+    expect(await seen(null, true)).toEqual(["привет", "какую плитку взять?", "Матовую", "когда выезд?"]);
   });
 });

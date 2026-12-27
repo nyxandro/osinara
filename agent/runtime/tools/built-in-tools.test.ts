@@ -45,11 +45,12 @@ describe("read_file and write_file", () => {
     const tool = memoryToolState();
 
     await expect(executeWriteFileOnSandbox(sandbox, tool.state, { content: "x", filePath: "/workspace/a.txt" }))
-      .rejects.toThrow("You must read file /workspace/a.txt before overwriting it. Use the read_file tool first.");
+      .rejects.toMatchObject({ contract: { code: "AGENT_FILE_NOT_READ", retryable: true, sideEffectStatus: "not_started" } });
     await executeReadFileOnSandbox(sandbox, tool.state, { filePath: "/workspace/a.txt" });
     contents.set("/workspace/a.txt", "чужая правка");
     await expect(executeWriteFileOnSandbox(sandbox, tool.state, { content: "x", filePath: "/workspace/a.txt" }))
-      .rejects.toThrow("File /workspace/a.txt has been modified since it was last read.");
+      .rejects.toMatchObject({ contract: { code: "AGENT_FILE_CHANGED_SINCE_READ", correction: expect.stringContaining("read_file"), sideEffectStatus: "not_started" } });
+    expect(contents.get("/workspace/a.txt")).toBe("чужая правка");
   });
 
   it("creates a new file without a prior read and lets the next write follow it", async () => {
