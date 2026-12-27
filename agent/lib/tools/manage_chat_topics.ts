@@ -21,6 +21,7 @@ import { ModelFacingError } from "../model-facing-error.js";
 import type { PrivateTopic, PrivateTopicChat } from "../private-topics/private-topic-repository.js";
 import { privateTopicService, type PrivateTopicsOverview } from "../private-topics/private-topic-service.js";
 import { privateTopicLink } from "../private-topics/private-topic-telegram.js";
+import { turnPresence } from "../turn-presence.js";
 import { requirePersonTurn } from "../unattended-change.js";
 import { requireTelegramDeliveryTarget } from "../workspaces/workspace-context.js";
 
@@ -91,6 +92,8 @@ function shown(overview: PrivateTopicsOverview) {
 export function createManageChatTopicsTool(service: Service): AnyToolDefinition {
   return defineTool({
     approval: async ({ session, toolInput }) => {
+      // Refused at execution: nobody is asked to confirm what will not be done.
+      if (turnPresence(session) !== "live") return "not-applicable";
       let input: Input;
       try {
         input = parseInput(toolInput);

@@ -357,9 +357,9 @@ describe("manage_own_message delete", () => {
     const deps = dependencies();
     deps.messages.recent.mockResolvedValue([recent("5001", "Каток в 12:00", "303"), recent("4990", "Каток закрыт", "202")]);
 
-    await expect(execute(deps, { action: "delete", message: "4966", startsWith: "Каток" })).rejects.toMatchObject({
-      contract: { correction: expect.stringMatching(/4990(?!.*5001)/u) },
-    });
+    const refused = await execute(deps, { action: "delete", message: "4966", startsWith: "Каток" }).then(() => null, (error: unknown) => error);
+    expect(refused).toMatchObject({ contract: { correction: expect.stringContaining("4990") } });
+    expect(String(refused)).not.toContain("5001");
   });
 
   it("says that nothing was deleted when the history cannot be read", async () => {

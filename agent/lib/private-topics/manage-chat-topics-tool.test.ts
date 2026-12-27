@@ -89,5 +89,7 @@ describe("manage_chat_topics", () => {
     expect(await asked({ action: "off" })).toBe("not-applicable");
     expect(await asked({ action: "delete", title: "Ремонт", topicId: TOPIC.id })).toBe("user-approval");
     expect(await asked({ action: "delete", title: "Сводки", topicId: TOPIC.id })).toMatchObject({ type: "denied" });
+    const wakeup = context({ conversationScheduleId: "schedule-1", conversationScheduleRunId: "run-1" });
+    expect(await tool.approval!({ session: wakeup.session, toolInput: { action: "delete", title: "Ремонт", topicId: TOPIC.id } } as never)).toBe("not-applicable");
   });
 });

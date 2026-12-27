@@ -15,10 +15,15 @@
  */
 import { ModelFacingError } from "../model-facing-error.js";
 
+const MARKUP_TAGS = [
+  "a", "b", "blockquote", "br", "code", "details", "i", "ins", "p", "pre", "s", "sub", "summary", "sup", "tg-button", "tg-button-row", "tg-collage",
+  "tg-slideshow", "tg-time", "u",
+] as const;
 /** Tags, addresses of links and service lines: written in the text, not read in the chat. */
-const UNSEEN_PATTERN = /<\/?(?:a|b|blockquote|br|code|details|i|ins|p|pre|s|sub|summary|sup|tg-[a-z-]+|u)(?=[\s/>])[^<>]*>|\]\([^)]*\)|\[\[[a-z][^\]]*\]\]/giu;
-/** The same, cut off by the end of a quotation. */
-const CUT_OFF_PATTERN = /(?:<[^<>]*|\]\([^)]*|\[\[[^\]]*)$/u;
+const UNSEEN_PATTERN = new RegExp(`</?(?:${MARKUP_TAGS.join("|")})(?=[\\s/>])[^<>]*>|\\]\\([^)]*\\)|\\[\\[[a-z][^\\]]*\\]\\]`, "giu");
+/** The same, cut off by the end of a quotation; a tag's own name may be cut too. */
+const CUT_OFF_PATTERN = new RegExp(`(?:</?(?:${MARKUP_TAGS.join("|")})(?:\\s+[a-z][a-z-]*(?:=[^<>]*)?)?|\\]\\([^)]*|\\[\\[[^\\]]*)$`, "iu");
+const CUT_OFF_NAME_PATTERN = /<\/?([a-z-]*)$/iu;
 const NOT_READ_ALOUD_PATTERN = /[^\p{L}\p{N}]+/gu;
 const SHOWN_BEGINNING_MAX_CHARACTERS = 120;
 const NAMED_MATCHES_MAX = 5;
@@ -27,12 +32,19 @@ function letters(text: string): string {
   return text.normalize("NFC").replace(UNSEEN_PATTERN, "").replace(NOT_READ_ALOUD_PATTERN, "").toLowerCase().replaceAll("ё", "е");
 }
 
+/** The quotation without a piece of markup its end has cut; words after «<» stay: «x<z» is not «x<y». */
+function withoutCutOff(beginning: string): string {
+  const name = CUT_OFF_NAME_PATTERN.exec(beginning);
+  if (name !== null && MARKUP_TAGS.some((tag) => tag.startsWith(name[1]!.toLowerCase()))) return beginning.slice(0, name.index);
+  return beginning.replace(CUT_OFF_PATTERN, "");
+}
+
 export function beginsWith(text: string, beginning: string): boolean {
   const said = letters(text);
   const quoted = letters(beginning);
   // A lone «👍» has nothing to compare but itself.
   if (quoted === "") return said === "" && text.trim().startsWith(beginning.trim());
-  const whole = letters(beginning.replace(CUT_OFF_PATTERN, ""));
+  const whole = letters(withoutCutOff(beginning));
   return said.startsWith(quoted) || (whole !== "" && said.startsWith(whole));
 }
 

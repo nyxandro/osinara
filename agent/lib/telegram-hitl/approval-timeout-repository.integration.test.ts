@@ -141,6 +141,8 @@ describeWithDatabase("approval timeout repository", () => {
   it("carries revalidated Telegram auth into the claim", async () => {
     const current = await fixture();
     await ageApproval(TELEGRAM_HITL_APPROVAL_TIMEOUT_MS + 1_000);
+    // A button of a topic nobody pressed (#644): the turn goes on in that topic.
+    await database().query("UPDATE conversation_sessions SET telegram_forum_topic_id = 700 WHERE id = $1", [current.sessionId]);
 
     const [claim] = await approvalTimeoutRepository.claimExpired(
       NOW,
@@ -158,6 +160,7 @@ describeWithDatabase("approval timeout repository", () => {
       // The continuation turn opens the session's sandbox (to sync its skills) by this id.
       sandboxSessionId: thread.thread_id,
       telegramActorId: OWNER_TELEGRAM_ID,
+      telegramForumTopicId: "700",
     });
   });
 

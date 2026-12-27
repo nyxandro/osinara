@@ -34,6 +34,11 @@ describe("beginsWith", () => {
     ["Каток в 12:00", "в 12:00", false],
     ["Тип Map<string, number> хранит пары", "Тип Map<string", true],
     ["Если x<y, берём первый; если x>y, второй", "Если x<y, берём первый", true],
+    // Words after «<» prove as much as any other: only markup cut by the end of the quotation is left out.
+    ["Если x<y, берём первый", "Если x<z, берём второй", false],
+    ["Тип Map<string, number> хранит", "Тип Map<strange", false],
+    ["Маршрут <u>на завтра</u>", "Маршрут <u", true],
+    ["Встреча <tg-time unix=\"1\">в 7</tg-time> утра", "Встреча <tg-time unix=\"1", true],
     ["[Отчёт за год](https://example.com/2026/report) готов", "[Отчёт за год](https://example.com/20", true],
     ["<details><summary>Маршрут</summary>Выезд в 7</details>", "Маршрут", true],
     ["Мои́ кофейни", "мои кофейни", true],

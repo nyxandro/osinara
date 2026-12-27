@@ -12,6 +12,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { agentScheduleRepository } from "../agent-schedules/agent-schedule-repository.js";
 import { AppError } from "../app-error.js";
+import { type DueScheduleCheck, scheduleCheckRepository } from "../schedule-checks/schedule-check-repository.js";
 import { loadLiveConversationSession } from "../conversation-wakeups/conversation-live-session.js";
 import { longTaskCardsRepository } from "../conversation-wakeups/long-task-cards.js";
 import { closeDatabase, database } from "../database.js";
@@ -178,6 +179,8 @@ const placeOf = async (id: string) => (await database().query<{ conversation_ses
     expect(await service.delete(anna, topic.id, "Сводки")).toEqual({ title: "Сводки" });
     // Telegram manages topics only with the switch on: it goes on for the call and off again.
     expect(telegram.switchTopics.mock.calls).toEqual([[true], [false]]);
+    // It has no topic to return to, so its run in the common chat keeps nobody from turning topics on.
+    await lease(digest);
     await service.turnOn(anna);
     expect(await placeOf(digest)).toMatchObject({ thread: null });
     await expect(service.delete(anna, topic.id, "Сводки")).rejects.toMatchObject({ code: "AGENT_CHAT_TOPIC_NOT_FOUND" });
@@ -238,6 +241,18 @@ const placeOf = async (id: string) => (await database().query<{ conversation_ses
     await agentScheduleRepository.update(await auth("common"), wakeup.id, { enabled: false, operationKey: "pause-1" });
     await agentScheduleRepository.update(await auth("topic"), wakeup.id, { enabled: true, operationKey: "resume-1" });
     expect(await placeOf(wakeup.id)).toMatchObject({ conversation_session_id: places.topic.sessionId, forum: topic.messageThreadId, thread: topic.messageThreadId });
+  });
+
+  it("runs the script of a scenario in the common chat's sandbox, or in the topic's when there is no other", async () => {
+    const anna = await person("101");
+    const check = { conversationSessionId: null, executionContext: "isolated", forumTopicId: "700", groupId: null, messageThreadId: "700", scope: "personal", telegramChatId: "101" } as unknown as DueScheduleCheck;
+    const sandbox = async () => (await scheduleCheckRepository.chatSandbox(check))?.applicationSessionId ?? null;
+
+    expect(await sandbox()).toBeNull();
+    const inTopic = await conversation(anna, "700");
+    expect(await sandbox()).toBe(inTopic.sessionId);
+    const common = await conversation(anna, "");
+    expect(await sandbox()).toBe(common.sessionId);
   });
 
   it("moves nothing while a scenario of a topic runs", async () => {

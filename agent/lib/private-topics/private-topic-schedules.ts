@@ -77,6 +77,14 @@ export const privateTopicSchedules = {
   /** Tasks of one topic, or of all of them, write to the common chat. `forget` is for a topic that is gone for good. */
   async leaveTopics(client: PoolClient, telegramChatId: string, options: { readonly forget: boolean; readonly messageThreadId: string | null }): Promise<void> {
     const params = [telegramChatId, options.messageThreadId];
+    if (options.forget) {
+      // Also of a scenario that writes to the common chat now: it would seem to have a topic to return to.
+      await client.query(
+        `UPDATE agent_schedules schedule SET home_topic_id = NULL FROM private_chat_topics topic
+          WHERE ${PERSONAL} AND topic.id = schedule.home_topic_id AND topic.message_thread_id = $2::bigint AND schedule.message_thread_id IS NULL`,
+        params,
+      );
+    }
     await client.query(
       `UPDATE agent_schedules schedule SET message_thread_id = NULL, forum_topic_id = NULL, updated_at = now(),
               home_topic_id = CASE WHEN $3::boolean THEN NULL ELSE coalesce(schedule.home_topic_id, (
