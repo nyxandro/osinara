@@ -334,9 +334,9 @@ export const guestRepository = {
    * by the checks that already require it. Their records stay sealed in their family. Their live reminders and
    * scenarios are paused first: the dispatchers fail an active one whose author lost membership and report each
    * failure as an incident, which would alert the owner about their own decision; paused ones they leave alone,
-   * and a returning guest resumes them.
+   * and a returning guest resumes them. Returns the guest as the steps after the commit need them.
    */
-  async revokeGuest(input: GuestTarget): Promise<{ readonly revoked: true }> {
+  async revokeGuest(input: GuestTarget): Promise<{ readonly familyId: string; readonly telegramUserId: string; readonly userId: string }> {
     return await inOwnerTransaction(input, async (client) => {
       const guestFamilyId = await lockedGuestFamily(client, input);
       await client.query(
@@ -368,7 +368,8 @@ export const guestRepository = {
           [input.hostFamilyId, input.ownerUserId, input.guestUserId],
         );
       }
-      return { revoked: true };
+      const guest = await client.query<{ telegram_user_id: string }>("SELECT telegram_user_id FROM users WHERE id = $1", [input.guestUserId]);
+      return { familyId: guestFamilyId, telegramUserId: guest.rows[0]!.telegram_user_id, userId: input.guestUserId };
     });
   },
 };

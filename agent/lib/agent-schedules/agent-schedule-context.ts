@@ -26,6 +26,8 @@ export interface AgentScheduleAuthorization {
   telegramUpdateId?: string;
   telegramUserId: string;
   userId: string;
+  /** Set only in a separate scenario run: the run and its schedule. */
+  scheduledRun?: { runId: string; scheduleId: string };
   /** Set only in a wake-up turn: the schedule that woke it, which the turn may still adjust. */
   wakeupScheduleId?: string;
 }
@@ -81,6 +83,9 @@ export function requireAgentScheduleAuthorization(
       ? { telegramUpdateId: attributes.osinaraTelegramUpdateId }
       : {}),
     telegramUserId: attributes.telegramUserId,
+    ...(typeof attributes.scheduledRunId === "string" && typeof attributes.scheduleId === "string"
+      ? { scheduledRun: { runId: attributes.scheduledRunId, scheduleId: attributes.scheduleId } }
+      : {}),
     userId: caller.principalId,
     ...(typeof attributes[CONVERSATION_WAKEUP_SCHEDULE_ATTRIBUTE] === "string"
       ? { wakeupScheduleId: attributes[CONVERSATION_WAKEUP_SCHEDULE_ATTRIBUTE] }

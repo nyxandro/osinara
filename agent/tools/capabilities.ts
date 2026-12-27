@@ -12,9 +12,11 @@
  * - Each independent policy lookup fails closed for its own application capability class.
  * - A guest's private chat (#471) is a member's, less what the owner turned off for that guest.
  * - A background task's turn (#519) gets a delegated child's surface of its chat plus `ask_person`.
+ * - Whatever the surface, its results name moments on the chat's clock.
  */
 import type { DynamicResolveContext } from "../runtime/context.js";
 import type { ToolDefinition } from "../runtime/tool.js";
+import { withLocalMomentTools } from "../lib/chat-clock/local-moment-tools.js";
 import { resolveConversationEnvironment } from "../lib/conversation-environment.js";
 import { isFamilyOwner } from "../lib/family-context.js";
 import { guestPolicyFor } from "../lib/guests/guest-policy.js";
@@ -61,6 +63,10 @@ async function guestScopedSurface(auth: DynamicResolveContext["session"]["auth"]
 }
 
 export async function resolveToolSurface(ctx: DynamicResolveContext) {
+  return withLocalMomentTools(await resolveTurnToolSurface(ctx), ctx.session.auth);
+}
+
+async function resolveTurnToolSurface(ctx: DynamicResolveContext): Promise<ToolMap> {
   // A private question (`/me`, #467) reads what its group's ordinary turn could, and changes only reminders.
   if (isPrivateQuestionSession(ctx)) return privateQuestionToolSurface(await resolveConversationToolSurface(ctx, "privateQuestion"));
   // A background task (#519) holds what a delegated child of its chat holds, plus its own question tool.

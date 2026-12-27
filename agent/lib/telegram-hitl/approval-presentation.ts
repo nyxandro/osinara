@@ -17,6 +17,7 @@ import {
   guestApprovalLabel,
   type GuestApprovalSubject,
 } from "../guests/guest-approval-subject.js";
+import { findMemberApprovalSubject, type MemberApprovalSubject, memberRemovalPrompt } from "../members/member-removal-card.js";
 import { requireMemoryAuthorization } from "../memory-context.js";
 import { profileProjectionPolicyRepository } from "../profile-projection-policy-repository.js";
 import { requireProfileProjectionUpdate } from "../profile-projection-input.js";
@@ -45,6 +46,8 @@ interface ApprovalPresentationDependencies {
   /** Cards of the connectors' tools, drawn after the core's own (#596). */
   connectorCards: ConnectorApprovalCards;
   findApiKey(name: string, ctx: Pick<SessionContext, "session">): Promise<(ApiKeySettings & { name: string }) | null>;
+  /** A member of the owner's own family with what their removal touches, or null for anyone else (#642). */
+  findMember(memberUserId: string, ctx: Pick<SessionContext, "session">): Promise<MemberApprovalSubject | null>;
   /** A guest of the owner's own family, or null for anyone else (#479). */
   findGuest(guestUserId: string, ctx: Pick<SessionContext, "session">): Promise<GuestApprovalSubject | null>;
   findProfileProjectionGroup(groupRef: string, ctx: Pick<SessionContext, "session">): Promise<string | null>;
@@ -160,6 +163,10 @@ function cardPresenter(dependencies: ApprovalPresentationDependencies): Telegram
       const guest = guestApprovalLabel(await dependencies.findGuest(String(input.guestUserId), ctx), input.guestDisplayName);
       return localizeTelegramInputRequest({ ...request, action: { ...request.action, input: { ...input, guestDisplayName: guest } } });
     }
+    if (request.action.toolName === "manage_family_member" && request.action.input.action === "remove") {
+      const input = request.action.input;
+      return { ...localized, prompt: memberRemovalPrompt(await dependencies.findMember(String(input.memberUserId), ctx), input.memberDisplayName) };
+    }
     if (request.action.toolName === "manage_api_keys" && request.action.input.action === "grant") {
       // The approval policy denied any invalid input already; a personal grant has no card.
       const input = request.action.input;
@@ -191,6 +198,10 @@ export const presentTelegramApproval = createTelegramApprovalPresenter({
   async findGuest(guestUserId, ctx) {
     const owner = requirePrivateTelegramOwner(ctx);
     return await findGuestApprovalSubject({ guestUserId, hostFamilyId: owner.familyId });
+  },
+  async findMember(memberUserId, ctx) {
+    const owner = requirePrivateTelegramOwner(ctx);
+    return await findMemberApprovalSubject({ familyId: owner.familyId, memberUserId });
   },
   async findProfileProjectionGroup(groupRef, ctx) {
     requirePrivateTelegramOwner(ctx);

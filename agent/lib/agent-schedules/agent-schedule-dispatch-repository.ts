@@ -2,9 +2,8 @@
  * Durable agent schedule dispatch queue boundary.
  *
  * Exports:
- * - `ClaimedAgentSchedule`: leased, authorization-revalidated proactive agent run.
- * - `agentScheduleDispatchRepository`: claim of scenarios or of monitor ticks, side-effect markers,
- *   run completion, silence and failure.
+ * - `agentScheduleDispatchRepository`: claim of schedules whose own day came, side-effect markers, run completion,
+ *   silence, withdrawal and failure. A run a check starts is leased by `schedule-checks/schedule-check-repository.ts`.
  */
 import type { PoolClient } from "pg";
 
@@ -16,11 +15,16 @@ import { recordOperationalIncident } from "../operational-incidents/owner-alerts
 import {
   AGENT_SCHEDULE_DISPATCH_MAX_SAFE_ATTEMPTS,
 } from "./agent-schedule-config.js";
-import type {
-  AgentScheduleRecurrenceKind,
-  AgentScheduleScope,
-} from "./agent-schedule-record.js";
+import {
+  CLAIMABLE_SCHEDULE_COLUMNS, type ClaimableScheduleRow, claimedAgentSchedule, type ClaimedAgentSchedule, leaseSchedule, RUN_OF_OWN_DAY,
+} from "./claimed-agent-schedule.js";
+import { idleReviewDue } from "../schedule-checks/idle-review.js";
+import { SCHEDULE_CHECK_OWN_DAY_WAIT_MINUTES } from "../schedule-checks/schedule-check-contract.js";
+import { discardStrandedCheckRuns, settleScheduleCheckRun } from "../schedule-checks/schedule-check-store.js";
+import { SILENCE_COLUMNS, type SilenceRow, silenceOf } from "../schedule-checks/schedule-silence-row.js";
+import { SCHEDULE_CHECK_JSON, scheduleWatch, type StoredScheduleCheck } from "../schedule-checks/schedule-watch.js";
 import { passDisconnectedGroupSchedules } from "./agent-schedule-disconnected-group.js";
+import { pauseFormerAuthorClaim, pauseFormerAuthorSchedules } from "./agent-schedule-former-author.js";
 import { passSkippedAgentSchedules } from "./agent-schedule-skip.js";
 import {
   completeDeliveredAgentScheduleRun,
@@ -36,76 +40,16 @@ import {
   failAgentScheduleRunForNotification,
 } from "./agent-schedule-run-failure.js";
 import { completeOfferedAgentScheduleRun } from "./agent-schedule-run-offered.js";
-import { completeSilentAgentScheduleRun } from "./agent-schedule-run-silence.js";
+import { completeSilentAgentScheduleRun, withdrawAgentScheduleRun } from "./agent-schedule-run-silence.js";
 import {
   beginAgentScheduleDispatch,
   markAgentScheduleRunning,
 } from "./agent-schedule-dispatch-state.js";
 
-export interface ClaimedAgentSchedule {
-  completedRuns: number;
-  executionContext: "conversation" | "isolated";
-  maxRuns: number | null;
-  /** The tick of a monitor: its check runs first, and the agent wakes only on what it finds. */
-  monitor: boolean;
-  authorUserId: string;
-  capabilityAllowlist: string[];
-  familyId: string;
-  forumTopicId: string | null;
-  groupId: string | null;
-  historyWindowDays: number | null;
-  id: string;
-  leaseToken: string;
-  messageThreadId: string | null;
-  nextRunAt: string;
-  recurrenceKind: AgentScheduleRecurrenceKind;
-  role: "member" | "owner" | "recovery_owner";
-  runId: string;
-  scenarioPrompt: string;
-  scope: AgentScheduleScope;
-  telegramChatId: string;
-  telegramChatType: "group" | "private" | "supergroup";
-  telegramUserId: string;
-  timezone: string;
-  title: string;
-  userRequest: string;
-}
-
 interface ClaimOptions {
   leaseMilliseconds: number;
   limit: number;
   now: Date;
-}
-
-interface CandidateRow {
-  completed_runs: number;
-  execution_context: "conversation" | "isolated";
-  max_runs: number | null;
-  monitor: boolean;
-  author_user_id: string;
-  family_id: string;
-  forum_topic_id: string | null;
-  group_id: string | null;
-  history_window_days: number | null;
-  id: string;
-  message_thread_id: string | null;
-  next_run_at: Date;
-  recurrence_kind: AgentScheduleRecurrenceKind;
-  role: "member" | "owner" | "recovery_owner";
-  scenario_prompt: string;
-  scope: AgentScheduleScope;
-  telegram_chat_id: string;
-  telegram_chat_type: "group" | "private" | "supergroup";
-  telegram_user_id: string;
-  timezone: string;
-  title: string;
-  tool_allowlist: string[];
-  user_request: string;
-}
-
-interface ClaimedRow extends CandidateRow {
-  lease_token: string;
-  run_id: string;
 }
 
 function requireClaimOptions(options: ClaimOptions): void {
@@ -143,11 +87,42 @@ async function recordFailures(
 }
 
 /**
- * Recovers expired claims, then leases due occurrences of one kind: scenarios and wake-ups, or the
- * ticks of monitors. Monitors run their checks in a cycle of their own, so a slow check never holds
- * a scenario back; the recoveries are the same for both and safe to run from either.
+ * A separate scenario whose check found something and whose start then failed goes on: the find is met again later, as for a
+ * wake-up. A run of the own day ends as any other. Returns false when this claim is not such a run.
  */
-async function claimDueSchedules(options: ClaimOptions, monitors: boolean): Promise<ClaimedAgentSchedule[]> {
+async function releaseCheckRunClaim(
+  client: PoolClient, job: Pick<ClaimedAgentSchedule, "id" | "leaseToken" | "runId">, errorCode: string,
+): Promise<boolean> {
+  const failed = (await client.query<{ check_revision: number | null }>(
+    `UPDATE agent_schedule_runs AS run
+        SET status = 'failed', error_code = $4, completed_at = now(), updated_at = now(), check_position = NULL
+       FROM agent_schedules AS schedule
+      WHERE run.id = $1 AND schedule.id = $2 AND run.schedule_id = schedule.id AND run.lease_token = $3
+        AND schedule.status = 'leased' AND schedule.lease_token = $3 AND run.check_trigger IS NOT NULL AND NOT (${RUN_OF_OWN_DAY})
+      RETURNING run.check_revision`,
+    [job.runId, job.id, job.leaseToken, errorCode],
+  )).rows[0];
+  if (failed === undefined) return false;
+  await client.query(
+    `UPDATE agent_schedules
+        SET status = CASE WHEN pause_requested THEN 'paused'::agent_schedule_status ELSE 'active'::agent_schedule_status END,
+            pause_requested = false, lease_token = NULL, lease_expires_at = NULL, dispatch_started_at = NULL,
+            last_error_code = $2, updated_at = now()
+      WHERE id = $1`,
+    [job.id, errorCode],
+  );
+  await settleScheduleCheckRun(client, { now: new Date(), position: null, revision: failed.check_revision, scheduleId: job.id, succeeded: false });
+  // One incident a day for a start that fails the same way at every find.
+  await recordOperationalIncident({
+    key: `schedule-skip:${job.id}:${errorCode}:${new Date().toISOString().slice(0, 10)}`, code: "AGENT_SCHEDULE_EXECUTION_FAILED",
+    summary: "Не удалось запустить сценарий по найденному событию. Сервер повторит попытку сам.",
+    context: { causeCode: errorCode, runId: job.runId, scheduleId: job.id },
+  }, client);
+  return true;
+}
+
+/** Recovers expired claims, then leases the schedules whose own day came. */
+async function claimDueSchedules(options: ClaimOptions): Promise<ClaimedAgentSchedule[]> {
   requireClaimOptions(options);
   const client = await database().connect();
   try {
@@ -241,7 +216,13 @@ async function claimDueSchedules(options: ClaimOptions, monitors: boolean): Prom
       [options.now, AGENT_SCHEDULE_DISPATCH_MAX_SAFE_ATTEMPTS],
     );
 
-    // Removed memberships or changed trust zones invalidate proactive runs fail-closed.
+    // A run a check had started and a crash cut before it began: the check finds the same again (#638).
+    await discardStrandedCheckRuns(client, options.now);
+
+    // A person the owner took out of the family: their schedules wait paused, and that is no failure (#642).
+    await pauseFormerAuthorSchedules(client, options.now);
+
+    // Changed trust zones invalidate proactive runs fail-closed.
     const invalid = await client.query<{ family_id: string; id: string }>(
       `UPDATE agent_schedules AS schedule
           SET status = 'failed', pause_requested = false, last_error_code = 'AGENT_SCHEDULE_DESTINATION_REVOKED',
@@ -297,58 +278,50 @@ async function claimDueSchedules(options: ClaimOptions, monitors: boolean): Prom
     }
     await recordFailures(client, invalid.rows, "AGENT_SCHEDULE_DESTINATION_REVOKED");
 
-    const candidates = await client.query<CandidateRow>(
-      `SELECT schedule.id, schedule.family_id, schedule.author_user_id,
-              schedule.group_id, schedule.scope, schedule.title, schedule.user_request,
-              schedule.scenario_prompt, schedule.timezone, schedule.recurrence_kind,
-              schedule.next_run_at, schedule.telegram_chat_id, schedule.telegram_chat_type,
-               schedule.message_thread_id::text, schedule.forum_topic_id::text,
-               schedule.history_window_days, schedule.tool_allowlist,
-               membership.role, users.telegram_user_id, schedule.max_runs, schedule.completed_runs,
-               schedule.execution_context, schedule.check_command IS NOT NULL AS monitor
+    const candidates = await client.query<ClaimableScheduleRow & SilenceRow & { watch: StoredScheduleCheck | null }>(
+      `SELECT ${CLAIMABLE_SCHEDULE_COLUMNS}, ${SILENCE_COLUMNS("schedule")}, ${SCHEDULE_CHECK_JSON("schedule")} AS watch
          FROM agent_schedules AS schedule
          JOIN family_memberships AS membership
            ON membership.family_id = schedule.family_id AND membership.user_id = schedule.author_user_id
          JOIN users ON users.id = schedule.author_user_id
+         LEFT JOIN agent_schedule_checks AS watched ON watched.schedule_id = schedule.id
          WHERE schedule.status = 'active' AND schedule.next_run_at <= $1
+           -- The server looks once more before the own day of a schedule it checks for (#638); a look that cannot finish holds
+           -- that day only for some minutes. They count from the look: the day itself may be long past, after a pause or a
+           -- stop of the application, and would then come without one.
+           AND (watched.schedule_id IS NULL OR watched.looked_at >= schedule.next_run_at
+             OR (watched.taken_at >= schedule.next_run_at AND watched.taken_at <= $1::timestamptz - make_interval(mins => $4)))
            AND NOT schedule.pause_requested
            -- A skip that landed after the pass above, or a lease that expired back to active, still holds (#480).
            AND (schedule.skipped_until IS NULL OR schedule.next_run_at >= schedule.skipped_until)
            AND (schedule.max_runs IS NULL OR schedule.completed_runs < schedule.max_runs)
           AND schedule.attempts < $3
-          AND (schedule.check_command IS NOT NULL) = $4
         ORDER BY schedule.next_run_at, schedule.id
         FOR UPDATE OF schedule SKIP LOCKED
         LIMIT $2`,
-      [options.now, options.limit, AGENT_SCHEDULE_DISPATCH_MAX_SAFE_ATTEMPTS, monitors],
+      [options.now, options.limit, AGENT_SCHEDULE_DISPATCH_MAX_SAFE_ATTEMPTS, SCHEDULE_CHECK_OWN_DAY_WAIT_MINUTES],
     );
 
     const claimed: ClaimedAgentSchedule[] = [];
     for (const candidate of candidates.rows) {
-      const updated = await client.query<ClaimedRow>(
-        `UPDATE agent_schedules
-            SET status = 'leased', attempts = attempts + 1, lease_token = gen_random_uuid(),
-                lease_expires_at = $2::timestamptz + ($3::text || ' milliseconds')::interval,
-                dispatch_started_at = NULL, updated_at = $2
-          WHERE id = $1 AND status = 'active'
-          RETURNING lease_token::text`,
-        [candidate.id, options.now, options.leaseMilliseconds],
-      );
-      const leaseToken = updated.rows[0]?.lease_token;
-      if (!leaseToken) continue;
+      const leaseToken = await leaseSchedule(client, candidate.id, { countsAttempt: true, milliseconds: options.leaseMilliseconds, now: options.now });
+      if (leaseToken === null) continue;
+      // An external group's scenario is never asked in the group: its owner hears about it privately (#638).
+      const idleReview = candidate.scope === "group"
+        ? null : idleReviewDue(silenceOf(candidate), { foundByCheck: false, hasCheck: candidate.watch !== null, timezone: candidate.timezone }, options.now);
       // The same scheduled occurrence may be reclaimed only before the hand-off starts.
       const run = await client.query<{ id: string }>(
         `INSERT INTO agent_schedule_runs
-           (schedule_id, family_id, scheduled_for, status, lease_token, updated_at)
-         VALUES ($1, $2, $3, 'claimed', $4, $5)
+           (schedule_id, family_id, scheduled_for, status, lease_token, updated_at, idle_review, person_must_hear)
+         VALUES ($1, $2, $3, 'claimed', $4, $5, $6, $7)
          ON CONFLICT (schedule_id, scheduled_for) DO UPDATE
            SET status = 'claimed', lease_token = EXCLUDED.lease_token,
                dispatch_started_at = NULL, completed_at = NULL, error_code = NULL,
-               updated_at = EXCLUDED.updated_at
+               updated_at = EXCLUDED.updated_at, idle_review = EXCLUDED.idle_review, person_must_hear = EXCLUDED.person_must_hear
          WHERE agent_schedule_runs.status = 'claimed'
            AND agent_schedule_runs.dispatch_started_at IS NULL
          RETURNING id`,
-        [candidate.id, candidate.family_id, candidate.next_run_at, leaseToken, options.now],
+        [candidate.id, candidate.family_id, candidate.next_run_at, leaseToken, options.now, idleReview !== null, idleReview?.mustTellPerson ?? false],
       );
       const runId = run.rows[0]?.id;
       if (!runId) {
@@ -369,33 +342,9 @@ async function claimDueSchedules(options: ClaimOptions, monitors: boolean): Prom
         );
         continue;
       }
-      claimed.push({
-        completedRuns: candidate.completed_runs,
-        executionContext: candidate.execution_context,
-        maxRuns: candidate.max_runs,
-        monitor: candidate.monitor,
-        authorUserId: candidate.author_user_id,
-        capabilityAllowlist: candidate.tool_allowlist,
-        familyId: candidate.family_id,
-        forumTopicId: candidate.forum_topic_id,
-        groupId: candidate.group_id,
-        historyWindowDays: candidate.history_window_days,
-        id: candidate.id,
-        leaseToken,
-        messageThreadId: candidate.message_thread_id,
-        nextRunAt: candidate.next_run_at.toISOString(),
-        recurrenceKind: candidate.recurrence_kind,
-        role: candidate.role,
-        runId,
-        scenarioPrompt: candidate.scenario_prompt,
-        scope: candidate.scope,
-        telegramChatId: candidate.telegram_chat_id,
-        telegramChatType: candidate.telegram_chat_type,
-        telegramUserId: candidate.telegram_user_id,
-        timezone: candidate.timezone,
-        title: candidate.title,
-        userRequest: candidate.user_request,
-      });
+      claimed.push(claimedAgentSchedule(candidate, {
+        found: null, idleReview, leaseToken, ownDay: true, runId, scheduledFor: candidate.next_run_at, watch: scheduleWatch(candidate.watch),
+      }));
     }
 
     await client.query("COMMIT");
@@ -409,9 +358,7 @@ async function claimDueSchedules(options: ClaimOptions, monitors: boolean): Prom
 }
 
 export const agentScheduleDispatchRepository = {
-  /** Due scenarios and plain wake-ups; a monitor's tick is claimed by `claimDueMonitors`. */
-  claimDue: (options: ClaimOptions) => claimDueSchedules(options, false),
-  claimDueMonitors: (options: ClaimOptions) => claimDueSchedules(options, true),
+  claimDue: claimDueSchedules,
 
   markDispatchStarted: beginAgentScheduleDispatch,
   markRunning: markAgentScheduleRunning,
@@ -446,6 +393,10 @@ export const agentScheduleDispatchRepository = {
     const client = await database().connect();
     try {
       await client.query("BEGIN");
+      if (await pauseFormerAuthorClaim(client, job) || await releaseCheckRunClaim(client, job, errorCode)) {
+        await client.query("COMMIT");
+        return;
+      }
       const failed = await client.query<{ family_id: string }>(
         `UPDATE agent_schedules
             SET status = 'failed', pause_requested = false, lease_token = NULL, lease_expires_at = NULL,
@@ -457,12 +408,17 @@ export const agentScheduleDispatchRepository = {
       if (!failed.rows[0]) {
         throw new AppError("AGENT_SCHEDULE_LEASE_STALE", "Ошибка запуска уже неактуальна");
       }
-      await client.query(
+      const run = (await client.query<{ check_revision: number | null; check_trigger: string | null }>(
         `UPDATE agent_schedule_runs
-            SET status = 'failed', error_code = $4, completed_at = now(), updated_at = now()
-          WHERE id = $1 AND schedule_id = $2 AND lease_token = $3`,
+            SET status = 'failed', error_code = $4, completed_at = now(), updated_at = now(), check_position = NULL
+          WHERE id = $1 AND schedule_id = $2 AND lease_token = $3
+          RETURNING check_trigger, check_revision`,
         [job.runId, job.id, job.leaseToken, errorCode],
-      );
+      )).rows[0];
+      // What the last look found on the own day waits for the schedule to be started again.
+      if (run !== undefined && run.check_trigger !== null) {
+        await settleScheduleCheckRun(client, { now: new Date(), position: null, revision: run.check_revision, scheduleId: job.id, succeeded: false });
+      }
       // A terminal run cannot call the run-bound reader, so discard its transient history copy.
       await client.query("DELETE FROM agent_schedule_history_snapshots WHERE run_id = $1", [job.runId]);
       await recordFailures(client, [{ family_id: failed.rows[0].family_id, id: job.id }], errorCode);
@@ -480,4 +436,5 @@ export const agentScheduleDispatchRepository = {
   failRun: failAgentScheduleRun,
   failRunByIdentityForNotification: failAgentScheduleRunByIdentityForNotification,
   failRunForNotification: failAgentScheduleRunForNotification,
+  withdrawRun: withdrawAgentScheduleRun,
 };

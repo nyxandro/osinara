@@ -1,58 +1,86 @@
 /**
- * Installer Telegram validation boundary.
+ * The bot token as a person gives it, checked against Telegram.
  *
  * Exports:
- * - `validateTelegramBot`: validates a Bot API token through getMe and returns trusted identity.
+ * - `extractTelegramToken`: the token out of a pasted BotFather message, or null.
+ * - `validateTelegramBot`: the token and the bot's trusted identity from getMe.
+ * - `createTelegramTokenCheck`: `validate` for the question about the token.
  */
-import type { GetTelegramMe } from "./contracts.ts";
-import { InstallerError } from "./errors.ts";
+import type { GetTelegramMe } from "./contracts.js";
+import { describeError, InstallerError, isInstallerError } from "./errors.js";
 
-const TELEGRAM_BOT_TOKEN_PATTERN = /^(?<id>[1-9][0-9]*):[A-Za-z0-9_-]+$/u;
+/** Bot id and a 35-character secret; the length is not promised by Telegram, so it has some slack. */
+const TOKEN_PATTERN = /(?<!\d)[1-9]\d{5,15}:[A-Za-z0-9_-]{30,64}(?![A-Za-z0-9_-])/gu;
 const TELEGRAM_USERNAME_PATTERN = /^[A-Za-z0-9_]{5,32}$/u;
+const REJECTED_CODE = "OSINARA_INSTALL_TELEGRAM_TOKEN_REJECTED";
+const INVALID_CODE = "OSINARA_INSTALL_TELEGRAM_TOKEN_INVALID";
 
-export async function validateTelegramBot(
-  token: string,
-  getMe: GetTelegramMe,
-): Promise<{ id: number; username: string }> {
-  const normalizedToken = token.trim();
-  const match = TELEGRAM_BOT_TOKEN_PATTERN.exec(normalizedToken);
-  if (!match?.groups?.id) {
+export interface TelegramBot {
+  readonly id: number;
+  /** The token alone, without the text it was pasted with. */
+  readonly token: string;
+  readonly username: string;
+}
+
+/** Null also when the text holds two different tokens: choosing one would be a guess. */
+export function extractTelegramToken(input: string): string | null {
+  const [token, ...others] = new Set(input.match(TOKEN_PATTERN) ?? []);
+  return token === undefined || others.length > 0 ? null : token;
+}
+
+export async function validateTelegramBot(input: string, getMe: GetTelegramMe): Promise<TelegramBot> {
+  const token = extractTelegramToken(input);
+  if (token === null) {
     throw new InstallerError(
-      "OSINARA_INSTALL_TELEGRAM_TOKEN_INVALID",
-      "Токен Telegram-бота имеет некорректный формат. Получите новый токен у BotFather",
+      INVALID_CODE,
+      "Это не похоже на токен бота",
+      { hint: "Откройте @BotFather, отправьте ему /token, выберите бота и скопируйте строку вида 1234567890:AAE… целиком" },
     );
   }
 
-  let response: Awaited<ReturnType<GetTelegramMe>>;
-  try {
-    response = await getMe(normalizedToken);
-  } catch (error) {
-    throw new InstallerError(
-      "OSINARA_INSTALL_TELEGRAM_VALIDATION_FAILED",
-      "Не удалось проверить Telegram-бота через getMe. Проверьте сеть и повторите установку",
-      { cause: error },
-    );
-  }
+  const response = await getMe(token);
   if (!response.ok) {
     throw new InstallerError(
-      "OSINARA_INSTALL_TELEGRAM_VALIDATION_FAILED",
-      "Telegram отклонил токен бота. Получите актуальный токен у BotFather",
+      REJECTED_CODE,
+      "Telegram не принял этот токен: он скопирован не полностью или его уже заменили новым",
+      {
+        cause: new Error(`Telegram getMe: ${response.description ?? "no description"}`),
+        hint: "Откройте @BotFather, отправьте ему /token, выберите бота и скопируйте токен ещё раз",
+      },
     );
   }
 
-  const expectedId = Number(match.groups.id);
   const { id, is_bot: isBot, username } = response.result;
   if (
-    !Number.isSafeInteger(id) ||
-    id !== expectedId ||
-    !isBot ||
-    typeof username !== "string" ||
-    !TELEGRAM_USERNAME_PATTERN.test(username)
+    !Number.isSafeInteger(id)
+    || id !== Number(token.slice(0, token.indexOf(":")))
+    || !isBot
+    || username === undefined
+    || !TELEGRAM_USERNAME_PATTERN.test(username)
   ) {
     throw new InstallerError(
       "OSINARA_INSTALL_TELEGRAM_IDENTITY_INVALID",
-      "Ответ Telegram не содержит ожидаемую подтвержденную identity бота",
+      "Telegram ответил на этот токен данными не того бота",
+      { hint: "Если между сервером и Telegram стоит прокси, отключите его для api.telegram.org и повторите" },
     );
   }
-  return { id, username };
+  return { id, token, username };
+}
+
+/**
+ * Only a wrong token is a wrong answer. When Telegram could not be asked, the answer is accepted and the
+ * same failure comes from `validateTelegramBot` right after the question, where trying again does not
+ * require typing the token once more.
+ */
+export function createTelegramTokenCheck(getMe: GetTelegramMe): (value: string) => Promise<string | null> {
+  return async (value) => {
+    try {
+      await validateTelegramBot(value, getMe);
+      return null;
+    } catch (error) {
+      if (!isInstallerError(error) || (error.code !== REJECTED_CODE && error.code !== INVALID_CODE)) return null;
+      const { explanations, hint } = describeError(error);
+      return [...explanations, hint].join(". ");
+    }
+  };
 }

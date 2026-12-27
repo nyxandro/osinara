@@ -85,7 +85,7 @@ function embeddingService(file: string): EmbeddingService {
   return {
     clientBatchSize: flag("max-client-batch-size"),
     concurrentRequests: flag("max-concurrent-requests"),
-    cpus: setting(/\bcpus: (\d+(?:\.\d+)?)/u, "cpus"),
+    cpus: setting(/\bcpu_quota: (\d+)/u, "cpu_quota") / setting(/\bcpu_period: (\d+)/u, "cpu_period"),
     mathThreads: setting(/OMP_NUM_THREADS: "(\d+)"/u, "OMP_NUM_THREADS"),
     memoryLimitMegabytes: setting(/mem_limit: (\d+)m/u, "mem_limit"),
   };
@@ -210,6 +210,14 @@ describe("Docker Compose runtime wiring", () => {
       expect(service.cpus).toBeGreaterThan(service.mathThreads);
     },
   );
+
+  it("never promises a container more cores than a small server has", () => {
+    // Docker refuses to create a container with `cpus` above the server's own count, so on a two-core
+    // server the installation died after the whole download (#647). A quota has no such check.
+    for (const file of ["compose.yaml", "compose.production.yaml"]) {
+      expect(readFileSync(new URL(file, projectRoot), "utf8")).not.toMatch(/^\s+cpus:/mu);
+    }
+  });
 
   it.each(["compose.yaml", "compose.production.yaml"])(
     "keeps the memory limit in %s above what its thread count needs",

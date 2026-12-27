@@ -28,10 +28,13 @@ const MANAGED_ACTION_LABELS: Readonly<Record<string, Readonly<Record<string, str
     approve: "добавить участника в семью",
     create: "создать приглашение в семейного агента",
   },
+  manage_family_member: {
+    remove: "убрать человека из семьи и закрыть ему доступ к агенту",
+  },
   manage_guest_access: {
     configure: "изменить инструменты и скиллы гостя",
     invite: "создать ссылку-приглашение для гостя. Кто первым её откроет, получит доступ к агенту в личном чате",
-    revoke: "закрыть гостю доступ к агенту. Его записи останутся запечатанными",
+    revoke: "закрыть гостю доступ к агенту. Подключённые им сервисы отключатся, записи останутся запечатанными",
   },
   manage_network_access: {
     request: "открыть агенту доступ к адресу в вашей сети. Доступ получат песочницы семьи, внешние группы — нет",
@@ -145,6 +148,9 @@ function approvalParameterLines(toolName: string, input: Record<string, unknown>
         ...line("Кандидат", "candidateDisplayName"),
         ...line("Telegram user ID", "candidateTelegramUserId"),
       ];
+    case "manage_family_member":
+      // The presenter names the person from their record and lists what the removal touches.
+      return line("Кого", "memberDisplayName");
     case "manage_guest_access": {
       if (input.action === "invite") return [];
       // Only the lists the call gives: a list it leaves out stays as it is (#474).

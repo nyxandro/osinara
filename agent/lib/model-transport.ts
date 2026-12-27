@@ -13,6 +13,8 @@
  * - OpenAI Chat Completions carries explicit provider-native thinking controls when configured.
  * - Turn memory is projected into the turn tail so the instruction prefix stays reusable.
  * - No prompt leaves with half a character in it (`model-prompt-text-repair.ts`).
+ * - Requests to OpenCode carry the conversation header it requires (`opencode-session.ts`).
+ * - Technical records go to the process console unless the caller takes them (the installer's screen).
  */
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
@@ -34,11 +36,14 @@ import { createModelProxyFetch } from "./model-proxy.js";
 import type { SuccessfulModelCall } from "./model-availability-repository.js";
 import { modelRouteKey } from "./model-route.js";
 import { modelSuccessObserver } from "./model-success-observer.js";
+import { isOpenCodeTransport, takeOpenCodeSession } from "./opencode-session.js";
 import { projectTurnTail } from "./prompt/turn-memory-projection.js";
 
 export interface ConfiguredLanguageModelOptions {
   readonly apiKey: string;
   readonly fetch?: FetchFunction;
+  /** Takes call metrics and transient-response records instead of the process console. */
+  readonly log?: (record: Record<string, unknown>) => void;
   readonly maxOutputTokens: number;
   readonly modelId: string;
   /** Validated `MODEL_PROXY_URL` origin; absent means the provider is called directly. */
@@ -72,12 +77,14 @@ function createCredentialGuardedFetch(options: ConfiguredLanguageModelOptions): 
     }
     const response = await (options.fetch ?? proxyFetch ?? globalThis.fetch)(input, init);
     if (isRetryableModelResponse(response)) {
-      console.error(JSON.stringify({
+      const record = {
         code: "AGENT_MODEL_TRANSIENT_RESPONSE",
         modelId: options.modelId,
         statusCode: response.status,
         url: modelRequestUrl(input),
-      }));
+      };
+      if (options.log) options.log(record);
+      else console.error(JSON.stringify(record));
     }
     return response;
   };
@@ -178,15 +185,18 @@ function createTransportDefaultsMiddleware(
   return {
     specificationVersion: "v4",
     async transformParams({ params }) {
+      const session = isOpenCodeTransport(transport) ? takeOpenCodeSession(params.providerOptions) : null;
+      const existingOptions = session === null ? params.providerOptions : session.providerOptions;
       return {
         ...params,
+        ...(session === null ? {} : { headers: { ...params.headers, ...session.headers } }),
         maxOutputTokens: params.maxOutputTokens ?? maxOutputTokens,
         prompt: transport.protocol === "openai-chat-completions"
           ? projectTurnTail(removeUnresolvedOpenAIToolCalls(params.prompt))
           : params.prompt,
         providerOptions: {
-          ...params.providerOptions,
-          ...configuredProviderOptions(params.providerOptions, transport),
+          ...existingOptions,
+          ...configuredProviderOptions(existingOptions, transport),
         },
       };
     },
@@ -253,6 +263,7 @@ function assertCompleteFinishReason(finishReason: LanguageModelV4FinishReason, a
 export function createConfiguredLanguageModel(options: ConfiguredLanguageModelOptions) {
   const { transport } = options;
   const metrics = createModelCallMetrics({
+    log: options.log,
     modelId: options.modelId,
     protocol: transport.protocol,
     provider: transport.protocol === "anthropic-messages" ? "anthropic" : transport.providerName,

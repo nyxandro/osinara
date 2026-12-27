@@ -41,7 +41,8 @@ function harness(overrides: Partial<PrivateQuestionTurnDependencies> = {}) {
       },
       recentExchanges: recent,
     },
-    timeline: async () => "<untrusted_telegram_group_timeline>\n#1 [Павел] сроки сдвигаем\n</untrusted_telegram_group_timeline>",
+    timeline: vi.fn(async () => "<untrusted_telegram_group_timeline>\n#1 [Павел] сроки сдвигаем\n</untrusted_telegram_group_timeline>"),
+    timezoneOf: async () => "Europe/Moscow",
     ...overrides,
   };
   return { changes, dependencies, recent, run: createPrivateQuestionTurns(dependencies), started };
@@ -67,6 +68,10 @@ describe("createPrivateQuestionTurns", () => {
     expect(turn.context.join("\n")).toContain("<untrusted_telegram_group_timeline>");
     expect(turn.context.join("\n")).toContain("<untrusted_previous_private_exchanges>");
     expect(turn.context.join("\n")).toContain("Решили сдвинуть релиз.");
+    // One clock for the hour, the history and the earlier questions.
+    expect(turn.context.join("\n")).toContain("timezone: Europe/Moscow");
+    expect(turn.context.join("\n")).toContain('"askedAt":"2026-11-06T18:50:00+03:00"');
+    expect(dependencies.timeline).toHaveBeenCalledWith("group", null, "Europe/Moscow");
     expect(dependencies.runTurn).toHaveBeenCalledWith("turn_1");
   });
 

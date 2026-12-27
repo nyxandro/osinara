@@ -24,6 +24,8 @@ import type { ToolContext } from "../runtime/tool.js";
 
 import { AppError } from "./app-error.js";
 import { scheduledDeliveryMetadata, type ScheduledDeliveryMetadata } from "./agent-schedules/scheduled-session.js";
+import { conversationWakeupRunRepository } from "./conversation-wakeups/conversation-wakeup-run-repository.js";
+import { conversationWakeupRunId } from "./conversation-wakeups/conversation-wakeup-turn.js";
 import { conversationTimelineRepository } from "./conversation-timeline-repository.js";
 import { database } from "./database.js";
 import { recordProactiveDelivery } from "./proactive-deliveries/proactive-delivery-repository.js";
@@ -75,11 +77,17 @@ export function toolDeliveryTimelineTarget(ctx: ToolContext): ToolDeliveryTimeli
   };
 }
 
-/** One message a tool sent in a scenario run, recorded as the scenario's own (#480). */
+interface ToolDelivery {
+  readonly contentText: string;
+  /** Several when one call sent several messages: they are one record of the history. */
+  readonly telegramMessageIds: readonly [string, ...string[]];
+}
+
+/** What a tool sent in a scenario run, recorded as the scenario's own (#480). */
 async function recordScheduledToolDelivery(
   scheduled: ScheduledDeliveryMetadata,
   target: ToolDeliveryTimelineTarget,
-  input: { contentText: string; telegramMessageId: string },
+  input: ToolDelivery,
 ): Promise<void> {
   const deliveredAt = new Date();
   await recordProactiveDelivery(database(), {
@@ -94,7 +102,7 @@ async function recordScheduledToolDelivery(
     sourceId: scheduled.runId,
     sourceKind: "agent_schedule",
     telegramChatId: scheduled.telegramChatId,
-    telegramMessageId: input.telegramMessageId,
+    telegramMessageId: input.telegramMessageIds[0],
     title: scheduled.title,
   });
   if (target.groupId === null) return;
@@ -105,19 +113,26 @@ async function recordScheduledToolDelivery(
     groupId: target.groupId,
     messageThreadId: scheduled.forumTopicId ?? target.forumTopicId ?? null,
     replyToEntryId: null,
-    telegramMessageIds: [input.telegramMessageId],
+    telegramMessageIds: input.telegramMessageIds,
   });
+}
+
+/** A wake-up that sent a card or a voice message is not a silent one (#638); its history is recorded either way. */
+async function countForWakeup(runId: string, input: { failureCode: string; telegramMessageId: string }): Promise<void> {
+  try {
+    await conversationWakeupRunRepository.markReachedPerson(runId);
+  } catch (error) {
+    console.error(JSON.stringify({ code: input.failureCode, error: error instanceof Error ? error.message : String(error), runId, telegramMessageId: input.telegramMessageId }));
+  }
 }
 
 export async function recordToolDeliveryInTimeline(
   ctx: ToolContext,
   target: ToolDeliveryTimelineTarget,
-  input: {
-    contentText: string;
-    failureCode: string;
-    telegramMessageId: string;
-  },
+  sent: { contentText: string; failureCode: string } &
+    ({ telegramMessageId: string } | { telegramMessageIds: readonly [string, ...string[]] }),
 ): Promise<boolean> {
+  const input = { ...sent, telegramMessageIds: "telegramMessageIds" in sent ? sent.telegramMessageIds : [sent.telegramMessageId] as const };
   let scheduled: ScheduledDeliveryMetadata | null;
   try {
     scheduled = scheduledDeliveryMetadata(ctx);
@@ -129,10 +144,12 @@ export async function recordToolDeliveryInTimeline(
     console.error(JSON.stringify({
       code: input.failureCode,
       error: error instanceof Error ? error.message : String(error),
-      telegramMessageId: input.telegramMessageId,
+      telegramMessageId: input.telegramMessageIds[0],
     }));
     return false;
   }
+  const wakeupRunId = conversationWakeupRunId(ctx.session.auth);
+  if (wakeupRunId !== null) await countForWakeup(wakeupRunId, { failureCode: input.failureCode, telegramMessageId: input.telegramMessageIds[0] });
   if (target.groupId === null && target.conversationId === null) return true;
   try {
     const sessionId = applicationSessionId(ctx);
@@ -145,7 +162,7 @@ export async function recordToolDeliveryInTimeline(
         groupId: target.groupId,
         messageThreadId: target.forumTopicId ?? null,
         replyToEntryId,
-        telegramMessageIds: [input.telegramMessageId],
+        telegramMessageIds: input.telegramMessageIds,
       });
     } else {
       await conversationTimelineRepository.recordAgentResponse({
@@ -155,13 +172,13 @@ export async function recordToolDeliveryInTimeline(
         deliveredAt: new Date(),
         messageThreadId: null,
         replyToEntryId,
-        telegramMessageIds: [input.telegramMessageId],
+        telegramMessageIds: input.telegramMessageIds,
       });
     }
     await registerTelegramMessageRoutes({
       applicationSessionId: sessionId,
       chatId: target.chatId,
-      messageIds: [input.telegramMessageId],
+      messageIds: [...input.telegramMessageIds],
       ...(target.messageThreadId === undefined ? {} : { messageThreadId: target.messageThreadId }),
     });
     return true;
@@ -169,7 +186,7 @@ export async function recordToolDeliveryInTimeline(
     console.error(JSON.stringify({
       code: input.failureCode,
       error: error instanceof Error ? error.message : String(error),
-      telegramMessageId: input.telegramMessageId,
+      telegramMessageId: input.telegramMessageIds[0],
     }));
     return false;
   }

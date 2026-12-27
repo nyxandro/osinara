@@ -26,6 +26,7 @@ import { AGENT_SCHEDULE_CONVERSATION_ADMISSION_MILLISECONDS } from "../agent-sch
 import { AppError } from "../app-error.js";
 import { conversationCanonicalRouteToken } from "../conversation-wakeups/conversation-wakeup-turn.js";
 import { formatCurrentTimeContext } from "../current-time.js";
+import { currentTimeRepository } from "../current-time-repository.js";
 import { escapeUntrustedContextJson } from "../untrusted-context-json.js";
 import { loadBackgroundTaskAccess, type BackgroundTaskAccess } from "./background-task-access.js";
 import { BACKGROUND_TASK_ANSWER_WAIT_MS } from "./background-task-config.js";
@@ -164,6 +165,7 @@ export async function createBackgroundTaskEventTurn(
   input: { readonly event: BackgroundTaskEvent; readonly now: Date; readonly prepared: Extract<PreparedBackgroundTaskEvent, { kind: "ready" }> },
 ): Promise<string> {
   const { event, now, prepared } = input;
+  const timezone = await currentTimeRepository.findUserTimezone(event.task.authorUserId, event.task.familyId);
   const dispatch = { deadlineAt: new Date(now.getTime() + AGENT_SCHEDULE_CONVERSATION_ADMISSION_MILLISECONDS).toISOString(), id: crypto.randomUUID() };
   return await inJournalTransaction(database, async (client: PoolClient) => {
     const sessionId = prepared.conversation.agentSessionId;
@@ -174,7 +176,7 @@ export async function createBackgroundTaskEventTurn(
     const turn = await startTurnWithClient(client, {
       auth: { current: eventAuth(event, prepared, now, dispatch), initiator: await loadInitiatorAuth(client, sessionId) },
       channel: { continuationToken: address.token, kind: TELEGRAM_CHANNEL_KIND },
-      input: { context: [formatCurrentTimeContext(now)], message: backgroundTaskEventMessage(event) },
+      input: { context: [formatCurrentTimeContext(now, timezone)], message: backgroundTaskEventMessage(event) },
       kind: "wakeup",
       parent: null,
       sessionId,

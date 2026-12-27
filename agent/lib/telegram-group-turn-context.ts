@@ -52,6 +52,8 @@ interface PrepareTelegramGroupTurnContextInput {
   replyTargetSnapshot?: TelegramReplyTargetSnapshot | null;
   replyTargetUnavailable: boolean;
   replyToSequenceId: string | null;
+  /** The chat's clock (`chatTimezone`); null while it is unknown. */
+  timezone: string | null;
   /** Required for a group turn and forbidden for a private chat, which is direct by definition. */
   triggeredBy?: TelegramGroupTurnTrigger;
 }
@@ -292,7 +294,7 @@ export function createTelegramGroupTurnContextPreparer(
           });
     const select = (entries: readonly TelegramGroupJournalEntry[], room: number, protectedSequenceId: string | null) =>
       room <= 0 ? { context: null, entries: [] } : selectTelegramGroupJournalContext(
-        entries, room, page.omittedBeforeSequence, protectedSequenceId, TELEGRAM_GROUP_JOURNAL_CONTEXT_MESSAGES - CURRENT_TIMELINE_ENTRY_COUNT,
+        entries, input.timezone, room, page.omittedBeforeSequence, protectedSequenceId, TELEGRAM_GROUP_JOURNAL_CONTEXT_MESSAGES - CURRENT_TIMELINE_ENTRY_COUNT,
       );
     // The message itself must fit; the words of its target join it while there is room.
     let message: EnvelopeInput = { ...input, replyQuotedText: null, replyTargetSnapshot: null };

@@ -216,7 +216,7 @@ describeWithDatabase("guest access", () => {
       guestUserId: identity.userId,
       hostFamilyId: owner.familyId,
       ownerUserId: owner.ownerId,
-    })).resolves.toEqual({ revoked: true });
+    })).resolves.toEqual({ familyId: identity.familyId, telegramUserId: "guest-1", userId: identity.userId });
     await expect(telegramRepository.findIdentity("guest-1")).resolves.toBeNull();
     expect((await loadGuestAccessPolicy(identity.familyId))?.active).toBe(false);
     const paused = await database().query<{ status: string }>(
@@ -230,7 +230,7 @@ describeWithDatabase("guest access", () => {
       guestUserId: identity.userId,
       hostFamilyId: owner.familyId,
       ownerUserId: owner.ownerId,
-    })).resolves.toEqual({ revoked: true });
+    })).resolves.toEqual({ familyId: identity.familyId, telegramUserId: "guest-1", userId: identity.userId });
 
     await expect(familyRepository.claimInvitation(await guestLink(owner, "guest-call-b"), PETR)).resolves.toEqual({
       guest: "returned",
@@ -241,6 +241,19 @@ describeWithDatabase("guest access", () => {
     const policy = await loadGuestAccessPolicy(identity.familyId);
     expect(policy?.active).toBe(true);
     expect([...policy!.disabledTools]).toEqual(["bash"]);
+  });
+
+  it("does not bring a removed guest back by a second link sent before the removal (#642)", async () => {
+    const owner = await createOwner();
+    const first = await guestLink(owner, "guest-call-first");
+    const second = await guestLink(owner, "guest-call-second");
+    await familyRepository.claimInvitation(first, PETR);
+    const identity = (await telegramRepository.findIdentity("guest-1"))!;
+    await guestRepository.revokeGuest({ guestDisplayName: "Пётр", guestUserId: identity.userId, hostFamilyId: owner.familyId, ownerUserId: owner.ownerId });
+
+    await expect(familyRepository.claimInvitation(second, PETR)).resolves.toBe("invalid");
+    await expect(telegramRepository.findIdentity("guest-1")).resolves.toBeNull();
+    await expect(familyRepository.claimInvitation(await guestLink(owner, "guest-call-later"), PETR)).resolves.toMatchObject({ guest: "returned" });
   });
 
   it("gives the guest skills of the owner's library and changes only the lists given", async () => {

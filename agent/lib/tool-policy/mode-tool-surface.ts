@@ -36,8 +36,10 @@ import { conversationWebFetch, conversationWebSearch } from "./conversation-web-
 import { externalGroupBash } from "./external-group-bash.js";
 import importTelegramAttachment from "../tools/import_telegram_attachment.js";
 import inspectWorkspaceImage from "../tools/inspect_workspace_image.js";
+import forwardMessage from "../tools/forward_message.js";
 import listGroupHistory from "../tools/list_group_history.js";
 import manageBehaviorPreference from "../tools/manage_behavior_preference.js";
+import manageOwnMessage from "../tools/manage_own_message.js";
 import { manageMemoryPresentation } from "../tools/manage_memory.js";
 import { manageMemoryThreadPresentation, MEMORY_THREAD_READING_ACTIONS } from "../tools/manage_memory_thread.js";
 import remember, { familyGroupRemember, groupRememberLead } from "../tools/remember.js";
@@ -207,11 +209,15 @@ function buildExternalToolSurface(
     // A GIF, a place, a poll and a contact card need no grant, in a live turn and in a scenario alike:
     // the owner's rule of 09.11.2026 (F3 of #480) makes them available to everyone everywhere.
     if (GIF_REPLIES_AVAILABLE) surface.send_gif = sendGif as unknown as AnyToolDefinition;
+    // Forwarding stays inside the group, where everyone could forward the same message themselves (#652).
+    surface.forward_message = forwardMessage as unknown as AnyToolDefinition;
     surface.send_contact = sendContact as unknown as AnyToolDefinition;
     surface.send_location = sendLocation as unknown as AnyToolDefinition;
     surface.send_poll = sendPoll as unknown as AnyToolDefinition;
     if (!scheduledRun) {
       surface.manage_behavior_preference = manageBehaviorPreference as unknown as AnyToolDefinition;
+      // Whose message may be changed is checked at execution: the person it answered or the family (#641).
+      surface.manage_own_message = manageOwnMessage as unknown as AnyToolDefinition;
       // Reminders need no grant: the caps are enforced per Telegram author and per chat, and a
       // background run has no participant who could own a new one.
       Object.assign(surface, EXTERNAL_GROUP_REMINDER_TOOLS);
@@ -321,6 +327,8 @@ const TRUSTED_SCHEDULED_SURFACES: Readonly<Record<TrustedSurfaceKey, ToolMap>> =
     const {
       background_task: _backgroundTask,
       manage_behavior_preference: _manageBehaviorPreference,
+      // A scenario writes its own message; correcting an earlier one takes a person who asks for it.
+      manage_own_message: _manageOwnMessage,
       manage_skill: _manageSkill,
       owner_settings: ownerSettings,
       remember: _remember,

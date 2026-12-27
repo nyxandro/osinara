@@ -2,11 +2,12 @@
  * Trusted current-time tool.
  *
  * Export:
- * - `get_current_time` tool for a fresh UTC and optional local civil-time snapshot.
+ * - `get_current_time` tool for a fresh snapshot of the clock, local where the timezone is known.
  */
 import { defineTool } from "../../runtime/tool.js";
 import { z } from "zod";
 
+import { SCHEDULE_TIMEZONE_ATTRIBUTE } from "../chat-clock/chat-timezone.js";
 import { resolveCurrentTime } from "../current-time.js";
 import { currentTimeRepository } from "../current-time-repository.js";
 import { requireReminderAuthorization } from "../reminders/reminder-context.js";
@@ -41,6 +42,9 @@ export default defineTool({
       authorization.userId,
       authorization.familyId,
     );
+    // A run by schedule of a person without a saved zone goes by the schedule's, like everything else in its turn.
+    const scheduled = ctx.session.auth.current?.attributes[SCHEDULE_TIMEZONE_ATTRIBUTE];
+    if (timezone === null && typeof scheduled === "string") return resolveCurrentTime(new Date(), scheduled, "schedule");
     return resolveCurrentTime(
       new Date(),
       timezone,

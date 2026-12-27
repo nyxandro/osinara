@@ -17,6 +17,7 @@ import {
   requireInvitationSigningSecret,
 } from "./invitation-code.js";
 import { claimGuestInvitation, type GuestInvitationClaim } from "./guests/guest-enrollment.js";
+import { forgetRemoval, isFormerMember } from "./members/former-members.js";
 import type { TelegramProfile } from "./telegram-repository.js";
 
 /** A family invitation waits for the owner's approval; a guest one admits its first claimant at once (#471). */
@@ -24,8 +25,9 @@ export type InvitationKind = "guest" | "member";
 /**
  * `former_guest`: a family invitation opened by someone who has been a guest. Their private chat belongs to their
  * own guest family, and a member's chat cannot be moved across families, so they cannot join this one (#471).
+ * `former_member`: the same the other way round, a guest link opened by a removed member (#642).
  */
-export type InvitationClaim = "former_guest" | "invalid" | "pending" | GuestInvitationClaim;
+export type InvitationClaim = "former_guest" | "former_member" | "invalid" | "pending" | GuestInvitationClaim;
 
 function formerGuestError(): AppError {
   return new AppError(
@@ -41,6 +43,8 @@ export interface PendingFamilyInvitation {
   invitationId: string;
   telegramUserId: string;
   username: string | null;
+  /** The owner removed this person before: approving gives back their memory, files and history (#642). */
+  wasMember: boolean;
 }
 
 interface ApproveInvitationInput {
@@ -60,7 +64,8 @@ function invitationDeliveryAmbiguousError(): AppError {
 }
 
 export interface FamilyRepository {
-  approveInvitation(input: ApproveInvitationInput): Promise<{ approved: true }>;
+  /** `returned`: the owner had removed this person before; a repeat of the same approval says so again. */
+  approveInvitation(input: ApproveInvitationInput): Promise<{ approved: true; returned: boolean }>;
   claimInvitation(code: string, profile: TelegramProfile): Promise<InvitationClaim>;
   createInvitation(
     familyId: string,
@@ -126,6 +131,10 @@ export const familyRepository: FamilyRepository = {
       }
 
       if (row.kind === "guest") {
+        if (await isFormerMember(profile.telegramUserId, row.family_id, client)) {
+          await client.query("ROLLBACK");
+          return "former_member";
+        }
         const claim = await claimGuestInvitation(client, {
           createdBy: row.created_by,
           guestUserId: candidateId,
@@ -311,9 +320,12 @@ export const familyRepository: FamilyRepository = {
         invitation_id: string;
         telegram_user_id: string;
         telegram_username: string | null;
+        was_member: boolean;
       }>(
         `SELECT i.id AS invitation_id, i.claimed_at, i.expires_at,
-                u.display_name, u.telegram_user_id, u.telegram_username
+                u.display_name, u.telegram_user_id, u.telegram_username,
+                EXISTS (SELECT 1 FROM former_family_members AS former
+                         WHERE former.family_id = i.family_id AND former.user_id = u.id) AS was_member
          FROM invitations i
          JOIN users u ON u.id = i.claimed_by
          WHERE i.family_id = $1 AND i.status = 'pending' AND i.expires_at >= now()
@@ -328,6 +340,7 @@ export const familyRepository: FamilyRepository = {
         invitationId: row.invitation_id,
         telegramUserId: row.telegram_user_id,
         username: row.telegram_username,
+        wasMember: row.was_member,
       }));
     } catch (error) {
       await client.query("ROLLBACK");
@@ -356,7 +369,9 @@ export const familyRepository: FamilyRepository = {
            AND candidate.display_name = $5
            AND (
              (i.status = 'pending' AND i.expires_at >= now()) OR
-             (i.status = 'approved' AND i.decided_by = $2 AND i.decision_operation_key = $6)
+             (i.status = 'approved' AND i.decided_by = $2 AND EXISTS (
+               SELECT 1 FROM family_memberships AS joined WHERE joined.family_id = i.family_id AND joined.user_id = i.claimed_by
+             ))
            )
          FOR UPDATE OF i
          FOR SHARE OF approver`,
@@ -366,7 +381,6 @@ export const familyRepository: FamilyRepository = {
           input.familyId,
           input.candidateTelegramUserId,
           input.candidateDisplayName,
-          input.operationKey,
         ],
       );
       const row = invitation.rows[0];
@@ -377,8 +391,14 @@ export const familyRepository: FamilyRepository = {
         );
       }
       if (row.status === "approved") {
+        // Approved once more after a crash, as a new call: the mark of the removal is gone, but what follows a return may
+        // not have happened. For somebody removed again since, an old invitation answers nothing.
+        const removedBefore = await client.query(
+          "SELECT 1 FROM audit_events WHERE family_id = $1 AND event_type = 'member.removed' AND subject_id = $2 LIMIT 1",
+          [input.familyId, row.candidate_id],
+        );
         await client.query("COMMIT");
-        return { approved: true };
+        return { approved: true, returned: removedBefore.rowCount !== 0 };
       }
       // A candidate who claimed before becoming a guest still cannot leave their guest family's chat.
       const formerGuest = await client.query("SELECT 1 FROM guest_accounts WHERE user_id = $1", [row.candidate_id]);
@@ -398,6 +418,7 @@ export const familyRepository: FamilyRepository = {
           "Кандидат уже состоит в другой семье",
         );
       }
+      const returned = await forgetRemoval(client, { familyId: input.familyId, userId: row.candidate_id });
       await client.query(
         `UPDATE invitations
          SET status = 'approved', decided_at = now(), decided_by = $2,
@@ -421,7 +442,7 @@ export const familyRepository: FamilyRepository = {
       );
 
       await client.query("COMMIT");
-      return { approved: true };
+      return { approved: true, returned };
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;

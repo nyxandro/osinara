@@ -1,14 +1,18 @@
 /**
- * Concrete read-only installer network adapters.
+ * Concrete installer network adapters.
  *
  * Exports:
  * - `createPublicIpv4Sources`: independent bounded HTTPS public IPv4 observers.
- * - `createTelegramGetMe`: bounded Telegram Bot API getMe transport.
+ * - `TelegramTransport` / `defaultTelegramTransport` / `callTelegram`: one bounded Bot API call.
+ * - `TelegramRefusal`: Telegram understood the call and said no, unlike a network trouble.
+ * - `createTelegramGetMe`: the bot behind a token; a refused token is an answer, not an exception.
  */
-import type { GetTelegramMe, PublicIpv4Source, TelegramGetMeResponse } from "./contracts.ts";
-import { InstallerError } from "./errors.ts";
+import type { GetTelegramMe, PublicIpv4Source, TelegramGetMeSuccess } from "./contracts.js";
+import { InstallerError } from "./errors.js";
 
 const NETWORK_TIMEOUT_MILLISECONDS = 10_000;
+const TELEGRAM_API_ORIGIN = "https://api.telegram.org";
+const TOKEN_REFUSED_STATUSES: readonly number[] = [401, 404];
 const PUBLIC_IPV4_ENDPOINTS = [
   { id: "ipify", url: "https://api.ipify.org" },
   { id: "aws-checkip", url: "https://checkip.amazonaws.com" },
@@ -27,7 +31,7 @@ async function requireSuccessfulText(
   if (!response.ok) {
     throw new InstallerError(
       "OSINARA_INSTALL_PUBLIC_IP_SOURCE_FAILED",
-      `Источник ${id} отклонил запрос определения публичного IPv4`,
+      `Сайт ${id}, который показывает адрес сервера, ответил ошибкой ${response.status}`,
     );
   }
   return response.text();
@@ -43,47 +47,109 @@ export function createPublicIpv4Sources(
   }));
 }
 
-function isTelegramGetMeResponse(value: unknown): value is TelegramGetMeResponse {
-  if (typeof value !== "object" || value === null || !("ok" in value)) return false;
-  const response = value as Record<string, unknown>;
-  if (response.ok === false) {
-    return response.description === undefined || typeof response.description === "string";
+export interface TelegramTransport {
+  readonly fetch: typeof globalThis.fetch;
+  readonly timeoutMs: number;
+}
+
+export function defaultTelegramTransport(): TelegramTransport {
+  return { fetch: globalThis.fetch, timeoutMs: NETWORK_TIMEOUT_MILLISECONDS };
+}
+
+export class TelegramRefusal extends Error {
+  public readonly description: string;
+  public readonly retryAfterSeconds: number | undefined;
+  public readonly status: number;
+
+  public constructor(method: string, status: number, description: string, retryAfterSeconds?: number) {
+    super(`Telegram ${method}: HTTP ${status}: ${description}`);
+    this.name = "TelegramRefusal";
+    this.description = description;
+    this.retryAfterSeconds = retryAfterSeconds;
+    this.status = status;
   }
-  if (response.ok !== true || typeof response.result !== "object" || response.result === null) {
-    return false;
+
+  public get rejectsToken(): boolean {
+    return TOKEN_REFUSED_STATUSES.includes(this.status);
   }
-  const result = response.result as Record<string, unknown>;
-  return (
-    typeof result.id === "number" &&
-    typeof result.is_bot === "boolean" &&
-    (result.username === undefined || typeof result.username === "string")
+}
+
+function fields(value: unknown): Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null ? value as Record<string, unknown> : {};
+}
+
+function unreachable(cause: unknown): InstallerError {
+  return new InstallerError(
+    "OSINARA_INSTALL_TELEGRAM_REQUEST_FAILED",
+    "Не удалось связаться с Telegram: он не ответил или ответил непонятно",
+    {
+      cause,
+      hint: "Подождите минуту и попробуйте ещё раз. Если повторяется, проверьте, открывается ли с сервера api.telegram.org: в некоторых странах и у некоторых хостеров он закрыт",
+    },
   );
+}
+
+/** Resolves to `result` of a successful call. Rejects with `TelegramRefusal` or a network `InstallerError`. */
+export async function callTelegram(
+  transport: TelegramTransport,
+  token: string,
+  method: string,
+  body?: FormData | Readonly<Record<string, unknown>>,
+): Promise<unknown> {
+  let status: number;
+  let answer: Readonly<Record<string, unknown>>;
+  try {
+    const response = await transport.fetch(`${TELEGRAM_API_ORIGIN}/bot${token}/${method}`, {
+      ...(body === undefined
+        ? { method: "GET" }
+        : body instanceof FormData
+          ? { body, method: "POST" }
+          : { body: JSON.stringify(body), headers: { "content-type": "application/json" }, method: "POST" }),
+      signal: AbortSignal.timeout(transport.timeoutMs),
+    });
+    status = response.status;
+    const text = await response.text();
+    try {
+      answer = fields(JSON.parse(text));
+    } catch (error) {
+      throw new Error(`Telegram ${method}: HTTP ${status} without a JSON body`, { cause: error });
+    }
+  } catch (error) {
+    throw unreachable(error);
+  }
+  if (answer.ok === true) return answer.result;
+  if (answer.ok !== false) throw unreachable(new Error(`Telegram ${method}: HTTP ${status} with an unknown body`));
+  const { retry_after: retryAfter } = fields(answer.parameters);
+  throw new TelegramRefusal(
+    method,
+    typeof answer.error_code === "number" ? answer.error_code : status,
+    typeof answer.description === "string" ? answer.description : "no description",
+    typeof retryAfter === "number" ? retryAfter : undefined,
+  );
+}
+
+function isTelegramIdentity(value: unknown): value is TelegramGetMeSuccess["result"] {
+  const { id, is_bot: isBot, username } = fields(value);
+  return typeof id === "number"
+    && typeof isBot === "boolean"
+    && (username === undefined || typeof username === "string");
 }
 
 export function createTelegramGetMe(
   fetchImplementation: typeof fetch = fetch,
 ): GetTelegramMe {
+  const transport = { fetch: fetchImplementation, timeoutMs: NETWORK_TIMEOUT_MILLISECONDS };
   return async (token) => {
-    let response: Response;
+    let result: unknown;
     try {
-      response = await fetchImplementation(`https://api.telegram.org/bot${token}/getMe`, {
-        method: "GET",
-        signal: AbortSignal.timeout(NETWORK_TIMEOUT_MILLISECONDS),
-      });
-      if (!response.ok) {
-        throw new Error(`Telegram returned HTTP ${response.status}`);
-      }
-      const decoded: unknown = await response.json();
-      if (!isTelegramGetMeResponse(decoded)) {
-        throw new Error("Telegram returned an invalid getMe payload");
-      }
-      return decoded;
+      result = await callTelegram(transport, token, "getMe");
     } catch (error) {
-      throw new InstallerError(
-        "OSINARA_INSTALL_TELEGRAM_REQUEST_FAILED",
-        "Не удалось получить корректный ответ Telegram getMe. Проверьте сеть и токен",
-        { cause: error },
-      );
+      if (!(error instanceof TelegramRefusal)) throw error;
+      if (error.rejectsToken) return { description: error.description, ok: false };
+      // Any other refusal says nothing about the token: a flood limit or trouble on Telegram's side.
+      throw unreachable(error);
     }
+    if (!isTelegramIdentity(result)) throw unreachable(new Error("Telegram getMe: unexpected result"));
+    return { ok: true, result };
   };
 }

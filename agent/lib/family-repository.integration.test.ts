@@ -99,7 +99,7 @@ describeWithDatabase("familyRepository invitations", () => {
         invitationId: pending[0]!.invitationId,
         operationKey: "approve-call-one",
       }),
-    ).resolves.toEqual({ approved: true });
+    ).resolves.toEqual({ approved: true, returned: false });
     await expect(
       familyRepository.approveInvitation({
         approvedBy: owner.ownerId,
@@ -109,7 +109,7 @@ describeWithDatabase("familyRepository invitations", () => {
         invitationId: pending[0]!.invitationId,
         operationKey: "approve-call-one",
       }),
-    ).resolves.toEqual({ approved: true });
+    ).resolves.toEqual({ approved: true, returned: false });
     await expect(telegramRepository.findIdentity("candidate-1")).resolves.toMatchObject({
       familyId: owner.familyId,
       role: "member",

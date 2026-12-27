@@ -16,7 +16,7 @@
  * - Scheduled final delivery bound to its owner-approved Telegram chat and forum topic.
  * - An open group never hears of the bot's own failure: neither a notice nor a resend button.
  * - Verified group replies anchored to the triggering member message, unless the model marked the
- *   answer as a standalone message.
+ *   answer as a standalone message or names another message of the chat to answer (#652).
  * - Successfully delivered final group output persisted as one logical timeline entry.
  * - A wake-up turn runs as an ordinary turn of its conversation without progress notices or
  *   reactions, closes its schedule run on completion, and spends no conversation turn budget.
@@ -45,6 +45,7 @@ import { sessionRepository } from "../lib/sessions/session-repository.js";
 import { authorizeTelegramHitlCallback } from "../lib/telegram-hitl/callback-authorization.js";
 import { handleTelegramInputRequested } from "../lib/telegram-hitl/input-request.js";
 import { telegramHitlApprovalRepository } from "../lib/telegram-hitl/approval-repository.js";
+import { answerReplyTarget } from "../lib/message-links/answer-messages.js";
 import { telegramTurnReplyParameters } from "../lib/telegram-reply.js";
 import { agentScheduleDispatchRepository } from "../lib/agent-schedules/agent-schedule-dispatch-repository.js";
 import {
@@ -91,6 +92,20 @@ import { noticeFailedTurn } from "../lib/telegram-turn-failure-notice.js";
 async function releaseTurnSources(ctx: Parameters<TelegramTurnEvents["turn.completed"]>[2]): Promise<void> {
   await releaseMemoryTurnSources(ctx);
   await releaseResumedMemoryTurnSources(ctx);
+}
+
+/**
+ * The end of a turn whose person or chat has no access any more, by the owner's own decision (#642): what it was running
+ * for stops with it, and nobody is told of a failure. A person's private session is closed by then already.
+ */
+async function closeWithdrawnTurn(ctx: Parameters<TelegramTurnEvents["turn.completed"]>[2]): Promise<void> {
+  await answerDrafts.close(ctx.session.turn.id);
+  await releaseTurnSources(ctx);
+  const sessionId = applicationSessionId(ctx);
+  await finishConversationWakeupTurn(ctx, { kind: "withdrawn" });
+  if (isScheduledSession(ctx)) await agentScheduleDispatchRepository.withdrawRun(sessionId, ctx.session.id, new Date());
+  await sessionRepository.retireCancelledSession(sessionId);
+  await telegramHitlApprovalRepository.clearForAgentSession(sessionId, ctx.session.id);
 }
 
 export const telegramTurnEvents: TelegramTurnEvents = {
@@ -188,7 +203,13 @@ export const telegramTurnEvents: TelegramTurnEvents = {
     const turnReplyParameters = isScheduledSession(ctx)
       ? undefined
       : telegramTurnReplyParameters(channel.state, ctx);
-    const replyParameters = output.standalone ? undefined : turnReplyParameters;
+    // A message the model chose to answer (#652) is looked up in this very group and topic.
+    const replyTarget = output.replyTo === undefined || isScheduledSession(ctx)
+      ? null
+      : await answerReplyTarget({ attributes: currentAttributes, number: output.replyTo, turnId: ctx.session.turn.id });
+    const replyParameters = replyTarget !== null
+      ? { allow_sending_without_reply: true as const, message_id: Number(replyTarget.telegramMessageId) }
+      : output.standalone ? undefined : turnReplyParameters;
     const plan = telegramAnswerPlan({
       applicationSessionId: sessionId,
       channel,
@@ -197,6 +218,7 @@ export const telegramTurnEvents: TelegramTurnEvents = {
       message,
       replyButtonRows: output.replyButtons?.rows ?? null,
       replyParameters,
+      ...(replyTarget === null ? {} : { replyToEntryId: replyTarget.entryId }),
       scheduled: scheduledDelivery,
     });
     // Buttons the model wrote go out inside the last message of its final answer.
@@ -220,12 +242,17 @@ export const telegramTurnEvents: TelegramTurnEvents = {
     }
   },
   async "turn.failed"(data, channel, ctx) {
+    // Recovery closes with this code a turn whose person or chat lost access while the process was down (#542).
+    if (data.code === "AGENT_TURN_ACCESS_REVOKED") {
+      await closeWithdrawnTurn(ctx);
+      return;
+    }
     // Before the failure notice, so no draft lands after it.
     await answerDrafts.close(ctx.session.turn.id);
     // Terminal failure releases the temporary timeline retention after all tool writes have stopped.
     await releaseTurnSources(ctx);
     // First, so a failing failure notice below cannot leave the wake-up's schedule leased for good.
-    await finishConversationWakeupTurn(ctx, data.code);
+    await finishConversationWakeupTurn(ctx, { code: data.code, kind: "failed" });
     const sessionId = applicationSessionId(ctx);
     const scheduledDelivery = scheduledDeliveryMetadata(ctx);
     let notifyFailure = true;
@@ -267,8 +294,7 @@ export const telegramTurnEvents: TelegramTurnEvents = {
         );
       }
     }
-    // A turn closed because its person or chat lost access (#542) is expected: no failure notice to the owner.
-    if (notifyFailure && data.code !== "AGENT_TURN_ACCESS_REVOKED") {
+    if (notifyFailure) {
       const updateId = ctx.session.auth.current?.attributes.osinaraTelegramUpdateId;
       await recordTelegramFailure({ sessionId: ctx.session.id, turnId: ctx.session.turn.id,
         ...(typeof updateId === "string" ? { updateId } : {}), code: data.code, message: data.message, chatId: channel.telegram.chatId });
@@ -281,15 +307,7 @@ export const telegramTurnEvents: TelegramTurnEvents = {
     }
   },
   async "turn.cancelled"(_data, _channel, ctx) {
-    await answerDrafts.close(ctx.session.turn.id);
-    await releaseTurnSources(ctx);
-    await finishConversationWakeupTurn(ctx, "AGENT_CONVERSATION_WAKEUP_CANCELLED");
-    // A cancelled turn is not a failure and its session keeps serving the replacement turn, so
-    // only its own approval rows are released here.
-    await telegramHitlApprovalRepository.clearForAgentSession(
-      applicationSessionId(ctx),
-      ctx.session.id,
-    );
+    await closeWithdrawnTurn(ctx);
   },
   async "turn.started"(data, channel, ctx) {
     // "Typing" shows at once: preparing the turn reads memory and may take seconds.
@@ -313,7 +331,7 @@ export const telegramTurnEvents: TelegramTurnEvents = {
       );
     }
     // A parked wake-up has already asked its question; the run is done either way.
-    await finishConversationWakeupTurn(ctx, null);
+    await finishConversationWakeupTurn(ctx, { askedPerson: awaitingApproval, kind: "ended" });
     await sessionRepository.recordTurnCompleted(sessionId, ctx.session.id, awaitingApproval, !isConversationWakeupTurn(ctx));
     if (!awaitingApproval) {
       await telegramHitlApprovalRepository.clearForAgentSession(sessionId, ctx.session.id);

@@ -3,6 +3,7 @@
  *
  * Exports:
  * - `ConversationWakeupClaim`: a leased queue item, possibly one whose turn already started.
+ * - `enqueueConversationWakeup`, `chatHasUpdates`: hand an occurrence to its chat; whether that chat is busy with a person.
  * - `conversationWakeupRepository`: enqueue, claim, lease renewal, preparation, dispatch, and the
  *   terminal transitions of the queue item.
  *
@@ -79,6 +80,11 @@ function laneHasUpdates(queueId: string): string {
        AND item.status IN ('pending', 'processing'))`;
 }
 
+/** Whether a person's message waits or is being answered in this chat; the caller's transaction holds nothing. */
+export async function chatHasUpdates(client: PoolClient, queueId: string): Promise<boolean> {
+  return (await client.query<{ busy: boolean }>(`SELECT ${laneHasUpdates("$1::uuid")} AS busy`, [queueId])).rows[0]!.busy;
+}
+
 function mapClaim(row: ClaimRow): ConversationWakeupClaim {
   const dispatched = row.dispatch_id !== null && row.agent_session_id !== null && row.admission_deadline_at !== null;
   return {
@@ -119,7 +125,7 @@ async function requireOwned(
 
 /**
  * Hands a claimed conversation occurrence to its chat queue inside the caller's transaction, so a
- * monitor records why it woke the agent in the same commit. A schedule whose conversation is gone
+ * check records what it found in the same commit. A schedule whose conversation is gone
  * is parked instead.
  */
 export async function enqueueConversationWakeup(
@@ -193,8 +199,7 @@ export const conversationWakeupRepository = {
       if (found.status === "pending") {
         // The first read may predate an update claimed a moment ago. With the queue row locked, this
         // fresh read sees every update claim that committed before the lock.
-        const busy = await client.query<{ busy: boolean }>(`SELECT ${laneHasUpdates("$1::uuid")} AS busy`, [found.queue_id]);
-        if (busy.rows[0]?.busy) return null;
+        if (await chatHasUpdates(client, found.queue_id)) return null;
       }
       const claimed = await client.query<ClaimRow>(
         `UPDATE telegram_ingress_wakeups wakeup

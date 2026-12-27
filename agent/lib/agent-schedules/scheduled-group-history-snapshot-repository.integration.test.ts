@@ -150,6 +150,8 @@ describeWithDatabase("scheduled group history snapshot repository", () => {
     });
     expect(chunk).toMatchObject({ done: true, entryCount: 1, nextCursor: null });
     expect(chunk.timeline).toContain("Сообщение до snapshot");
+    // On the schedule's clock: PostgreSQL writes these moments itself, in UTC.
+    expect(chunk.timeline).toContain('"sentAt":"2026-08-16T11:00:00+03:00"');
     expect(chunk.timeline).not.toContain("Поздняя запись");
 
     await agentScheduleDispatchRepository.failClaim(

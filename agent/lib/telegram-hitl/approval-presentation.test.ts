@@ -20,7 +20,7 @@ const SKILL_DEPENDENCIES = {
   connectorCards: new Map(),
   findApiKey: vi.fn(),
   findExternalSchedule: vi.fn(),
-  findGuest: vi.fn(),
+  findGuest: vi.fn(), findMember: vi.fn(),
 };
 
 const findGroupTitle = vi.fn().mockResolvedValue("Тестовая группа");

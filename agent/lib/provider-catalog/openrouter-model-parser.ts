@@ -2,166 +2,164 @@
  * OpenRouter model catalog parser.
  *
  * Exports:
- * - `parseOpenRouterModels`: validates, filters, and normalizes OpenRouter model metadata.
+ * - `parseOpenRouterModels`: reads each entry on its own and marks the models worth showing first.
  *
  * Key constructs:
- * - Strict schemas for capabilities, token limits, and reasoning metadata.
- * - Tool/text capability filter required by the provider installer.
+ * - Suitability (text, tools, chat completions, a known output limit) is decided before the limits are
+ *   read, so an odd embedding model is not reported as a broken entry.
+ * - Recommendations come from the weekly popularity order and the entry's own properties; no model is
+ *   named here, so the list stays current without a release.
  */
 import { z } from "zod";
 
 import { MODEL_PROVIDER_MAX_OUTPUT_TOKENS } from "../model-provider-limits.js";
-import { providerCatalogError } from "./provider-catalog-errors.js";
+import { catalogTextSchema, entryLabel, textListSchema, tokenLimitSchema } from "./catalog-entries.js";
 import type {
+  CatalogEntryResult,
+  ModelPrice,
   ProviderCatalogModel,
-  ReasoningEffort,
   ReasoningSelection,
 } from "./provider-catalog-types.js";
+import { effortSelection, effortSelections, REASONING_EFFORTS } from "./reasoning-options.js";
 
-const reasoningOptionSchema = z.enum([
-  "max",
-  "xhigh",
-  "high",
-  "medium",
-  "low",
-  "minimal",
-  "none",
-]);
-const positiveIntegerSchema = z.number().int().positive();
-const supportedParametersSchema = z.array(z.string().trim().min(1));
+const CHAT_COMPLETIONS_ENDPOINT = "/api/v1/chat/completions";
+const RECOMMENDED_MODELS = 8;
+/** Long conversations with files are the assistant's normal day. */
+const RECOMMENDED_CONTEXT_TOKENS = 128_000;
+const TOKENS_IN_PRICE_UNIT = 1_000_000;
+/** Request parameters that turn reasoning controls on; `include_reasoning` only shows the text. */
+const REASONING_PARAMETERS = ["reasoning", "reasoning_effort"];
 
-const openRouterModelSchema = z.object({
+const capabilitiesSchema = z.object({
   architecture: z.object({
-    input_modalities: z.array(z.string().trim().min(1)),
-    output_modalities: z.array(z.string().trim().min(1)),
-  }).passthrough(),
-  context_length: positiveIntegerSchema,
-  id: z.string().trim().min(1),
-  name: z.string().trim().min(1),
-  reasoning: z.object({
-    default_effort: reasoningOptionSchema.nullable().optional(),
-    default_enabled: z.boolean().optional(),
-    mandatory: z.boolean(),
-    supported_efforts: z.array(reasoningOptionSchema).nullable().optional(),
-    supports_max_tokens: z.boolean().optional(),
-  }).strict().optional(),
-  supported_parameters: supportedParametersSchema,
+    input_modalities: textListSchema,
+    output_modalities: textListSchema,
+  }),
+  // Entries served only by the Batch API carry other endpoints; older answers had no such field.
+  endpoints: textListSchema.optional().catch(undefined),
+  supported_parameters: textListSchema,
+  top_provider: z.object({ max_completion_tokens: z.unknown().optional() }),
+});
+const identitySchema = z.object({
+  context_length: tokenLimitSchema,
+  id: catalogTextSchema,
+  name: catalogTextSchema,
   top_provider: z.object({
-    is_moderated: z.boolean(),
-    max_completion_tokens: positiveIntegerSchema.nullable().optional(),
-  }).passthrough(),
-}).passthrough();
+    context_length: tokenLimitSchema.nullish(),
+    max_completion_tokens: tokenLimitSchema,
+  }),
+});
+const extrasSchema = z.object({
+  expiration_date: z.unknown().optional(),
+  pricing: z.object({ completion: z.string(), prompt: z.string() }).optional().catch(undefined),
+  reasoning: z.unknown().optional(),
+});
+const reasoningSchema = z.object({
+  default_effort: z.unknown().optional(),
+  default_enabled: z.unknown().optional(),
+  mandatory: z.boolean(),
+  // Null means "every effort"; an absent field tells nothing, so no choice is offered.
+  supported_efforts: z.array(z.unknown()).nullable(),
+});
 
-const openRouterCatalogSchema = z.object({
-  data: z.array(openRouterModelSchema),
-}).passthrough();
+type Reasoning = Pick<ProviderCatalogModel, "defaultReasoningOption" | "reasoningOptions">;
 
-type OpenRouterModel = z.infer<typeof openRouterModelSchema>;
-type OpenRouterReasoningEffort = z.infer<typeof reasoningOptionSchema>;
+const NO_REASONING_CONTROL: Reasoning = { defaultReasoningOption: null, reasoningOptions: [] };
 
-/** OpenRouter currently exposes three request parameter names for reasoning controls. */
-const REASONING_PARAMETERS = new Set([
-  "reasoning",
-  "reasoning_effort",
-]);
+function readReasoning(value: unknown, parameters: readonly string[]): Reasoning {
+  if (!parameters.some((parameter) => REASONING_PARAMETERS.includes(parameter))) return NO_REASONING_CONTROL;
+  const parsed = reasoningSchema.safeParse(value);
+  if (!parsed.success) return NO_REASONING_CONTROL;
 
-const ALL_REASONING_EFFORTS: ReasoningEffort[] = [
-  "max",
-  "xhigh",
-  "high",
-  "medium",
-  "low",
-  "minimal",
-];
-
-/** Only actual request support permits exposing reasoning choices to installer clients. */
-function supportsReasoningParameter(parameters: string[]): boolean {
-  return parameters.some((parameter) => REASONING_PARAMETERS.has(parameter));
-}
-
-/** Removes duplicate efforts while preserving OpenRouter's documented descending order. */
-function uniqueReasoningOptions(options: ReasoningSelection[]): ReasoningSelection[] {
-  const seen = new Set<string>();
-  return options.filter((option) => {
-    const key = JSON.stringify(option);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
-
-/** Converts an OpenRouter effort literal into the installer-ready discriminated union. */
-function reasoningSelection(effort: OpenRouterReasoningEffort): ReasoningSelection {
-  return effort === "none" ? { type: "none" } : { effort, type: "effort" };
-}
-
-/** Builds options solely from reasoning metadata and supported request parameters. */
-function normalizeReasoning(model: OpenRouterModel): Pick<
-  ProviderCatalogModel,
-  "defaultReasoningOption" | "reasoningOptions"
-> | null {
-  const reasoning = model.reasoning;
-  if (!reasoning || !supportsReasoningParameter(model.supported_parameters)) {
-    return { defaultReasoningOption: null, reasoningOptions: [] };
-  }
-
-  // Explicit null means no provider allowlist; an absent field provides no safe effort metadata.
-  if (reasoning.supported_efforts === undefined) {
-    return { defaultReasoningOption: null, reasoningOptions: [] };
-  }
-  const supportedEfforts = reasoning.supported_efforts ?? ALL_REASONING_EFFORTS;
-
-  const allowedEfforts = reasoning.mandatory
-    ? supportedEfforts.filter((effort) => effort !== "none")
-    : [...new Set<OpenRouterReasoningEffort>(["none", ...supportedEfforts])];
-  const defaultEffort = reasoning.default_effort
-    ?? (reasoning.default_enabled === false && !reasoning.mandatory ? "none" : null);
-
-  // Contradictory defaults make the provider response unsafe to expose as a selection contract.
-  if (defaultEffort !== null && !allowedEfforts.includes(defaultEffort)) {
-    return null;
-  }
-
+  const { default_effort, default_enabled, mandatory, supported_efforts } = parsed.data;
+  const none: ReasoningSelection = { type: "none" };
+  const supported = effortSelections(supported_efforts ?? REASONING_EFFORTS);
   return {
-    defaultReasoningOption: defaultEffort === null ? null : reasoningSelection(defaultEffort),
-    reasoningOptions: uniqueReasoningOptions(allowedEfforts.map(reasoningSelection)),
+    defaultReasoningOption: effortSelection(default_effort)
+      ?? (default_enabled === false && !mandatory ? none : null),
+    reasoningOptions: mandatory ? supported.filter(({ type }) => type !== "none") : [none, ...supported],
   };
 }
 
-/** Rejects malformed entries globally, then filters only well-formed but unsuitable models. */
-export function parseOpenRouterModels(body: unknown): ProviderCatalogModel[] {
-  const result = openRouterCatalogSchema.safeParse(body);
-  if (!result.success) {
-    throw providerCatalogError("response-invalid", "openrouter");
-  }
+/** Prices are dollars per token as text; routers that pick a model themselves publish `-1`. */
+function readPrice(pricing: { completion: string; prompt: string } | undefined): ModelPrice | undefined {
+  if (pricing === undefined || pricing.prompt.trim() === "" || pricing.completion.trim() === "") return undefined;
+  const input = Number(pricing.prompt) * TOKENS_IN_PRICE_UNIT;
+  const output = Number(pricing.completion) * TOKENS_IN_PRICE_UNIT;
+  return Number.isFinite(input) && Number.isFinite(output) && input >= 0 && output >= 0
+    ? { input, output }
+    : undefined;
+}
 
-  const normalizedModels: ProviderCatalogModel[] = [];
-  for (const model of result.data.data) {
-    const hasTextInput = model.architecture.input_modalities.includes("text");
-    const supportsTools = model.supported_parameters.includes("tools");
-    const maxOutputTokens = model.top_provider.max_completion_tokens;
-    if (!hasTextInput || !supportsTools || maxOutputTokens === null
-      || maxOutputTokens === undefined) {
-      continue;
-    }
+function readExpiry(value: unknown): string | undefined {
+  return typeof value === "string" ? /^\d{4}-\d{2}-\d{2}/u.exec(value)?.[0] : undefined;
+}
 
-    const reasoning = normalizeReasoning(model);
-    if (!reasoning) {
-      throw providerCatalogError("response-invalid", "openrouter");
-    }
+interface ParsedEntry {
+  readonly result: CatalogEntryResult;
+  readonly worthRecommending: boolean;
+}
 
-    normalizedModels.push({
-      contextWindowTokens: model.context_length,
-      defaultReasoningOption: reasoning.defaultReasoningOption,
-      displayName: model.name,
-      id: model.id,
-      maxOutputTokens: Math.min(maxOutputTokens, MODEL_PROVIDER_MAX_OUTPUT_TOKENS),
-      protocol: "openai-chat-completions",
-      reasoningOptions: reasoning.reasoningOptions,
-      supportsImageInput: model.architecture.input_modalities.includes("image"),
-      supportsTools: true,
-    });
-  }
+function parseEntry(entry: unknown, index: number): ParsedEntry {
+  const skipped = (kind: "unreadable" | "unsuitable"): ParsedEntry => ({
+    result: { id: entryLabel(entry, index), kind },
+    worthRecommending: false,
+  });
+  const capabilities = capabilitiesSchema.safeParse(entry);
+  if (!capabilities.success) return skipped("unreadable");
+  const { architecture, endpoints, supported_parameters: parameters, top_provider } = capabilities.data;
+  const suitable = architecture.input_modalities.includes("text")
+    && architecture.output_modalities.includes("text")
+    && parameters.includes("tools")
+    && (endpoints === undefined || endpoints.includes(CHAT_COMPLETIONS_ENDPOINT))
+    // Without a published output limit there is nothing truthful to put into the configuration.
+    && top_provider.max_completion_tokens !== null && top_provider.max_completion_tokens !== undefined;
+  if (!suitable) return skipped("unsuitable");
 
-  return normalizedModels;
+  const identity = identitySchema.safeParse(entry);
+  const extras = extrasSchema.safeParse(entry);
+  if (!identity.success || !extras.success) return skipped("unreadable");
+  const { context_length: context, id, name, top_provider: limits } = identity.data;
+  const price = readPrice(extras.data.pricing);
+  const expiresOn = readExpiry(extras.data.expiration_date);
+  const contextWindowTokens = Math.min(context, limits.context_length ?? context);
+  const supportsImageInput = architecture.input_modalities.includes("image");
+  return {
+    result: {
+      kind: "model",
+      model: {
+        contextWindowTokens,
+        ...readReasoning(extras.data.reasoning, parameters),
+        displayName: name,
+        ...(expiresOn === undefined ? {} : { expiresOn }),
+        id,
+        maxOutputTokens: Math.min(limits.max_completion_tokens, MODEL_PROVIDER_MAX_OUTPUT_TOKENS),
+        ...(price === undefined ? {} : { priceUsdPerMillionTokens: price }),
+        protocol: "openai-chat-completions",
+        ...(id.endsWith(":free") ? { restriction: "free-daily-limit" as const } : {}),
+        supportsImageInput,
+        supportsTools: true,
+      },
+    },
+    worthRecommending: supportsImageInput
+      && architecture.output_modalities.length === 1
+      && contextWindowTokens >= RECOMMENDED_CONTEXT_TOKENS
+      && (extras.data.expiration_date ?? null) === null
+      // Variants (`:free`, `:tee`), moving aliases (`~`) and OpenRouter's own routers are for those who
+      // look for them.
+      && !id.includes(":") && !id.startsWith("~") && !id.startsWith("openrouter/"),
+  };
+}
+
+export function parseOpenRouterModels(entries: readonly unknown[]): CatalogEntryResult[] {
+  const recommendedAuthors = new Set<string>();
+  return entries.map((entry, index) => {
+    const { result, worthRecommending } = parseEntry(entry, index);
+    if (result.kind !== "model" || !worthRecommending) return result;
+    // One model per author: the weekly top is otherwise several versions of the same one.
+    const author = result.model.id.split("/")[0]!;
+    if (recommendedAuthors.size >= RECOMMENDED_MODELS || recommendedAuthors.has(author)) return result;
+    recommendedAuthors.add(author);
+    return { kind: "model", model: { ...result.model, isRecommended: true } };
+  });
 }

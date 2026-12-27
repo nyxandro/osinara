@@ -94,6 +94,7 @@ type Mocked<T> = { [K in keyof T]: T[K] extends (...args: infer A) => infer R ? 
 let dependencies: Omit<TurnInterjectionCollectorDependencies, "repository"> & {
   authorizeVoice: ReturnType<typeof vi.fn>;
   repository: Mocked<TurnInterjectionCollectorDependencies["repository"]>;
+  timezone: ReturnType<typeof vi.fn>;
   transcribeVoice: ReturnType<typeof vi.fn>;
 };
 let candidates: TurnInterjectionCandidate[];
@@ -127,6 +128,7 @@ beforeEach(() => {
       routeSessionId: vi.fn(async () => SESSION),
       saveEarlyVoiceTranscript: vi.fn(async (_updateId: string, transcript: string) => transcript),
     },
+    timezone: vi.fn(async () => "Europe/Moscow"),
     transcribeVoice: vi.fn(async ({ fileId }: { fileId: string }) => {
       events.push(`transcribe:${fileId}`);
       return "и ещё добавь цены";
@@ -158,6 +160,13 @@ describe("turn interjection eligibility", () => {
 });
 
 describe("createTurnInterjectionCollector", () => {
+  it("names the time of a message on the chat's clock", async () => {
+    candidates = [candidate("901", { text: "и ещё добавь цены" })];
+    const { collect } = createTurnInterjectionCollector(dependencies);
+
+    expect(blockMessages(await collect(toolContext({})))[0]).toMatchObject({ sentAt: "2026-09-21T17:13:20+03:00" });
+  });
+
   it("shows a waiting text of the same person, claims it for this call and marks it returned", async () => {
     candidates = [candidate("501", { text: "Стоп, не Москва, а Питер" })];
     const { collect } = createTurnInterjectionCollector(dependencies);

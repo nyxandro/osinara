@@ -102,6 +102,10 @@ export function repositories() {
     family: {
       claimInvitation: vi.fn(),
     },
+    formerPeople: {
+      accessWasClosed: vi.fn().mockResolvedValue(false),
+      isFormerMember: vi.fn().mockResolvedValue(false),
+    },
     groupContext: {
       prepare: vi.fn().mockResolvedValue({
         cursorSequence: "1",
@@ -160,6 +164,9 @@ export function repositories() {
       findGroup: vi.fn().mockResolvedValue(null),
       findIdentity: vi.fn().mockResolvedValue(null),
       hasOwner: vi.fn(),
+    },
+    chatClock: {
+      timezoneOf: vi.fn().mockResolvedValue("Europe/Moscow"),
     },
     turnInterjections: {
       findDeliveredContentKind: vi.fn().mockResolvedValue(null),

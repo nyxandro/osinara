@@ -4,7 +4,8 @@
  * Export:
  * - `load`: Google's tools, the card of a command that opens data to others, the execution contract put before
  *   each `gws-*` skill, the procedure about a reminder's calendar copy, the OAuth callback, the minute cycle of
- *   the reminder ↔ calendar mirror and the answer whether a written reminder shows in Google Calendar.
+ *   the reminder ↔ calendar mirror, the answer whether a written reminder shows in Google Calendar, the look for new
+ *   letters a schedule waits for and the removal of a person's own Google once their access is closed.
  *
  * Where the tools show matches what Google had in the core: every family member's private chat, the owner's and
  * family groups, scheduled runs included; a delegated child keeps `execute_google_workspace`, which itself
@@ -16,6 +17,8 @@ import { calendarCopyOutlook } from "./calendar-mirror/calendar-mirror-outlook.j
 import { calendarMirrorDispatchSchedule } from "./calendar-mirror/calendar-mirror-dispatch.js";
 import { googleOAuthRoutes } from "./google-workspace/google-oauth-routes.js";
 import { googleWorkspaceApprovalCard } from "./google-workspace/google-workspace-approval-card.js";
+import { gmailMailCheck } from "./google-workspace/gmail-mail-check.js";
+import { googlePersonalConnection } from "./google-workspace/google-personal-connection.js";
 import { GOOGLE_WORKSPACE_EXECUTION_GUIDE } from "./google-workspace/google-workspace-skill-instructions.js";
 import executeGoogleWorkspace from "./tools/execute_google_workspace.js";
 import manageGmailMessage from "./tools/manage_gmail_message.js";
@@ -26,6 +29,8 @@ const TRUSTED_ZONES = new Set(["member", "family_group"] as const);
 export function load(): ConnectorRuntime {
   return defineConnectorRuntime({
     approvalCards: { execute_google_workspace: googleWorkspaceApprovalCard },
+    mailCheck: gmailMailCheck,
+    personalConnection: googlePersonalConnection,
     reminderCopy: calendarCopyOutlook,
     routes: googleOAuthRoutes(),
     schedules: [calendarMirrorDispatchSchedule()],

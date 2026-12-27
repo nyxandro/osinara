@@ -6,12 +6,13 @@
  *   confirmed message id comes back.
  * - A refusal is definitive; a lost connection, a server error or an answer without a message id
  *   is ambiguous.
+ * - `forwardTelegramMessages`: fewer messages than asked, even none, is a definitive answer (#652).
  * - A widget goes to the beta address, and a refusal the tool lists keeps its own code (#468).
  */
 import { describe, expect, it, vi } from "vitest";
 
 import { AppError } from "../app-error.js";
-import { sendTelegramNativeMessage } from "./telegram-native-send.js";
+import { forwardTelegramMessages, sendTelegramNativeMessage } from "./telegram-native-send.js";
 
 const CODES = {
   ambiguous: "AGENT_TEST_SEND_AMBIGUOUS",
@@ -88,5 +89,36 @@ describe("sendTelegramNativeMessage", () => {
       .rejects.toMatchObject({ code: "AGENT_WIDGET_TOO_LARGE" });
     await expect(widget(telegram(json({ description: "Bad Request: CHAT_SEND_PHOTOS_FORBIDDEN", error_code: 400, ok: false }, 400))))
       .rejects.toMatchObject({ code: CODES.failed });
+  });
+});
+
+describe("forwardTelegramMessages", () => {
+  const forward = async (response: Response) => {
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "123456:test-token");
+    const fetchImplementation = telegram(response);
+    const result = await forwardTelegramMessages(
+      { codes: CODES, messageIds: [7001, 7877], target: { chatId: "-1001", messageThreadId: 7 } },
+      fetchImplementation as unknown as typeof fetch,
+    );
+    return { fetchImplementation, result };
+  };
+
+  it("forwards inside one chat and topic and returns the new ids", async () => {
+    const { fetchImplementation, result } = await forward(json({ ok: true, result: [{ message_id: 91 }, { message_id: 92 }] }));
+
+    expect(result).toEqual({ telegramMessageIds: ["91", "92"] });
+    const [url, init] = fetchImplementation.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toMatch(/\/forwardMessages$/u);
+    expect(JSON.parse(String(init.body))).toEqual({
+      chat_id: "-1001", from_chat_id: "-1001", message_ids: [7001, 7877], message_thread_id: 7,
+    });
+  });
+
+  it("takes an empty list for a definitive answer and a broken one for an unknown outcome", async () => {
+    expect((await forward(json({ ok: true, result: [] }))).result).toEqual({ telegramMessageIds: [] });
+    // What Telegram really answers when every message is gone (live probe of 26.12.2026).
+    expect((await forward(json({ description: "Bad Request: there are no messages to forward", ok: false }, 400))).result)
+      .toEqual({ telegramMessageIds: [] });
+    await expect(forward(json({ ok: true, result: [{ date: 1 }] }))).rejects.toMatchObject({ code: "AGENT_TEST_SEND_AMBIGUOUS" });
   });
 });

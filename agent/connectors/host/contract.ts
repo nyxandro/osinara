@@ -10,6 +10,9 @@
  * - `ConnectorTool`, `DynamicConnectorTools`, `ConnectorToolZone`, `ConnectorView`: tools and where they show.
  * - `ConnectorSchedule`: a minute task; the core runs it under the release's gate and reports its heartbeat.
  * - `ConnectorPromptReader`: who reads a connector's line of the model's instructions.
+ * - `PersonalConnection`, `FormerPerson`: what the connector holds for one person, and its removal once the owner
+ *   closed their access.
+ * - `MailCheck`, `MailCheckProfile`, `MailCheckFailure`: whether new letters match a search, for the scheduler.
  * - `ConnectorCaller`, `ConnectorPresence`: the verified caller a connector learns only from the core.
  * - `InstalledConnector`, `ConnectorModule`: one line of the installed list.
  * - `ConnectorRunnerProfile`: how the sandbox runner starts the connector's own program with a live token.
@@ -22,12 +25,14 @@
  * decides where its tools show and re-checks rights at every call; whether a call needs a person's
  * button is the tool's own `approval`, as for any core tool.
  */
+import type { JsonObject } from "../../runtime/json.js";
 import type { ToolDefinition } from "../../runtime/tool.js";
 import type { RuntimeRoute } from "../../runtime/server.js";
 import type { ConversationEnvironment } from "../../lib/conversation-environment.js";
 import type { ApprovalMessageInput } from "../../lib/telegram-hitl/approval-message.js";
 import type { ConnectorCaller } from "../../lib/connector-caller.js";
 import type { TurnPresence } from "../../lib/turn-presence.js";
+import type { ModelFacingError } from "../../lib/model-facing-error.js";
 import type { ReminderRecord } from "../../lib/reminders/reminder-record.js";
 
 export const CONNECTOR_NAME_PATTERN = /^[a-z0-9]+$/u;
@@ -59,6 +64,17 @@ export interface ConnectorDeclaration {
    * same readers get a line saying it is unavailable instead.
    */
   readonly promptLines: Readonly<Partial<Record<ConnectorPromptReader, string>>>;
+  /**
+   * Its `mailCheck` and the tool that reads the same mail: a schedule's check may look only where that tool may, so a guest
+   * whose owner turned the tool off is not looked after either. Data, so while the connector is down a check is known to be
+   * its own and waits.
+   */
+  readonly mailCheckTool?: string;
+  /**
+   * Whether it keeps something for one person alone (`personalConnection` of its runtime). Data, so a person's removal
+   * while the connector is down is not taken for finished: what it holds of theirs is still there.
+   */
+  readonly holdsPersonalConnections?: true;
   /** Patterns of the connector's secrets in the owner's private message; kept from the model even while the connector is down. */
   readonly secretPatterns: readonly RegExp[];
   /** What the connector needs outside the agent's code; a test checks it against the infrastructure files. */
@@ -135,7 +151,68 @@ export interface ConnectorSchedule {
   run(): Promise<unknown>;
 }
 
+/** A person whose access the owner has closed: a removed member or a removed guest (#642). */
+export interface FormerPerson {
+  readonly familyId: string;
+  readonly userId: string;
+  /** Their personal workspace, which stays with its data. */
+  readonly workspaceId: string;
+}
+
+/** What a connector holds for one person alone. */
+export interface PersonalConnection {
+  /** Whether the person has connected their own account, for the owner's confirmation. */
+  exists(person: FormerPerson): Promise<boolean>;
+  /**
+   * Lets go of it once the person's access is closed. They have no membership by then, so nothing here may ask for
+   * their live right. It may run again and must then find nothing to do. The outer service being down must not keep the
+   * credentials here; what could not be cleaned there is said in `leftover`, one Russian sentence for the owner.
+   */
+  close(person: FormerPerson): Promise<{ readonly leftover: string | null }>;
+}
+
+/** Whose mailbox a schedule's check looks into: the author's own, or the family's as they may read it (#638). */
+export interface MailCheckProfile {
+  readonly familyId: string;
+  readonly scope: "family" | "personal";
+  readonly userId: string;
+}
+
+/**
+ * Whether new letters match a search, asked by the scheduler without a person or a model. The connector owns the position:
+ * the core stores it unread and gives it back. A look must be safe to repeat: until the core has kept the position it
+ * returned, the same letters are found again.
+ */
+export interface MailCheck {
+  /**
+   * The first look: what matches already is not news. `latest` is one line per letter that came, newest first; without one in
+   * the last week, of older ones. `onlyOwnLetters`: the search matched, but only letters the person sent or drafted.
+   */
+  start(profile: MailCheckProfile, query: string, signal: AbortSignal): Promise<
+    | { readonly kind: "ready"; readonly latest: readonly string[]; readonly matchesLastWeek: number; readonly onlyOwnLetters: boolean; readonly position: JsonObject }
+    | MailCheckFailure
+  >;
+  look(profile: MailCheckProfile, query: string, position: JsonObject, signal: AbortSignal): Promise<
+    | { readonly kind: "found"; readonly letters: readonly string[]; readonly position: JsonObject; readonly total: number }
+    | { readonly kind: "quiet"; readonly position: JsonObject }
+    | MailCheckFailure
+  >;
+  /** A search nothing can be watched by, said to the model; null for a good one. */
+  refusal(query: string): ModelFacingError | null;
+}
+
+export type MailCheckFailure =
+  /**
+   * Only the person can bring it back: no account, a withdrawn grant, an account without mail. `detail` says it to the model
+   * in Russian when "not connected or expired" would be wrong.
+   */
+  | { readonly code: string; readonly detail?: string; readonly kind: "access_lost" }
+  /** Nobody looked; never the same as "nothing new". */
+  | { readonly code: string; readonly kind: "unavailable" };
+
 export interface ConnectorRuntime {
+  readonly mailCheck?: MailCheck;
+  readonly personalConnection?: PersonalConnection;
   readonly tools?: readonly ConnectorTool[];
   readonly dynamicTools?: DynamicConnectorTools;
   /**

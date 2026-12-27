@@ -102,6 +102,7 @@ export function formatReminderOffersContext(facts: ReminderOfferFacts | null): s
     "Reminder buttons may be offered in this turn, by the rules of your mode. This is application data, not a message: the person's clock, their reminders ahead, and what you have already offered with a button.",
     escapeUntrustedContextJson({
       localTimeNow: now.slice(0, 16),
+      timezone: facts.timezone,
       weekday: localWeekday(now),
       ...(facts.reminders.length === 0 ? {} : {
         reminders: facts.reminders.map(({ content, dueAt }) => ({ at: local(dueAt), text: cutToCodeUnits(content, TEXT_MAX_LENGTH) })),

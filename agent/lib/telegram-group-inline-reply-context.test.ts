@@ -8,7 +8,7 @@ import { createTelegramGroupTurnContextPreparer, currentTelegramMessageText } fr
 const input = {
   applicationSessionId: "session-1",
   currentEntryId: "entry-100",
-  currentSenderDisplayName: "Максим Функ",
+  currentSenderDisplayName: "Максим Функ", timezone: null,
   currentSenderUsername: "WangW19",
   currentSequence: "100",
   groupId: "group-1",

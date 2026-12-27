@@ -2,17 +2,19 @@
  * Live provider adapters for the interactive installer.
  *
  * Exports:
- * - `ProviderAdapterDependencies`: explicit network, timeout, catalog, and smoke dependencies.
- * - `createProviderAdapters`: creates installer-ready live catalog and exact smoke callbacks.
+ * - `CheckProviderKey`: callback that examines a key right after it was typed.
+ * - `ProviderAdapterDependencies`: explicit network, timeout, log, catalog, key and smoke dependencies.
+ * - `createProviderAdapters`: creates the key, catalog and model check callbacks.
  *
  * Key constructs:
- * - Strict installer-ready narrowing without fabricated capability or limit defaults.
- * - Schema-v4 config construction before the real two-step provider smoke.
- * - Stable application-error translation at the CLI boundary.
+ * - Everything the screen does not show goes to the install log: skipped models, call metrics, SDK
+ *   warnings.
+ * - Schema-v4 config construction before the real provider smoke, so the checked request is the one the
+ *   installed agent will send.
+ * - Application errors become installer errors with the next action.
  */
 import type { FetchFunction } from "@ai-sdk/provider-utils";
 
-import { isAppError } from "../../agent/lib/app-error.js";
 import { buildModelProviderConfig } from "../../agent/lib/provider-catalog/model-provider-config-builder.js";
 import {
   validateModelProviderSmoke,
@@ -22,113 +24,93 @@ import {
   fetchProviderCatalog,
   type FetchProviderCatalogOptions,
   type ProviderCatalogModel,
+  type SkippedCatalogEntry,
 } from "../../agent/lib/provider-catalog/provider-catalog.js";
-import type { ListModels, NormalizedModel, ValidateModel } from "./contracts.js";
-import { InstallerError } from "./errors.js";
+import {
+  checkProviderKey,
+  type ProviderKeyCheckOptions,
+  type ProviderKeyStanding,
+} from "../../agent/lib/provider-catalog/provider-key-check.js";
+import type { InstallLog, ListModels, ModelProvider, ValidateModel } from "./contracts.js";
+import { explainProviderError } from "./provider-guide.js";
 
-type FetchProviderCatalog = (
-  options: FetchProviderCatalogOptions,
-) => Promise<ProviderCatalogModel[]>;
-type ValidateModelProviderSmoke = (options: ModelProviderSmokeOptions) => Promise<void>;
+export type CheckProviderKey = (provider: ModelProvider, apiKey: string) => Promise<ProviderKeyStanding>;
 
 export interface ProviderAdapterDependencies {
   readonly catalogTimeoutMs: number;
+  readonly checkProviderKey?: (options: ProviderKeyCheckOptions) => Promise<ProviderKeyStanding>;
   readonly fetch: FetchFunction;
-  readonly fetchProviderCatalog?: FetchProviderCatalog;
+  readonly fetchProviderCatalog?: (options: FetchProviderCatalogOptions) => Promise<ProviderCatalogModel[]>;
+  readonly log: InstallLog;
   readonly smokeTimeoutMs: number;
-  readonly validateModelProviderSmoke?: ValidateModelProviderSmoke;
+  readonly validateModelProviderSmoke?: (options: ModelProviderSmokeOptions) => Promise<void>;
 }
 
-/** Required fields remain nullable at the provider boundary and are copied only when proven. */
-function normalizeInstallerReadyModel(model: ProviderCatalogModel): NormalizedModel | null {
-  const complete = Number.isInteger(model.contextWindowTokens)
-    && model.contextWindowTokens !== null
-    && model.contextWindowTokens > 0
-    && Number.isInteger(model.maxOutputTokens)
-    && model.maxOutputTokens !== null
-    && model.maxOutputTokens > 0
-    && typeof model.supportsImageInput === "boolean"
-    && model.supportsTools === true;
-  if (!complete) return null;
+export function createProviderAdapters(dependencies: ProviderAdapterDependencies): {
+  readonly checkKey: CheckProviderKey;
+  readonly listModels: ListModels;
+  readonly validateModel: ValidateModel;
+} {
+  const { catalogTimeoutMs, fetch, log, smokeTimeoutMs } = dependencies;
+  const loadCatalog = dependencies.fetchProviderCatalog ?? fetchProviderCatalog;
+  const examineKey = dependencies.checkProviderKey ?? checkProviderKey;
+  const runSmoke = dependencies.validateModelProviderSmoke ?? validateModelProviderSmoke;
+  // The SDK prints its remarks to the terminal unless this global, its only switch, takes them.
+  globalThis.AI_SDK_LOG_WARNINGS = ({ model, warnings }) => log.write("MODEL_SDK_WARNING", { model, warnings });
+
+  const logSkipped = (provider: ModelProvider, entries: readonly SkippedCatalogEntry[]): void => {
+    // Unreadable entries are named: a new field of the provider shows up here first.
+    log.write("MODEL_CATALOG_ENTRIES_SKIPPED", {
+      provider,
+      unreadable: entries.filter(({ kind }) => kind === "unreadable").map(({ id }) => id),
+      unsuitable: entries.filter(({ kind }) => kind === "unsuitable").length,
+    });
+  };
 
   return {
-    contextWindowTokens: model.contextWindowTokens as number,
-    defaultReasoningOption: model.defaultReasoningOption,
-    displayName: model.displayName,
-    id: model.id,
-    maxOutputTokens: model.maxOutputTokens as number,
-    protocol: model.protocol,
-    reasoningOptions: [...model.reasoningOptions],
-    supportsImageInput: model.supportsImageInput as boolean,
-    supportsTools: true,
-  };
-}
-
-/** Application failures retain their stable code; raw integration failures get a safe boundary code. */
-async function translateProviderError<T>(
-  operation: () => Promise<T>,
-  unexpected: { readonly code: string; readonly message: string },
-): Promise<T> {
-  try {
-    return await operation();
-  } catch (error) {
-    if (isAppError(error)) {
-      throw new InstallerError(error.code, error.message.slice(error.code.length + 2), {
-        cause: error,
-      });
-    }
-    throw new InstallerError(unexpected.code, unexpected.message, { cause: error });
-  }
-}
-
-/** Binds provider-domain APIs to the smaller installer callback surface. */
-export function createProviderAdapters(dependencies: ProviderAdapterDependencies): {
-  listModels: ListModels;
-  validateModel: ValidateModel;
-} {
-  const loadCatalog = dependencies.fetchProviderCatalog ?? fetchProviderCatalog;
-  const runSmoke = dependencies.validateModelProviderSmoke ?? validateModelProviderSmoke;
-
-  const listModels: ListModels = async (provider, apiKey) => translateProviderError(
-    async () => {
-      const models = await loadCatalog({
-        apiKey,
-        fetch: dependencies.fetch,
-        providerId: provider,
-        timeoutMs: dependencies.catalogTimeoutMs,
-      });
-      return models.flatMap((model) => {
-        const normalized = normalizeInstallerReadyModel(model);
-        return normalized ? [normalized] : [];
-      });
+    checkKey: async (provider, apiKey) => {
+      try {
+        return await examineKey({ apiKey, fetch, providerId: provider, timeoutMs: catalogTimeoutMs });
+      } catch (error) {
+        throw explainProviderError(error, provider, {
+          code: "OSINARA_INSTALL_MODEL_KEY_CHECK_FAILED",
+          message: "Проверка ключа прервалась из-за непредвиденной ошибки",
+        });
+      }
     },
-    {
-      code: "OSINARA_INSTALL_MODEL_CATALOG_FAILED",
-      message: "Не удалось загрузить каталог моделей. Проверьте сеть и API-ключ поставщика",
+    listModels: async (provider, apiKey) => {
+      try {
+        return await loadCatalog({
+          apiKey,
+          fetch,
+          onSkipped: (entries) => logSkipped(provider, entries),
+          providerId: provider,
+          timeoutMs: catalogTimeoutMs,
+        });
+      } catch (error) {
+        throw explainProviderError(error, provider, {
+          code: "OSINARA_INSTALL_MODEL_CATALOG_FAILED",
+          message: "Загрузка списка моделей прервалась из-за непредвиденной ошибки",
+        });
+      }
     },
-  );
-
-  const validateModel: ValidateModel = async (provider, apiKey, model, reasoning) => {
-    await translateProviderError(
-      async () => {
-        // Voice is chosen after model validation, so the smoke config intentionally disables it.
-        const config = buildModelProviderConfig(provider, {
-          ...model,
-          reasoningOptions: [...model.reasoningOptions],
-        }, reasoning, false);
+    validateModel: async (provider, apiKey, model, reasoning) => {
+      try {
+        // Voice is chosen after the model, so this config intentionally disables it.
+        const config = buildModelProviderConfig(provider, model, reasoning, false);
         await runSmoke({
           apiKey,
           config,
-          fetch: dependencies.fetch,
-          timeoutMs: dependencies.smokeTimeoutMs,
+          fetch,
+          log: (record) => log.write("MODEL_CHECK_RECORD", record),
+          timeoutMs: smokeTimeoutMs,
         });
-      },
-      {
-        code: "OSINARA_INSTALL_MODEL_SMOKE_FAILED",
-        message: "Не удалось проверить выбранную модель. Проверьте сеть, API-ключ и доступ к модели",
-      },
-    );
+      } catch (error) {
+        throw explainProviderError(error, provider, {
+          code: "OSINARA_INSTALL_MODEL_SMOKE_FAILED",
+          message: "Проверка модели прервалась из-за непредвиденной ошибки",
+        });
+      }
+    },
   };
-
-  return { listModels, validateModel };
 }

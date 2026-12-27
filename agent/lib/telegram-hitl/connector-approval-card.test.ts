@@ -49,7 +49,7 @@ describe("connector confirmation card", () => {
     const card = { consequences: new Set([FIXTURE_CONSEQUENCE]), render: () => ({ actionLabel: "тестовое действие", consequence: "Ничего не случится.", facts: [] }) };
     const present = createTelegramApprovalPresenter({
       connectorCards: new Map([["fixture_owner", card]]),
-      findApiKey: vi.fn(), findExternalSchedule: vi.fn(), findGroupTitle: vi.fn(), findGuest: vi.fn(), findProfileProjectionGroup: vi.fn(),
+      findApiKey: vi.fn(), findExternalSchedule: vi.fn(), findGroupTitle: vi.fn(), findGuest: vi.fn(), findMember: vi.fn(), findProfileProjectionGroup: vi.fn(),
     });
 
     await expect(present(request("fixture_owner", { action: "write" }), CONTEXT)).rejects.toMatchObject({ code: "AGENT_CONNECTOR_CARD_INVALID" });

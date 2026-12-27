@@ -55,12 +55,16 @@ export async function claimGuestInvitation(
   const membership = await client.query("SELECT 1 FROM family_memberships WHERE user_id = $1", [input.guestUserId]);
   if (membership.rowCount) return "invalid";
 
-  const existing = await client.query<{ guest_family_id: string; host_family_id: string }>(
-    "SELECT guest_family_id, host_family_id FROM guest_accounts WHERE user_id = $1 FOR UPDATE",
-    [input.guestUserId],
+  const existing = await client.query<{ guest_family_id: string; host_family_id: string; link_predates_removal: boolean }>(
+    `SELECT guest_family_id, host_family_id,
+            COALESCE(revoked_at > (SELECT created_at FROM invitations WHERE id = $2), false) AS link_predates_removal
+       FROM guest_accounts WHERE user_id = $1 FOR UPDATE`,
+    [input.guestUserId, input.invitationId],
   );
   const previous = existing.rows[0];
   if (previous && previous.host_family_id !== input.hostFamilyId) return "invalid";
+  // A second link the owner had sent before they closed the access is not their decision to give it back (#642).
+  if (previous?.link_predates_removal) return "invalid";
 
   let guestFamilyId: string;
   if (previous) {

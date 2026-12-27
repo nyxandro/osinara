@@ -1,20 +1,20 @@
 /**
- * Minute cycle of monitor checks.
+ * Minute cycle of the checks the server makes for schedules without the model.
  *
  * Export:
- * - `agentScheduleCheckDispatchSchedule`: claims due monitor ticks and runs their checks in the
- *   watched chats' sandboxes; the agent is woken only by what a check finds.
+ * - `agentScheduleCheckDispatchSchedule`: looks into the mail and runs the scripts whose time came; the agent is woken only
+ *   by what a check finds.
  * - Records a completed cycle for external monitoring; a failed cycle records nothing.
  */
-import type { RuntimeSchedule } from "../runtime/scheduler.js";
-import type { ScheduleCheckOutcome } from "../lib/agent-schedules/agent-schedule-check-contract.js";
-import { dispatchDueScheduleChecks } from "../lib/agent-schedules/agent-schedule-check-dispatcher.js";
-import type { ScheduleCheckTarget } from "../lib/agent-schedules/agent-schedule-check-repository.js";
+import type { ScheduledChatStart } from "../lib/agent-schedules/agent-schedule-dispatcher.js";
 import { withRuntimeAdmission } from "../lib/runtime-maintenance.js";
+import { dispatchDueScheduleChecks } from "../lib/schedule-checks/schedule-check-cycle.js";
+import type { ScriptCheckRunner } from "../lib/schedule-checks/schedule-check-script.js";
 import { withScheduleHeartbeat } from "../lib/schedule-heartbeat.js";
+import type { RuntimeSchedule } from "../runtime/scheduler.js";
 
 export function agentScheduleCheckDispatchSchedule(
-  runCheck: (target: ScheduleCheckTarget) => Promise<ScheduleCheckOutcome>,
+  dependencies: { readonly runScript: ScriptCheckRunner; readonly startInChat: ScheduledChatStart },
 ): RuntimeSchedule {
   return {
     cron: "* * * * *",
@@ -22,7 +22,7 @@ export function agentScheduleCheckDispatchSchedule(
     run({ waitUntil }) {
       waitUntil(withRuntimeAdmission(
         "ordinary",
-        () => withScheduleHeartbeat("agent-schedule-check-dispatch", () => dispatchDueScheduleChecks(runCheck)),
+        () => withScheduleHeartbeat("agent-schedule-check-dispatch", () => dispatchDueScheduleChecks(dependencies)),
       ));
     },
   };

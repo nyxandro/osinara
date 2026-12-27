@@ -2,16 +2,19 @@
  * SQL-backed completion helpers for scheduled agent runs.
  *
  * Exports:
- * - `AgentScheduleRunOutcome`: delivered result, a result kept for a resend, deliberate silence, or failure
- *   with its code.
+ * - `AgentScheduleRunOutcome`: delivered result, a result kept for a resend, deliberate silence, a run cut because
+ *   access was taken away, or failure with its code.
  * - `finishActiveAgentScheduleRun`: marks a running hand-off completed or failed and advances recurrence.
  * - `completeDeliveredAgentScheduleRun`: atomically records Telegram delivery and successful completion.
  *
  * Key constructs:
  * - A deliberately silent run advances `completed_runs` like a delivered one: `max_runs` limits
  *   executions, and a limited scenario that keeps finding nothing to report must still end.
- * - A monitor's next tick never lands after its window, and the run due at the window's end is its
- *   last: the watch is over once the agent reported how it went.
+ * - A run its check started before the own day leaves that day where it was: a letter that came early must not cancel the
+ *   day the agent set to look itself (#638). What the check found counts as seen here, in the same commit.
+ * - A run that only said the server cannot look spends none of `max_runs`: the watch it promised goes on.
+ * - The runs after which the person got nothing are counted here, and a question left without an answer is noted for the
+ *   server's own message (`schedule-checks/idle-review.ts`).
  * - The time a wake-up's own run set for its next check (#618) replaces the rhythm's, whatever the run's outcome;
  *   the rhythm then counts from that time, which the update already made its anchor.
  */
@@ -19,16 +22,33 @@ import type { PoolClient } from "pg";
 
 import { AppError } from "../app-error.js";
 import { recordOperationalIncident } from "../operational-incidents/owner-alerts.js";
+import { RUN_OF_OWN_DAY } from "./claimed-agent-schedule.js";
+import { SCHEDULE_RUN_WITHDRAWN_CODE } from "./agent-schedule-former-author.js";
 import { scheduleFailureSummary } from "./agent-schedule-failure-summary.js";
 import { nextAgentScheduleOccurrence } from "./agent-schedule-next-occurrence.js";
 import { recordProactiveDelivery } from "../proactive-deliveries/proactive-delivery-repository.js";
-import type { AgentScheduleExecutionContext, AgentScheduleRecurrenceKind } from "./agent-schedule-record.js";
+import type { AgentScheduleExecutionContext, AgentScheduleRecurrenceKind, AgentScheduleScope } from "./agent-schedule-record.js";
+import type { JsonObject } from "../../runtime/json.js";
+import { idleReviewDue, silenceAfterRun } from "../schedule-checks/idle-review.js";
+import { settleScheduleCheckRun } from "../schedule-checks/schedule-check-store.js";
+import { type IdleNoticeChange, saveSilence, SILENCE_COLUMNS, type SilenceRow, silenceOf } from "../schedule-checks/schedule-silence-row.js";
 
-interface ActiveRunRow {
+interface ActiveRunRow extends SilenceRow {
+  chat_disconnected: boolean;
+  check_position: JsonObject | null;
+  check_revision: number | null;
+  check_trigger: string | null;
   delivery_may_have_happened: boolean;
+  idle_review: boolean;
+  next_run_at: Date;
+  own_day: boolean;
+  paused_itself: boolean;
+  person_must_hear: boolean;
+  reached_by_tool: boolean;
+  scheduled_for: Date;
+  scope: AgentScheduleScope;
   occurrence_index: number;
   requested_next_run_at: Date | null;
-  monitor_window_closed: boolean;
   completed_runs: number;
   max_runs: number | null;
   pause_requested: boolean;
@@ -51,6 +71,9 @@ export type AgentScheduleRunOutcome =
   | { kind: "offered" }
   // The model finished the run with the empty-delivery marker, as its scenario allowed.
   | { kind: "silent" }
+  // Its person or chat lost access while it ran (#642): nobody is alerted. A schedule whose author is gone is
+  // paused by the removal itself or by the next minute's pass (`agent-schedule-former-author.ts`).
+  | { kind: "withdrawn" }
   | { errorCode: string; kind: "failed" };
 
 // Silence claimed after a delivery may already have started cannot be told apart from a lost receipt.
@@ -73,6 +96,30 @@ export interface CompleteDeliveredAgentScheduleRunInput {
   title: string;
 }
 
+/**
+ * Counts a run after which the person got nothing, and closes the question it carried. The server writes itself where the
+ * agent did not: to a person who was to hear now, to one whose schedule the asked run turned off in silence, and to the owner
+ * of an external group, which is never asked. A later silent run leaves that word standing until it is sent.
+ */
+async function countSilence(client: PoolClient, row: ActiveRunRow, reachedPerson: boolean, completedAt: Date): Promise<void> {
+  const before = silenceOf(row);
+  const ofGroup = row.scope === "group";
+  const reviewed = row.idle_review ||
+    (ofGroup && !reachedPerson && idleReviewDue(before, { foundByCheck: false, hasCheck: false, timezone: row.timezone }, completedAt) !== null);
+  const silence = silenceAfterRun(before, { completedAt, reachedPerson, reviewed, scheduledFor: row.scheduled_for });
+  const notice: IdleNoticeChange = reachedPerson
+    ? null
+    : reviewed && row.paused_itself ? "paused"
+    : reviewed && (ofGroup || row.person_must_hear) ? "ask" : "keep";
+  await saveSilence(client, row.schedule_id, silence, notice);
+  if (reviewed) {
+    console.info(JSON.stringify({
+      code: "AGENT_SCHEDULE_IDLE_REVIEW", notice, reachedPerson, reviews: silence.reviews, scheduleId: row.schedule_id,
+      silentRuns: silence.silentRuns,
+    }));
+  }
+}
+
 export async function finishActiveAgentScheduleRun(
   client: PoolClient,
   input: {
@@ -88,7 +135,16 @@ export async function finishActiveAgentScheduleRun(
     `SELECT run.id AS run_id, schedule.id AS schedule_id, schedule.family_id,
             schedule.recurrence_kind, schedule.max_runs, schedule.completed_runs, schedule.pause_requested,
             schedule.occurrence_index, schedule.requested_next_run_at,
-            coalesce(run.scheduled_for >= schedule.check_until, false) AS monitor_window_closed,
+            schedule.next_run_at, schedule.scope, ${SILENCE_COLUMNS("schedule")},
+            run.scheduled_for, run.check_trigger, run.check_position, run.check_revision, run.idle_review,
+            run.person_must_hear, run.paused_itself, ${RUN_OF_OWN_DAY} AS own_day,
+            -- A voice message, a card or a poll sent by a tool reached the person though the run wrote nothing.
+            (run.reached_person OR EXISTS (
+              SELECT 1 FROM proactive_deliveries sent WHERE sent.source_kind = 'agent_schedule' AND sent.source_id = run.id
+            )) AS reached_by_tool,
+            EXISTS (
+              SELECT 1 FROM telegram_groups chat WHERE chat.id = schedule.group_id AND chat.disconnected_at IS NOT NULL
+            ) AS chat_disconnected,
             schedule.title, schedule.timezone, schedule.execution_context,
             (schedule.scope <> 'personal' OR EXISTS (
               SELECT 1 FROM family_memberships owner WHERE owner.user_id = schedule.owner_user_id AND owner.role = 'owner'
@@ -120,9 +176,10 @@ export async function finishActiveAgentScheduleRun(
   const outcome: AgentScheduleRunOutcome = input.outcome.kind === "silent" && row.delivery_may_have_happened
     ? { errorCode: SILENCE_AFTER_DELIVERY_CODE, kind: "failed" }
     : input.outcome;
-  const errorCode = outcome.kind === "failed" ? outcome.errorCode : null;
+  const withdrawn = outcome.kind === "withdrawn";
+  const errorCode = outcome.kind === "failed" ? outcome.errorCode : withdrawn ? SCHEDULE_RUN_WITHDRAWN_CODE : null;
   const reportFailure = async (nextRunAt: Date | null): Promise<void> => {
-    if (errorCode === null) return;
+    if (errorCode === null || withdrawn) return;
     await recordOperationalIncident({ key: `schedule-run:${row.run_id}`, code: "AGENT_SCHEDULE_EXECUTION_FAILED",
       summary: scheduleFailureSummary({
         answerMayHaveArrived: row.delivery_may_have_happened, errorCode, executionContext: row.execution_context, nextRunAt,
@@ -135,23 +192,41 @@ export async function finishActiveAgentScheduleRun(
   // The run row is terminal before the schedule is re-opened, avoiding overlap windows.
   await client.query(
     `UPDATE agent_schedule_runs
-        SET status = $2, completed_at = $3, error_code = $4, updated_at = $3
+        SET status = $2, completed_at = $3, error_code = $4, outcome = $5, check_position = NULL, updated_at = $3
       WHERE id = $1`,
-    [row.run_id, errorCode === null ? "completed" : "failed", input.completedAt, errorCode],
+    [
+      row.run_id, errorCode === null ? "completed" : "failed", input.completedAt, errorCode,
+      outcome.kind === "failed" ? null : outcome.kind === "silent" && row.reached_by_tool ? "delivered" : outcome.kind,
+    ],
   );
+  if (row.check_trigger !== null) {
+    await settleScheduleCheckRun(client, {
+      now: input.completedAt, position: row.check_position, revision: row.check_revision, scheduleId: row.schedule_id,
+      succeeded: errorCode === null,
+    });
+  }
+  // A group the owner disconnected got nothing by their own decision; a failure says nothing about the scenario.
+  if (errorCode === null && !row.chat_disconnected) await countSilence(client, row, outcome.kind !== "silent" || row.reached_by_tool, input.completedAt);
   // History chunks exist only to serve the active model run and must not become retained copies.
   await client.query("DELETE FROM agent_schedule_history_snapshots WHERE run_id = $1", [row.run_id]);
 
-  const completedRuns = row.completed_runs + (errorCode === null ? 1 : 0);
+  const cannotLookOnly = row.check_trigger !== null && row.check_trigger !== "fired" && !row.own_day;
+  const completedRuns = row.completed_runs + (errorCode === null && !cannotLookOnly ? 1 : 0);
   const limitReached = row.max_runs !== null && completedRuns >= row.max_runs;
   // An unconfirmed run is never repeated — the run row above is terminal and the next occurrence is a new
   // one — but it no longer stops a recurring scenario for good (owner's decision 18.11.2026): a Telegram
   // 5xx or a lost connection once a month would otherwise leave an hourly scenario off until re-enabled.
-  const requested = row.requested_next_run_at === null
+  // A time equal to this run's own would only name it again.
+  const requested = row.requested_next_run_at === null || row.requested_next_run_at.getTime() === row.scheduled_for.getTime()
     ? null : { next_index: row.occurrence_index, next_run_at: row.requested_next_run_at };
-  const next = limitReached || row.monitor_window_closed
-    ? null : requested ?? await nextAgentScheduleOccurrence(client, row.schedule_id, row.recurrence_kind, input.completedAt);
+  const next = limitReached
+    ? null
+    : requested ?? (row.check_trigger !== null && !row.own_day
+      ? { next_index: row.occurrence_index, next_run_at: row.next_run_at }
+      : await nextAgentScheduleOccurrence(client, row.schedule_id, row.recurrence_kind, input.completedAt));
   if (!next) {
+    // Cut by the owner's removal of its author, the schedule waits like the person's others; a group's own ends (#465).
+    const waits = withdrawn && row.pause_requested;
     await client.query(
       `UPDATE agent_schedules
           SET status = $2, lease_token = NULL, lease_expires_at = NULL,
@@ -160,8 +235,8 @@ export async function finishActiveAgentScheduleRun(
         WHERE id = $1`,
       [
         row.schedule_id,
-        errorCode === null ? "completed" : "failed",
-        errorCode,
+        waits ? "paused" : errorCode === null ? "completed" : "failed",
+        waits ? null : errorCode,
         input.completedAt,
         completedRuns,
       ],
@@ -172,13 +247,13 @@ export async function finishActiveAgentScheduleRun(
 
   const planned = await client.query<{ next_run_at: Date }>(
     `UPDATE agent_schedules
-        SET status = $6, occurrence_index = $2, next_run_at = least($3::timestamptz, check_until),
+        SET status = $6, occurrence_index = $2, next_run_at = $3,
             attempts = 0, lease_token = NULL, lease_expires_at = NULL,
             dispatch_started_at = NULL, last_error_code = $4, updated_at = $5,
             completed_runs = $7, pause_requested = false, requested_next_run_at = NULL
       WHERE id = $1
       RETURNING next_run_at`,
-    [row.schedule_id, next.next_index, next.next_run_at, errorCode, input.completedAt,
+    [row.schedule_id, next.next_index, next.next_run_at, withdrawn ? null : errorCode, input.completedAt,
       row.pause_requested ? "paused" : "active", completedRuns],
   );
   await reportFailure(planned.rows[0]!.next_run_at);

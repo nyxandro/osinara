@@ -7,11 +7,14 @@
  *   earlier process left running, and any whose start the deploy admission refused, once the
  *   application confirms their rights still hold (`resumeAccess`, #542); it reports
  *   the turns it left unreported (it is repeated every minute); `reportsIdle` waits for those
- *   reports, `idle` for all background work.
+ *   reports, `idle` for all background work; `stopRevoked` cancels the turns of this process whose
+ *   person or chat has lost access (#642).
  *
  * A session's turns run one at a time, in creation order (`claimTurn`), so a turn created while an
  * earlier one runs waits for it. A turn this process already
- * runs is joined, never run twice. A turn that already ended returns its stored outcome. Child
+ * runs is joined, never run twice. Its rights are read against the current records right before it starts, and
+ * again when the application says access was taken away: a turn without them is cancelled, answers nobody and is
+ * no failure. A turn that already ended returns its stored outcome. Child
  * turns are never started here: their parent turn drives them.
  */
 import type { RunnerLock } from "./runner-lock.js";
@@ -31,13 +34,22 @@ export interface TurnDispatcher {
   /** At start, before the application takes requests: a person's answer cannot overtake a report. */
   reportsIdle(): Promise<void>;
   idle(): Promise<void>;
+  /** Cancels every running or waiting turn of this process whose rights no longer hold; returns how many. */
+  stopRevoked(): Promise<number>;
 }
 
 /** Wraps background work so a deploy sees it as busy; `null` when maintenance refuses new work. */
 export type RuntimeAdmission = <T>(work: () => Promise<T>) => Promise<T | null>;
 
-// Turns are never aborted from outside: a stopping process leaves them running for recovery.
+// Recovery closes a turn it never runs. A stopping process aborts nothing either: its turns stay for recovery.
 const NEVER_ABORTED = new AbortController().signal;
+
+interface ActiveTurn {
+  /** Known once the turn is read, right before it starts. */
+  auth: SessionAuth | null;
+  readonly controller: AbortController;
+  readonly outcome: Promise<TurnOutcome>;
+}
 
 /**
  * Whether an interrupted turn may still be finished: its rights were recorded when it was created, and the
@@ -47,7 +59,7 @@ export type ResumeAccess = (auth: SessionAuth) => Promise<"allowed" | "revoked">
 
 export function createTurnDispatcher(input: {
   readonly admit: RuntimeAdmission;
-  /** Asked before recovery finishes a turn an earlier process left running. */
+  /** Asked before a turn starts, before recovery finishes one, and of every active turn by `stopRevoked`. */
   readonly resumeAccess: ResumeAccess;
   /** Recovery takes over other processes' turns only while this process holds it. */
   readonly runnerLock: Pick<RunnerLock, "ensureHeld">;
@@ -56,7 +68,7 @@ export function createTurnDispatcher(input: {
   readonly waitMilliseconds: number;
 }): TurnDispatcher {
   const { runtime } = input;
-  const active = new Map<string, Promise<TurnOutcome>>();
+  const active = new Map<string, ActiveTurn>();
   const reporting = new Map<string, Promise<void>>();
   const sessionWaiters = new Map<string, Set<() => void>>();
   const background = new Set<Promise<void>>();
@@ -80,9 +92,15 @@ export function createTurnDispatcher(input: {
     for (const waiter of [...sessionWaiters.get(sessionId) ?? []]) waiter();
   }
 
-  async function runUntilEnded(turnId: string): Promise<TurnOutcome> {
+  function cancelRevoked(turnId: string, controller: AbortController): void {
+    if (controller.signal.aborted) return;
+    console.info(JSON.stringify({ code: "AGENT_TURN_ACCESS_REVOKED_CANCELLED", turnId }));
+    controller.abort();
+  }
+
+  async function runUntilEnded(turnId: string, abortSignal: AbortSignal): Promise<TurnOutcome> {
     for (;;) {
-      const outcome = await runTurn(runtime, turnId, { abortSignal: NEVER_ABORTED });
+      const outcome = await runTurn(runtime, turnId, { abortSignal });
       if (outcome.status !== "busy") return outcome;
       const turn = await loadTurn(runtime.database, turnId);
       if (turn.status !== "running") return await storedTurnOutcome(runtime.database, turn);
@@ -92,19 +110,34 @@ export function createTurnDispatcher(input: {
 
   function run(turnId: string): Promise<TurnOutcome> {
     const joined = active.get(turnId);
-    if (joined !== undefined) return joined;
-    const running = (async () => {
+    if (joined !== undefined) return joined.outcome;
+    const controller = new AbortController();
+    const outcome = (async () => {
       let sessionId: string | undefined;
       try {
-        sessionId = (await loadTurn(runtime.database, turnId)).sessionId;
-        return await runUntilEnded(turnId);
+        const turn = await loadTurn(runtime.database, turnId);
+        sessionId = turn.sessionId;
+        // Named before the check: access taken away while it runs is then found by `stopRevoked`.
+        active.get(turnId)!.auth = turn.auth;
+        if (turn.status === "running" && await input.resumeAccess(turn.auth) === "revoked") cancelRevoked(turnId, controller);
+        return await runUntilEnded(turnId, controller.signal);
       } finally {
         active.delete(turnId);
         if (sessionId !== undefined) sessionMoved(sessionId);
       }
     })();
-    active.set(turnId, running);
-    return running;
+    active.set(turnId, { auth: null, controller, outcome });
+    return outcome;
+  }
+
+  async function stopRevoked(): Promise<number> {
+    let stopped = 0;
+    for (const [turnId, turn] of [...active]) {
+      if (turn.auth === null || turn.controller.signal.aborted || await input.resumeAccess(turn.auth) === "allowed") continue;
+      cancelRevoked(turnId, turn.controller);
+      stopped += 1;
+    }
+    return stopped;
   }
 
   function inBackground(turnId: string, failureCode: string, work: () => Promise<unknown>): Promise<void> {
@@ -194,5 +227,5 @@ export function createTurnDispatcher(input: {
     while (background.size > 0) await Promise.allSettled([...background]);
   }
 
-  return { idle, recover, reportsIdle, run, start };
+  return { idle, recover, reportsIdle, run, start, stopRevoked };
 }

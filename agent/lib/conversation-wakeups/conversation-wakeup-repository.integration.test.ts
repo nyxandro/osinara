@@ -3,7 +3,7 @@
  *
  * Constructs covered:
  * - A conversation schedule binds to the conversation and chat queue of the turn that creates it;
- *   it needs a run limit, and a chat holds at most three active ones.
+ *   it needs a run limit, and a chat holds at most four active ones.
  * - A due occurrence waits in the chat queue behind that chat's messages, then holds the queue
  *   against new messages until it completes; the scheduler's recoveries never touch it meanwhile.
  * - A crashed wake-up is reclaimed even when messages already wait behind it.
@@ -150,7 +150,7 @@ describeWithDatabase("conversation wake-ups", () => {
     await closeDatabase();
   });
 
-  it("binds to the creating conversation, needs a run limit and allows three per chat", async () => {
+  it("binds to the creating conversation, needs a run limit and allows four per chat", async () => {
     const schedule = await createWakeup();
     expect(schedule.executionContext).toBe("conversation");
     const bound = await database().query("SELECT conversation_session_id::text FROM agent_schedules WHERE id = $1", [schedule.id]);
@@ -159,11 +159,25 @@ describeWithDatabase("conversation wake-ups", () => {
     await expect(createWakeup({ maxRuns: null })).rejects.toThrow("AGENT_SCHEDULE_CONVERSATION_LIMIT_REQUIRED");
     await createWakeup();
     await createWakeup();
+    await createWakeup();
     await expect(createWakeup()).rejects.toThrow("AGENT_SCHEDULE_CONVERSATION_LIMIT_REACHED");
 
     const { telegramUpdateId: _updateId, ...withoutUpdate } = auth;
     auth = withoutUpdate;
     await expect(createWakeup()).rejects.toThrow("AGENT_SCHEDULE_CONVERSATION_UNAVAILABLE");
+  });
+
+  it("starts a paused wake-up again on the day it was given, but only when it is resumed (#639)", async () => {
+    // The list of open matters is paused while no line has a day; a new matter gives it one.
+    const list = await createWakeup({ firstRunAt: new Date(Date.now() + 60_000), recurrence: { interval: 1, kind: "daily" }, title: "Открытые дела" });
+    await agentScheduleRepository.update(auth, list.id, { enabled: false, operationKey: "pause" });
+    const day = new Date(Date.now() + 5 * 24 * 60 * 60_000);
+
+    const updated = await agentScheduleRepository.update(auth, list.id, { nextRunAt: day, operationKey: "update", scenarioPrompt: "1. Документы в лагерь" });
+    expect(updated.status).toBe("paused");
+
+    const resumed = await agentScheduleRepository.update(auth, list.id, { enabled: true, operationKey: "resume" });
+    expect(resumed).toMatchObject({ nextRunAt: day.toISOString(), scenarioPrompt: "1. Документы в лагерь", status: "active" });
   });
 
   it("waits behind the chat's messages, then holds the chat until it completes", async () => {
@@ -301,8 +315,8 @@ describeWithDatabase("conversation wake-ups", () => {
     const turn = { applicationSessionId: sessionId, agentSessionId: "ses_agent_1", agentTurnId: "turn_4", runId: job.runId };
     await conversationWakeupRunRepository.admitTurn(turn);
 
-    expect(await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), failureCode: null })).toBe(true);
-    expect(await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), failureCode: null })).toBe(false);
+    expect(await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), end: { askedPerson: false, kind: "ended" } })).toBe(true);
+    expect(await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), end: { askedPerson: false, kind: "ended" } })).toBe(false);
 
     const state = await database().query(
       "SELECT status, completed_runs, next_run_at > now() AS future FROM agent_schedules WHERE id = $1",
@@ -332,7 +346,7 @@ describeWithDatabase("conversation wake-ups", () => {
     await insertAnswerResendOffer(database(), { deliveryId: delivery.rows[0]!.id, deliveryInput: {}, formatVersion: 1,
       messageThreadId: null, telegramChatId: "101", token: newAnswerResendToken() });
 
-    expect(await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), failureCode: null })).toBe(true);
+    expect(await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), end: { askedPerson: false, kind: "ended" } })).toBe(true);
 
     const run = await database().query("SELECT status, error_code FROM agent_schedule_runs WHERE id = $1", [job.runId]);
     expect(run.rows[0]).toEqual({ error_code: null, status: "completed" });
@@ -434,7 +448,7 @@ describeWithDatabase("conversation wake-ups", () => {
       await conversationWakeupRepository.bindDispatch(database(), claim!, { ...handoff(), sessionId: "ses_agent_1", turnId: "turn_wakeup" });
       const turn = { applicationSessionId: sessionId, agentSessionId: "ses_agent_1", agentTurnId, runId: job.runId };
       await conversationWakeupRunRepository.admitTurn(turn);
-      expect(await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), failureCode: null })).toBe(true);
+      expect(await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), end: { askedPerson: false, kind: "ended" } })).toBe(true);
       await conversationWakeupRepository.complete(claim!, "ses_agent_1");
     }
     const state = await database().query("SELECT completed_runs FROM agent_schedules WHERE id = $1", [schedule.id]);
@@ -497,7 +511,7 @@ describeWithDatabase("conversation wake-ups", () => {
     const turn = { applicationSessionId: sessionId, agentSessionId: "ses_agent_1", agentTurnId: "turn_4", runId: job.runId };
 
     // Deliveries of other turns in the same conversation must not make this run look delivered.
-    expect(await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), failureCode: "AGENT_TELEGRAM_PROCESSING_TIMEOUT" }))
+    expect(await conversationWakeupRunRepository.finishTurn({ ...turn, completedAt: new Date(), end: { code: "AGENT_TELEGRAM_PROCESSING_TIMEOUT", kind: "failed" } }))
       .toBe(true);
     const moved = await database().query("SELECT status, last_error_code FROM agent_schedules WHERE id = $1", [schedule.id]);
     expect(moved.rows[0]).toEqual({ last_error_code: "AGENT_CONVERSATION_WAKEUP_NOT_STARTED", status: "active" });
@@ -510,9 +524,9 @@ describeWithDatabase("conversation wake-ups", () => {
     await conversationWakeupRepository.bindDispatch(database(), next!, { ...handoff(), sessionId: "ses_agent_1", turnId: "turn_wakeup" });
     const own = { ...turn, agentTurnId: "turn_6", runId: again.runId };
     await conversationWakeupRunRepository.admitTurn(own);
-    expect(await conversationWakeupRunRepository.finishTurn({ ...own, completedAt: new Date(), agentTurnId: "turn_8", failureCode: null }))
+    expect(await conversationWakeupRunRepository.finishTurn({ ...own, completedAt: new Date(), agentTurnId: "turn_8", end: { askedPerson: false, kind: "ended" } }))
       .toBe(false);
-    expect(await conversationWakeupRunRepository.finishTurn({ ...own, completedAt: new Date(), failureCode: null })).toBe(true);
+    expect(await conversationWakeupRunRepository.finishTurn({ ...own, completedAt: new Date(), end: { askedPerson: false, kind: "ended" } })).toBe(true);
   });
 
   it("sweeps a run whose item ended: unstarted past its deadline, or with a lost turn", async () => {
