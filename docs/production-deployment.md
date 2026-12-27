@@ -776,6 +776,15 @@ the agent can draw itself; a failed write leaves `AGENT_OWN_AVATAR_SAVE_FAILED` 
 (`avatar` found or missing and the author kind, no personal data) and
 `AGENT_TELEGRAM_AVATAR_LOOKUP_FAILED` (`providerStatus` of a failed Telegram answer).
 
+A person may ask the agent for separate topics in their private chat (#644, tool `manage_chat_topics`). Telegram has one
+switch for the whole bot (`setMySettings.has_topics_enabled`), so the application keeps a mark for every chat
+(`private_topic_chats`) and holds the switch on while at least one needs it; do not change it in BotFather. A topic has its
+own conversation, ingress queue and sandbox session; memory, files, notes and reminders stay common, and reminders always
+come to the common chat. With topics off scenarios write to the common chat and remember their topic
+(`agent_schedules.home_topic_id`). `AGENT_PRIVATE_TOPIC_UNAVAILABLE` (warning) says that Telegram refused a message to a topic
+that is not there now and the message went to the common chat; a few after topics were switched off are expected.
+`AGENT_CHAT_TOPICS_PROVIDER_FAILED` carries Telegram's refusal to create, rename, delete or switch.
+
 Since v0.71.0 the owner may let in guests, people outside the family (#471): section `guests` of
 `owner_settings` (`manage_guest_access`) creates a one-time link (an `invitations` row with
 `kind = 'guest'`, the same code, lifetime and delivery as a family invitation) and turns a guest's tools
