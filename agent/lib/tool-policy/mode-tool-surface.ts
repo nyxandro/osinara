@@ -328,6 +328,8 @@ const TRUSTED_SCHEDULED_SURFACES: Readonly<Record<TrustedSurfaceKey, ToolMap>> =
     const {
       background_task: _backgroundTask,
       manage_behavior_preference: _manageBehaviorPreference,
+      // Topics of the chat change only at the person's request (#644).
+      manage_chat_topics: _manageChatTopics,
       // A scenario writes its own message; correcting an earlier one takes a person who asks for it.
       manage_own_message: _manageOwnMessage,
       manage_skill: _manageSkill,

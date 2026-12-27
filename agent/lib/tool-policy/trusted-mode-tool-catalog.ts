@@ -24,6 +24,7 @@ import listGroupHistory from "../tools/list_group_history.js";
 import listProactiveDeliveries from "../tools/list_proactive_deliveries.js";
 import listTelegramAttachments from "../tools/list_telegram_attachments.js";
 import manageAgentSchedule from "../tools/manage_agent_schedule.js";
+import manageChatTopics from "../tools/manage_chat_topics.js";
 import manageBehaviorPreference from "../tools/manage_behavior_preference.js";
 import manageMemory from "../tools/manage_memory.js";
 import manageMemoryThread from "../tools/manage_memory_thread.js";
@@ -85,6 +86,7 @@ export const TRUSTED_MODE_TOOLS: ToolMap = {
 export const PRIVATE_ONLY_TOOLS: ToolMap = {
   export_memory: exportMemory as unknown as AnyToolDefinition,
   get_memory_source: getMemorySource as unknown as AnyToolDefinition,
+  manage_chat_topics: manageChatTopics as unknown as AnyToolDefinition,
   manage_skill: manageSkill as unknown as AnyToolDefinition,
   notification_settings: notificationSettings as unknown as AnyToolDefinition,
   // Widgets work only in the private chat with the bot for now (owner's decision of 06.11.2026, #468).

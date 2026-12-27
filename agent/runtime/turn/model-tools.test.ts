@@ -85,6 +85,8 @@ const CHANGED_AFTER_RECORDING = new Set([
   "send_contact", "send_location", "send_poll", "send_voice_message", "send_widget", "update_widget", "web_search",
   // Arrived after the recording: background tasks (#519, 17.11.2026).
   "background_task",
+  // Separate topics of a private chat (#644, 27.12.2026).
+  "manage_chat_topics",
 ]);
 // The built-in `ask_question` left on 26.10.2026: buttons under the answer replaced it. The separate list
 // tools left on 04.11.2026 (#457): each list is an action of the tool that changes the same object. The

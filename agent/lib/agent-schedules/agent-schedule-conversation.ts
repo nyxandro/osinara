@@ -100,9 +100,8 @@ export async function requireConversationCapacity(
 type ScheduleChat = { message_thread_id: string | null; scope: AgentScheduleScope; telegram_chat_id: string };
 
 function isScheduleChat(auth: AgentScheduleAuthorization, schedule: ScheduleChat): boolean {
-  // A personal schedule is stored without a thread, exactly as it was created.
-  const currentThread = schedule.scope === "personal" ? null : auth.messageThreadId;
-  return auth.telegramChatId === schedule.telegram_chat_id && currentThread === schedule.message_thread_id;
+  // A private chat is one place for its person, whichever topic a task was set in (#644).
+  return auth.telegramChatId === schedule.telegram_chat_id && (schedule.scope === "personal" || auth.messageThreadId === schedule.message_thread_id);
 }
 
 /**
@@ -132,9 +131,13 @@ export async function rebindConversationSchedule(
   }
   const binding = await requireConversationBinding(client, auth);
   await requireConversationCapacity(client, auth.familyId, binding.ingressQueueId, schedule.id);
+  // A personal one follows its conversation into the topic, or out of it, that the person resumes it from.
   await client.query(
-    "UPDATE agent_schedules SET conversation_session_id = $2, ingress_queue_id = $3 WHERE id = $1",
-    [schedule.id, binding.conversationSessionId, binding.ingressQueueId],
+    `UPDATE agent_schedules SET conversation_session_id = $2, ingress_queue_id = $3,
+            message_thread_id = CASE WHEN scope = 'personal' THEN $4::bigint ELSE message_thread_id END,
+            forum_topic_id = CASE WHEN scope = 'personal' THEN $4::bigint ELSE forum_topic_id END
+      WHERE id = $1`,
+    [schedule.id, binding.conversationSessionId, binding.ingressQueueId, auth.forumTopicId],
   );
 }
 

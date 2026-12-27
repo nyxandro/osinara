@@ -103,6 +103,8 @@ interface ReplyButtonTarget {
   addresseeTelegramUserId: string;
   telegramChatId: string;
   telegramChatType: "group" | "private" | "supergroup";
+  /** The topic of a private chat the buttons are shown in (#644); absent anywhere else. */
+  messageThreadId?: string | null;
 }
 
 export const replyButtonRepository = {
@@ -120,13 +122,13 @@ export const replyButtonRepository = {
     const result = await database().query<SetRow>(
       `INSERT INTO telegram_reply_button_sets
          (token, origin, agent_session_id, agent_turn_id, telegram_chat_id, telegram_chat_type,
-          addressee_telegram_user_id, buttons, status, message_text, message_format)
-       VALUES ($1, 'turn', $2, $3, $4, $5, $6, $7::jsonb, 'staged', $8, $9)
+          addressee_telegram_user_id, buttons, status, message_text, message_format, message_thread_id)
+       VALUES ($1, 'turn', $2, $3, $4, $5, $6, $7::jsonb, 'staged', $8, $9, $10::bigint)
        ON CONFLICT (agent_turn_id) WHERE status = 'staged'
        DO UPDATE SET message_text = EXCLUDED.message_text
        RETURNING ${SET_COLUMNS}`,
       [input.token, input.agentSessionId, input.agentTurnId, input.telegramChatId, input.telegramChatType,
-        input.addresseeTelegramUserId, JSON.stringify(input.buttons), input.messageText, RICH_MESSAGE_FORMAT],
+        input.addresseeTelegramUserId, JSON.stringify(input.buttons), input.messageText, RICH_MESSAGE_FORMAT, input.messageThreadId ?? null],
     );
     return toSet(result.rows[0]!);
   },
@@ -335,14 +337,15 @@ export const replyButtonRepository = {
    * read, so most messages write nothing. A "read" button (#480) and an offered reminder (#636) stay,
    * so they do not count.
    */
-  async hasActiveForAddressee(input: { addresseeTelegramUserId: string; telegramChatId: string }): Promise<boolean> {
+  async hasActiveForAddressee(input: { addresseeTelegramUserId: string; messageThreadId: string | null; telegramChatId: string }): Promise<boolean> {
     const result = await database().query<{ offered: boolean }>(
       `SELECT EXISTS (
          SELECT 1 FROM telegram_reply_button_sets
           WHERE telegram_chat_id = $1 AND addressee_telegram_user_id = $2 AND status = 'active'
+            AND message_thread_id IS NOT DISTINCT FROM $3::bigint
             AND NOT jsonb_path_exists(buttons, '${STAYING_BUTTONS_JSON_PATH}')
        ) AS offered`,
-      [input.telegramChatId, input.addresseeTelegramUserId],
+      [input.telegramChatId, input.addresseeTelegramUserId, input.messageThreadId],
     );
     return result.rows[0]?.offered === true;
   },
@@ -357,6 +360,8 @@ export const replyButtonRepository = {
     addresseeTelegramUserId: string;
     /** The update of the message: a tap with an earlier update came first. */
     afterUpdateId: string;
+    /** The topic of a private chat the message was written in; null in its common chat and in a group. */
+    messageThreadId: string | null;
     telegramChatId: string;
     writtenAt: Date;
   }): Promise<ReplyButtonSet[]> {
@@ -365,6 +370,7 @@ export const replyButtonRepository = {
           SET status = 'dismissed', resolved_at = now()
         WHERE offered.telegram_chat_id = $1 AND offered.addressee_telegram_user_id = $2
           AND offered.status = 'active' AND offered.activated_at < $3
+          AND offered.message_thread_id IS NOT DISTINCT FROM $5::bigint
           AND NOT jsonb_path_exists(offered.buttons, '${STAYING_BUTTONS_JSON_PATH}')
           AND NOT EXISTS (
             SELECT 1 FROM telegram_ingress_updates AS tap
@@ -373,7 +379,7 @@ export const replyButtonRepository = {
                AND tap.payload #>> '{callback_query,from,id}' = offered.addressee_telegram_user_id
           )
         RETURNING ${SET_COLUMNS}`,
-      [input.telegramChatId, input.addresseeTelegramUserId, input.writtenAt, input.afterUpdateId],
+      [input.telegramChatId, input.addresseeTelegramUserId, input.writtenAt, input.afterUpdateId, input.messageThreadId],
     );
     return result.rows.map(toSet);
   },

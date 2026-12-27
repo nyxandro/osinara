@@ -54,6 +54,8 @@ interface PrepareTelegramGroupTurnContextInput {
   replyToSequenceId: string | null;
   /** The chat's clock (`chatTimezone`); null while it is unknown. */
   timezone: string | null;
+  /** Of a private chat: the turn also sees messages of its topics, because the chat does not use them now (#644). */
+  wholeChat?: boolean;
   /** Required for a group turn and forbidden for a private chat, which is direct by definition. */
   triggeredBy?: TelegramGroupTurnTrigger;
 }
@@ -258,6 +260,7 @@ export function createTelegramGroupTurnContextPreparer(
         "Не удалось загрузить историю личного разговора",
       );
     }
+    const place = { messageThreadId: input.messageThreadId, wholeChat: input.wholeChat === true };
     const page = cursor === null
       ? {
           entries: useConversationTimeline
@@ -265,6 +268,7 @@ export function createTelegramGroupTurnContextPreparer(
                 beforeSequence: input.currentSequence,
                 conversationId: input.conversationId!,
                 limit: TELEGRAM_GROUP_JOURNAL_CONTEXT_MESSAGES - CURRENT_TIMELINE_ENTRY_COUNT,
+                place,
               })
             : await dependencies.journal.listRecent({
             anchorEntryId: input.currentEntryId,
@@ -282,6 +286,7 @@ export function createTelegramGroupTurnContextPreparer(
             beforeSequence: input.currentSequence,
             conversationId: input.conversationId!,
             limit: TELEGRAM_GROUP_JOURNAL_CONTEXT_MESSAGES - CURRENT_TIMELINE_ENTRY_COUNT,
+            place,
           })
         : await dependencies.journal.listIncremental({
             afterSequence: cursor,

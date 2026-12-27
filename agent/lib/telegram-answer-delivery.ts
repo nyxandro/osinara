@@ -56,7 +56,7 @@ import type { WorkspaceAuthorization } from "./workspaces/workspace-repository.j
 export const TELEGRAM_ANSWER_PLAN_VERSION = 1;
 
 /** What the person's answer buttons are bound to, read by `replyButtonTarget`. */
-const REPLY_BUTTON_ATTRIBUTES = ["groupType", REMINDER_OFFERS_ATTRIBUTE, "telegramChatId", "telegramChatType", "telegramUserId"] as const;
+const REPLY_BUTTON_ATTRIBUTES = ["groupType", REMINDER_OFFERS_ATTRIBUTE, "telegramChatId", "telegramChatType", "telegramForumTopicId", "telegramUserId"] as const;
 
 export interface TelegramAnswerPlan {
   readonly agentSessionId: string;
@@ -320,7 +320,7 @@ export async function recordTelegramAnswerDelivered(input: {
         contentText: durableText,
         conversationId,
         deliveredAt,
-        messageThreadId: null,
+        messageThreadId: forumTopicId,
         replyToEntryId,
         telegramMessageIds: sent.map((message) => message.messageId),
       });

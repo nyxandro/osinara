@@ -78,7 +78,7 @@ function requirePositiveBigint(value: string, field: string): string {
 
 function requireAuthorization(input: ProactiveDeliveryAuthorization): void {
   const validPersonal = input.scope === "personal" && input.ownerUserId !== null &&
-    input.groupId === null && input.messageThreadId === null;
+    input.groupId === null;
   const validFamily = input.scope === "family" && input.ownerUserId === null &&
     input.groupId !== null;
   const validGroup = input.scope === "group" && input.ownerUserId === null &&
@@ -157,7 +157,11 @@ export const proactiveDeliveryRepository = {
 
   async listPendingContext(
     /** `timezone` is the chat's (`chatTimezone`); null while it is unknown. */
-    input: ProactiveDeliveryAuthorization & { applicationSessionId: string; now: Date; timezone: string | null },
+    input: ProactiveDeliveryAuthorization & {
+      applicationSessionId: string; now: Date; timezone: string | null;
+      /** Of a private chat that does not use topics now: deliveries of its topics came to the common chat too (#644). */
+      wholeChat?: boolean;
+    },
   ): Promise<{ context: string; cursor: string } | null> {
     requireAuthorization(input);
     if (!(input.now instanceof Date) || Number.isNaN(input.now.getTime())) {
@@ -193,7 +197,7 @@ export const proactiveDeliveryRepository = {
             AND owner_user_id IS NOT DISTINCT FROM $4::uuid
             AND group_id IS NOT DISTINCT FROM $5::uuid
             AND telegram_chat_id = $6
-            AND message_thread_id IS NOT DISTINCT FROM $7::bigint
+            AND ($11::boolean OR message_thread_id IS NOT DISTINCT FROM $7::bigint)
             AND delivered_at <= $8
             AND delivered_at >= $8 - ($9::text || ' days')::interval
           ORDER BY id DESC
@@ -210,6 +214,7 @@ export const proactiveDeliveryRepository = {
         input.now,
         PROACTIVE_DELIVERY_CONTEXT_MAX_AGE_DAYS,
         PROACTIVE_DELIVERY_CONTEXT_MAX_ITEMS,
+        input.wholeChat === true,
       ],
     );
     const records = mapRows(result.rows);
@@ -296,7 +301,8 @@ export const proactiveDeliveryRepository = {
           AND owner_user_id IS NOT DISTINCT FROM $3::uuid
           AND group_id IS NOT DISTINCT FROM $4::uuid
           AND telegram_chat_id = $5
-          AND message_thread_id IS NOT DISTINCT FROM $6::bigint
+          -- A person asks about their whole private chat, whichever topic a scenario wrote to.
+          AND (scope = 'personal' OR message_thread_id IS NOT DISTINCT FROM $6::bigint)
            AND ($7::proactive_delivery_source_kind IS NULL OR source_kind = $7)
            AND ($8::text IS NULL OR search_vector @@ websearch_to_tsquery('russian', $8))
            AND ($9::timestamptz IS NULL OR delivered_at >= $9)

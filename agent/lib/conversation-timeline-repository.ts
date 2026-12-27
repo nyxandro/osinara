@@ -4,6 +4,7 @@
  * Exports:
  * - `ConversationTimelineRecordResult`: idempotent inbound logical-entry identity.
  * - `RecordConversationAgentResponseInput`: successfully delivered agent response projection.
+ * - `TimelinePlace`: which part of a private chat a turn sees: its topic, the common chat, or all of it (#644).
  * - `conversationTimelineRepository`: conversation-scoped inbound, delivery, context, and retention.
  */
 import { AGENT_DISPLAY_NAME } from "./agent-name.js";
@@ -16,6 +17,7 @@ import { database } from "./database.js";
 import type { TelegramGroupJournalEntry } from "./telegram-group-journal-context.js";
 import {
   requireTelegramPositiveBigint,
+  telegramForumTopicId,
   telegramMessageContent,
   telegramMessageKind,
   telegramMessageSentAt,
@@ -67,6 +69,13 @@ export interface RecordConversationAgentResponseInput {
   messageThreadId: string | null;
   replyToEntryId: string | null;
   telegramMessageIds: readonly string[];
+}
+
+export interface TimelinePlace {
+  /** The topic, or null for the common chat. */
+  readonly messageThreadId: string | null;
+  /** Messages of every topic too: the chat does not use topics now. */
+  readonly wholeChat: boolean;
 }
 
 const TIMELINE_COLUMNS = `message.id, message.sequence_id::text, message.actor_kind,
@@ -164,6 +173,7 @@ async function list(input: {
   beforeSequence: string;
   conversationId: string;
   limit: number;
+  place: TimelinePlace;
 }): Promise<{ entries: TelegramGroupJournalEntry[]; omittedBeforeSequence: string | null }> {
   const result = await database().query<TimelineRow>(
     `WITH eligible AS (
@@ -173,10 +183,11 @@ async function list(input: {
          AND ($2::bigint IS NULL OR message.sequence_id > $2)
          AND message.sequence_id < $3::bigint
          AND ($4::uuid IS NULL OR message.application_session_id IS DISTINCT FROM $4)
+         AND ($6::boolean OR message.message_thread_id IS NOT DISTINCT FROM $7::bigint)
        ORDER BY message.sequence_id DESC LIMIT $5
      ) SELECT * FROM eligible ORDER BY sequence_id::bigint`,
     [input.conversationId, input.afterSequence, input.beforeSequence,
-      input.applicationSessionId, input.limit],
+      input.applicationSessionId, input.limit, input.place.wholeChat, input.place.messageThreadId],
   );
   const total = Number(result.rows[0]?.total_count ?? 0);
   const entries = result.rows.map(project);
@@ -203,6 +214,7 @@ export const conversationTimelineRepository = {
     beforeSequence: string;
     conversationId: string;
     limit: number;
+    place: TimelinePlace;
   }) {
     return await list(input);
   },
@@ -211,6 +223,7 @@ export const conversationTimelineRepository = {
     beforeSequence: string;
     conversationId: string;
     limit: number;
+    place: TimelinePlace;
   }): Promise<TelegramGroupJournalEntry[]> {
     return (await list({ ...input, afterSequence: null, applicationSessionId: null })).entries;
   },
@@ -280,13 +293,13 @@ export const conversationTimelineRepository = {
         `INSERT INTO telegram_group_messages
            (conversation_id, group_id, sequence_id, actor_kind, actor_id, telegram_message_id,
             telegram_user_id, sender_username, sender_display_name, sender_is_bot, message_kind,
-            content_text, reply_to_message_id, reply_to_entry_id, reply_to_sequence_id, sent_at)
-         VALUES ($1, $2, $3, 'user', $4, $5, $6, $7, $8, false, $9, $10, $11, $12, $13, $14)
+            content_text, reply_to_message_id, reply_to_entry_id, reply_to_sequence_id, sent_at, message_thread_id)
+         VALUES ($1, $2, $3, 'user', $4, $5, $6, $7, $8, false, $9, $10, $11, $12, $13, $14, $15)
          RETURNING id`,
         [conversationId, conversation.telegram_group_id, sequenceId, `telegram:${sender.id}`,
           messageId, sender.id, sender.username ?? null, telegramSenderDisplayName(message),
           telegramMessageKind(message), telegramMessageContent(message), replyMessageId,
-          reply?.entry_id ?? null, reply?.sequence_id ?? null, telegramMessageSentAt(message)],
+          reply?.entry_id ?? null, reply?.sequence_id ?? null, telegramMessageSentAt(message), telegramForumTopicId(message)],
       );
       const entryId = inserted.rows[0]!.id;
       await client.query(

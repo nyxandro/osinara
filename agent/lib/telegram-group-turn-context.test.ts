@@ -109,6 +109,7 @@ describe("Telegram group turn context", () => {
       beforeSequence: "100",
       conversationId: "conversation-personal-1",
       limit: 99,
+      place: { messageThreadId: null, wholeChat: false },
     });
     expect(result.durableMessage).toContain("Личный контекст");
     expect(result.durableMessage.length).toBeLessThanOrEqual(12_000);

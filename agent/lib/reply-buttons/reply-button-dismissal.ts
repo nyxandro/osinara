@@ -9,6 +9,8 @@
  * Key constructs:
  * - Only the addressee's own message counts. Another participant's message, the bot's next message
  *   and a reminder leave the buttons alone.
+ * - In a private chat with topics only the buttons of the same topic go (#644): a question waiting in another one is
+ *   another conversation. A group keeps its rule: one set for the whole chat.
  * - Only buttons that were visible before the message was written go: a set the agent offered
  *   after it, in answer to it, stays. So does a set whose tap came before the message and still
  *   waits to be decided: the two can be decided out of order, and the tap was first.
@@ -18,6 +20,7 @@
 import type { TelegramMessage } from "../../runtime/telegram/inbound.js";
 
 import { AppError } from "../app-error.js";
+import { telegramForumTopicId } from "../telegram-group-message-storage.js";
 import { DISMISSED_REPLY_CAPTION } from "./reply-button-contract.js";
 import { replyButtonRepository } from "./reply-button-repository.js";
 import { replyButtonTelegram, type ReplyButtonTelegram } from "./reply-button-telegram.js";
@@ -25,6 +28,10 @@ import { replyButtonTelegram, type ReplyButtonTelegram } from "./reply-button-te
 interface ReplyButtonDismissalDependencies {
   repository: Pick<typeof replyButtonRepository, "dismissForAddressee">;
   telegram: Pick<ReplyButtonTelegram, "settle">;
+}
+
+function privateTopicOf(message: TelegramMessage): string | null {
+  return message.chat.type === "private" ? telegramForumTopicId(message) : null;
 }
 
 function writtenAt(message: TelegramMessage): Date {
@@ -41,6 +48,7 @@ export function createReplyButtonDismissal(dependencies: ReplyButtonDismissalDep
     const dismissed = await dependencies.repository.dismissForAddressee({
       addresseeTelegramUserId: message.from.id,
       afterUpdateId: updateId,
+      messageThreadId: privateTopicOf(message),
       telegramChatId: message.chat.id,
       writtenAt: writtenAt(message),
     });
@@ -63,6 +71,7 @@ export async function hasReplyButtonsToDismiss(message: TelegramMessage): Promis
   if (message.from === undefined || message.from.isBot) return false;
   return await replyButtonRepository.hasActiveForAddressee({
     addresseeTelegramUserId: message.from.id,
+    messageThreadId: privateTopicOf(message),
     telegramChatId: message.chat.id,
   });
 }

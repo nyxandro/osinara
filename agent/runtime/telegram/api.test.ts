@@ -108,6 +108,48 @@ describe("group send gate", () => {
   });
 });
 
+describe("a private chat's topic that is not there now (#644)", () => {
+  const lost = () => new Response(JSON.stringify({ description: "Bad Request: message thread not found", ok: false }), { status: 400 });
+  const sent = () => new Response(JSON.stringify({ ok: true, result: { message_id: 7 } }));
+  const call = async (chatId: string, method: string, answers: Array<() => Response>) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fetchMock = vi.fn<typeof fetch>(async () => answers.shift()!());
+    const response = await callTelegramApi({ body: { chat_id: chatId, message_thread_id: 700, text: "сводка" }, botToken: "t", fetch: fetchMock, method });
+    const bodies = fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)) as unknown);
+    const logged = warn.mock.calls.map(([line]) => String(line));
+    warn.mockRestore();
+    return { bodies, logged, response };
+  };
+
+  it("sends the refused message once to the common chat", async () => {
+    const { bodies, logged, response } = await call("101", "sendRichMessage", [lost, sent]);
+    expect(bodies).toEqual([{ chat_id: "101", message_thread_id: 700, text: "сводка" }, { chat_id: "101", text: "сводка" }]);
+    expect(response.ok).toBe(true);
+    expect(logged.join()).toContain("AGENT_PRIVATE_TOPIC_UNAVAILABLE");
+  });
+
+  it("does the same with an uploaded file", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const form = new FormData();
+    form.set("chat_id", "101");
+    form.set("message_thread_id", "700");
+    form.set("photo", new Blob(["x"]), "p.jpg");
+    const threads: unknown[] = [];
+    const answers = [lost, sent];
+    const fetchMock = vi.fn<typeof fetch>(async (_url, init) => { threads.push((init?.body as FormData).get("message_thread_id")); return answers.shift()!(); });
+    expect((await callTelegramApi({ botToken: "t", fetch: fetchMock, form, method: "sendPhoto" })).ok).toBe(true);
+    expect(threads).toEqual(["700", null]);
+    warn.mockRestore();
+  });
+
+  it("leaves a group's refusal, another refusal and the management of a topic as they are", async () => {
+    expect((await call("-1001", "sendMessage", [lost])).bodies).toHaveLength(1);
+    expect((await call("101", "deleteForumTopic", [lost])).bodies).toHaveLength(1);
+    const other = () => new Response(JSON.stringify({ description: "Bad Request: chat not found", ok: false }), { status: 400 });
+    expect((await call("101", "sendMessage", [other])).bodies).toHaveLength(1);
+  });
+});
+
 describe("sendTelegramMessage", () => {
   it("extracts the posted message id and chat id from Telegram's response", async () => {
     const fetchMock = vi.fn().mockResolvedValue(

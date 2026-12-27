@@ -162,12 +162,14 @@ export const scheduleCheckRepository = {
 
   /** The sandbox of the schedule's chat; null while the chat has no live conversation to take it from. */
   async chatSandbox(check: DueScheduleCheck): Promise<LiveConversationSession | null> {
+    // A person's separate scenario only writes to a topic (#644): nobody may have talked there, so its sandbox is the common chat's.
+    const topicOnlyShown = check.scope === "personal" && check.executionContext !== "conversation";
     return await inTransaction((client) => loadLiveConversationSession(client, {
       baseContinuationToken: conversationCanonicalRouteToken({
         groupId: check.scope === "family" ? check.groupId : null,
-        messageThreadId: check.messageThreadId,
+        messageThreadId: topicOnlyShown ? null : check.messageThreadId,
         telegramChatId: check.telegramChatId,
-        telegramForumTopicId: check.forumTopicId,
+        telegramForumTopicId: topicOnlyShown ? null : check.forumTopicId,
       }),
       // A separate scenario belongs to its chat, not to one conversation of it.
       ...(check.executionContext === "conversation" ? { conversationSessionId: check.conversationSessionId } : {}),
