@@ -33,6 +33,8 @@ export interface ApprovalAuthRow {
   telegram_chat_id: string;
   telegram_chat_type: TelegramChatType;
   telegram_message_id: string;
+  /** The topic of the conversation that asked. */
+  telegram_forum_topic_id: string | null;
   telegram_message_thread_id: string | null;
   /** The conversation session's sandbox id (`conversation_sessions.thread_id`). */
   thread_id: string;
@@ -152,6 +154,8 @@ export async function resolveCurrentApprovalAuth(client: PoolClient, row: Approv
       telegramActorId: row.expected_telegram_user_id,
       telegramActorKind: "telegram_user",
       ...(row.telegram_message_thread_id === null ? {} : { telegramMessageThreadId: row.telegram_message_thread_id }),
+      // Of a private chat (#644): without it what the turn sets after the button would leave the topic.
+      ...(row.scope === "personal" && row.telegram_forum_topic_id !== null ? { telegramForumTopicId: row.telegram_forum_topic_id } : {}),
       telegramUserId: row.expected_telegram_user_id,
       ...(group ? { groupId: group.id, groupType: group.type } : {}),
       ...(group && group.type !== "family_private" ? { toolAllowlist: group.tool_allowlist } : {}),

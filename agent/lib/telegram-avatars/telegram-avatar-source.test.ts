@@ -36,7 +36,7 @@ function photos(sizes: Array<[number, number]>) {
 describe("createTelegramAvatarSource", () => {
   it("asks for the current photo only and takes the largest size up to 640 px", async () => {
     const profilePhotos = vi.fn().mockResolvedValue(photos([[160, 8_000], [320, 25_000], [640, 76_000], [1280, 300_000]]));
-    const source = createTelegramAvatarSource({ download: vi.fn(), profilePhotos });
+    const source = createTelegramAvatarSource({ download: vi.fn(), me: vi.fn(), profilePhotos });
 
     await expect(source.lookup("101")).resolves.toEqual({
       photo: { fileId: "file-640", fileUniqueId: "unique-2", height: 640, size: 76_000, width: 640 },
@@ -48,6 +48,7 @@ describe("createTelegramAvatarSource", () => {
   it("reads an empty photo list as no avatar: no photo and a hidden one look the same to a bot", async () => {
     const source = createTelegramAvatarSource({
       download: vi.fn(),
+      me: vi.fn(),
       profilePhotos: vi.fn().mockResolvedValue({ body: { ok: true, result: { photos: [], total_count: 0 } }, ok: true, status: 200 }),
     });
 
@@ -57,6 +58,7 @@ describe("createTelegramAvatarSource", () => {
   it("reads Telegram's «user not found» for a person who writes in the chat as no avatar", async () => {
     const source = createTelegramAvatarSource({
       download: vi.fn(),
+      me: vi.fn(),
       profilePhotos: vi.fn().mockResolvedValue({
         body: { description: "Bad Request: user not found", error_code: 400, ok: false },
         ok: false,
@@ -70,6 +72,7 @@ describe("createTelegramAvatarSource", () => {
   it("refuses any other failed answer with a code the model can act on", async () => {
     const source = createTelegramAvatarSource({
       download: vi.fn(),
+      me: vi.fn(),
       profilePhotos: vi.fn().mockResolvedValue({
         body: { description: "Too Many Requests: retry after 5", error_code: 429, ok: false },
         ok: false,
@@ -85,6 +88,7 @@ describe("createTelegramAvatarSource", () => {
   it("refuses a transport failure the same way", async () => {
     const source = createTelegramAvatarSource({
       download: vi.fn(),
+      me: vi.fn(),
       profilePhotos: vi.fn().mockRejectedValue(new TypeError("fetch failed")),
     });
 
@@ -94,6 +98,7 @@ describe("createTelegramAvatarSource", () => {
   it("refuses a malformed answer instead of guessing a photo", async () => {
     const source = createTelegramAvatarSource({
       download: vi.fn(),
+      me: vi.fn(),
       profilePhotos: vi.fn().mockResolvedValue({ body: { ok: true, result: { photos: "none" } }, ok: true, status: 200 }),
     });
 
@@ -102,7 +107,7 @@ describe("createTelegramAvatarSource", () => {
 
   it("downloads the chosen size as a Telegram photo and accepts only JPEG bytes", async () => {
     const download = vi.fn().mockResolvedValueOnce(JPEG).mockResolvedValueOnce(Buffer.from("<html>"));
-    const source = createTelegramAvatarSource({ download, profilePhotos: vi.fn() });
+    const source = createTelegramAvatarSource({ download, me: vi.fn(), profilePhotos: vi.fn() });
     const photo = { fileId: "file-640", fileUniqueId: "unique-2", height: 640, size: 76_000, width: 640 };
 
     await expect(source.download(photo)).resolves.toEqual(JPEG);
@@ -120,6 +125,7 @@ describe("createTelegramAvatarSource", () => {
 
   it("reports a failed download as an avatar failure, not as a file the person should send again", async () => {
     const source = createTelegramAvatarSource({
+      me: vi.fn(),
       download: vi.fn().mockRejectedValue(new AppError("AGENT_ATTACHMENT_DOWNLOAD_FAILED", "Не удалось получить файл из Telegram. Отправьте его ещё раз")),
       profilePhotos: vi.fn(),
     });
@@ -127,5 +133,15 @@ describe("createTelegramAvatarSource", () => {
     await expect(source.download({ fileId: "file-640", fileUniqueId: "unique-2", height: 640, width: 640 })).rejects.toMatchObject({
       contract: { code: "AGENT_TELEGRAM_AVATAR_DOWNLOAD_FAILED", retryable: false, sideEffectStatus: "not_started" },
     });
+  });
+
+  it("learns the bot's own id from Telegram and refuses an answer without one", async () => {
+    const source = (body: unknown, ok = true) => createTelegramAvatarSource({
+      download: vi.fn(), me: async () => ({ body, ok, status: ok ? 200 : 500 }), profilePhotos: vi.fn(),
+    });
+
+    await expect(source({ ok: true, result: { id: 777, is_bot: true } }).ownUserId()).resolves.toBe("777");
+    await expect(source({ ok: true, result: {} }).ownUserId()).rejects.toMatchObject({ code: "AGENT_TELEGRAM_AVATAR_RESPONSE_INVALID" });
+    await expect(source({ ok: false }, false).ownUserId()).rejects.toMatchObject({ contract: { code: "AGENT_TELEGRAM_AVATAR_LOOKUP_FAILED" } });
   });
 });

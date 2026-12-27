@@ -12,6 +12,9 @@
  *   behind with old words and none appears out of its place in the chat.
  * - Asked to answer somebody, the production model now and then wrote the answer over an old message. The words of the
  *   description did not end that, so a text that is no correction of the message is refused.
+ * - A deletion cannot be undone, so a message named by number goes only when it begins with the words the model gives
+ *   for it (`own-messages/own-message-beginning.ts`). A person's Telegram reply names the message by itself, and may
+ *   stand under a later part of a long answer, so its words are not compared.
  * - Buttons that wait for a press stay under the corrected message with their own markup. The caption of
  *   a choice already made goes away with the old words; its link and copy buttons stay. A copy button never
  *   outlives the words it copies. Buttons dismissed while the edit was on its way get their caption back.
@@ -34,6 +37,7 @@ import { AppError, isAppError } from "../app-error.js";
 import { withGroupMessageLinks } from "../message-links/answer-messages.js";
 import { MESSAGE_NUMBER_PATTERN } from "../message-links/message-reference.js";
 import { ModelFacingError } from "../model-facing-error.js";
+import { beginsWith, otherMessageRefusal, severalMessagesRefusal } from "../own-messages/own-message-beginning.js";
 import { ownMessageRepository, type OwnMessage, type OwnMessageChoice } from "../own-messages/own-message-repository.js";
 import { ownMessageTelegram } from "../own-messages/own-message-telegram.js";
 import {
@@ -69,6 +73,7 @@ export interface ManageOwnMessageDependencies {
 }
 
 const TEXT_MAX_LENGTH = 30_000;
+const BEGINNING_MAX_LENGTH = 300;
 const PREVIOUS_TEXT_MAX_CHARACTERS = 4_000;
 const UNCONFIRMED_EDIT_PAUSE_MS = 2_000;
 const STEM_CHARACTERS = 4;
@@ -86,14 +91,19 @@ const inputSchema = flatActionInput(z.discriminatedUnion("action", [
     text: z.string().max(TEXT_MAX_LENGTH).refine((text) => text.trim() !== "")
       .describe("The whole message as it must read now, not only the corrected place; markup, files and links as in an answer"),
   }).strict(),
-  z.object({ action: z.literal("delete"), message }).strict(),
+  z.object({
+    action: z.literal("delete"),
+    message,
+    startsWith: z.string().trim().min(1).max(BEGINNING_MAX_LENGTH).optional()
+      .describe("The first five to ten words of the message to delete, copied as they stand in it. Required with a number and useful with \"last\"; with \"pointed\" leave it out"),
+  }).strict(),
 ]));
 
-type Input = { readonly action: "delete"; readonly which: OwnMessageChoice } |
+type Input = { readonly action: "delete"; readonly beginning: string | null; readonly which: OwnMessageChoice } |
   { readonly action: "edit"; readonly text: string; readonly which: OwnMessageChoice };
 
 const EDITED_NEXT_STEP =
-  `Сообщение уже исправлено, но уведомления об этом люди не получили. Если изменилось важное, скажи об этом одной короткой фразой и не повторяй весь текст. Если говорить нечего, заверши ход ровно строкой ${EMPTY_DELIVERY_MARKER}.`;
+  `Сообщение уже исправлено, но уведомления об этом люди не получили. Если изменилось важное, скажи об этом одной короткой фразой и не повторяй весь текст. Если говорить нечего или человек просил ничего не присылать, заверши ход ровно строкой ${EMPTY_DELIVERY_MARKER}.`;
 const ALREADY_GONE_NEXT_STEP =
   "Этого сообщения в чате уже не было: его удалил кто-то раньше. Если человек имел в виду другое сообщение, найди его номер в истории; иначе скажи коротко, что сообщения уже нет.";
 const DELETED_NEXT_STEP =
@@ -118,14 +128,15 @@ function choiceOf(value: string): OwnMessageChoice | null {
 function parseInput(raw: unknown): Input {
   const parsed = inputSchema.safeParse(raw);
   const which = parsed.success ? choiceOf(parsed.data.message) : null;
-  if (!parsed.success || which === null) {
+  const beginning = parsed.success && parsed.data.action === "delete" ? parsed.data.startsWith ?? null : null;
+  if (!parsed.success || which === null || (parsed.data.action === "delete" && which.kind === "number" && beginning === null)) {
     throw correctable(
       "AGENT_OWN_MESSAGE_INPUT_INVALID",
       "Параметры не прошли проверку.",
-      "Для edit передай message и text, для delete только message. message — номер сообщения после # из истории, \"last\" или \"pointed\". text — сообщение целиком, до 30000 знаков. Затем повтори вызов один раз.",
+      "Для edit передай message и text, для delete — message и, если это номер, startsWith: первые слова удаляемого сообщения. message — номер сообщения после # из истории, \"last\" или \"pointed\". text — сообщение целиком, до 30000 знаков. Затем повтори вызов один раз.",
     );
   }
-  return parsed.data.action === "edit" ? { action: "edit", text: parsed.data.text, which } : { action: "delete", which };
+  return parsed.data.action === "edit" ? { action: "edit", text: parsed.data.text, which } : { action: "delete", beginning, which };
 }
 
 function attribute(ctx: ToolContext, name: string): string | null {
@@ -133,14 +144,37 @@ function attribute(ctx: ToolContext, name: string): string | null {
   return typeof value === "string" && value !== "" ? value : null;
 }
 
-/** The message to change, or the reason why it is not the asker's to change. */
-async function changeableMessage(dependencies: ManageOwnMessageDependencies, input: Input, ctx: ToolContext, chatId: string): Promise<OwnMessage> {
+function conversationOf(ctx: ToolContext): string {
   const conversationId = attribute(ctx, "telegramConversationId");
   if (conversationId === null) {
     throw new AppError("AGENT_OWN_MESSAGE_CONTEXT_INVALID", "Не удалось определить чат, в котором нужно изменить сообщение");
   }
+  return conversationId;
+}
+
+/** In an external group a stranger may have changed only what answered them. */
+function isStranger(ctx: ToolContext): boolean {
+  return attribute(ctx, "groupType") === "external" && attribute(ctx, "role") === "external";
+}
+
+/** Numbers of the agent's recent messages that begin with the quoted words and that the asker may have deleted. */
+async function numbersByWords(dependencies: ManageOwnMessageDependencies, ctx: ToolContext, beginning: string): Promise<string[]> {
+  let recent: Awaited<ReturnType<typeof ownMessageRepository.recent>>;
+  try {
+    recent = await dependencies.messages.recent(conversationOf(ctx));
+  } catch (cause) {
+    throw new AppError("AGENT_OWN_MESSAGE_LOOKUP_FAILED", "Не удалось сверить сообщение с историей чата, ничего не удалено", { cause });
+  }
+  const asker = attribute(ctx, "telegramUserId");
+  return recent
+    .filter((message) => beginsWith(message.contentText, beginning) && (!isStranger(ctx) || message.addresseeTelegramUserId === asker))
+    .map((message) => message.number);
+}
+
+/** The message to change, or the reason why it is not the asker's to change. */
+async function changeableMessage(dependencies: ManageOwnMessageDependencies, input: Input, ctx: ToolContext, chatId: string): Promise<OwnMessage> {
   const found = await dependencies.messages.find({
-    conversationId,
+    conversationId: conversationOf(ctx),
     currentEntryId: attribute(ctx, "telegramTimelineEntryId"),
     forumTopicId: attribute(ctx, "telegramForumTopicId"),
     telegramChatId: chatId,
@@ -153,6 +187,11 @@ async function changeableMessage(dependencies: ManageOwnMessageDependencies, inp
       "Если нужно ответить человеку или что-то ему сказать, этот инструмент не нужен: напиши слова обычным ответом. Если нужно исправить прежнее сообщение, найди его в истории чата и повтори вызов один раз с его номером или \"last\". Если его там нет, скажи, что изменить его не получится.",
     );
   }
+  if (input.action === "delete" && input.which.kind === "number" && input.beginning !== null && found?.own !== true) {
+    // A number missed by one is often a person's message: the refusals below would end the matter there.
+    const numbers = await numbersByWords(dependencies, ctx, input.beginning);
+    if (numbers.length > 0) throw otherMessageRefusal(null, input.which.number, numbers);
+  }
   if (found === null) {
     throw correctable(
       "AGENT_OWN_MESSAGE_NOT_FOUND",
@@ -163,7 +202,7 @@ async function changeableMessage(dependencies: ManageOwnMessageDependencies, inp
   if (!found.own) {
     throw refusal("AGENT_OWN_MESSAGE_NOT_YOURS", "Это сообщение написал не ты.", "Не повторяй вызов. Скажи, что менять и удалять можешь только свои сообщения.");
   }
-  if (attribute(ctx, "groupType") === "external" && attribute(ctx, "role") === "external") {
+  if (isStranger(ctx)) {
     const asker = attribute(ctx, "telegramUserId");
     if (asker === null || found.addresseeTelegramUserId !== asker) {
       throw refusal(
@@ -351,9 +390,19 @@ async function editMessage(dependencies: ManageOwnMessageDependencies, input: In
   };
 }
 
-async function deleteMessage(dependencies: ManageOwnMessageDependencies, input: Input, ctx: ToolContext) {
+async function deleteMessage(dependencies: ManageOwnMessageDependencies, input: Input & { action: "delete" }, ctx: ToolContext) {
   const { chatId } = requireTelegramDeliveryTarget(ctx);
   const found = await changeableMessage(dependencies, input, ctx, chatId);
+  if (input.which.kind !== "replied" && input.beginning !== null) {
+    if (!beginsWith(found.contentText, input.beginning)) {
+      throw otherMessageRefusal(found, found.number, await numbersByWords(dependencies, ctx, input.beginning));
+    }
+    // A group shows the numbers; in a private chat the model guesses them, and equal beginnings would hide a wrong guess.
+    if (input.which.kind === "number" && attribute(ctx, "telegramChatType") === "private") {
+      const numbers = await numbersByWords(dependencies, ctx, input.beginning);
+      if (numbers.length > 1) throw severalMessagesRefusal(numbers);
+    }
+  }
   const { removed } = await dependencies.telegram.delete({ chatId, messageIds: found.telegramMessageIds });
   const projectionCompleted = await recorded(ctx, async () => {
     await dependencies.buttons.dismissForMessage(chatId, found.telegramMessageIds.at(-1)!);
@@ -400,9 +449,9 @@ export function createManageOwnMessageTool(dependencies: ManageOwnMessageDepende
       "Correct (edit) or remove (delete) a message you sent to this chat earlier.",
       "It never answers anybody: an edit replaces your old words and notifies nobody. To answer or tell something, just write your answer.",
       "Use edit when a person points out a mistake in it, asks to change or add something in it (a list, a plan, an announcement), or when you notice your own mistake. text is the whole message as it must read now.",
-      "Use delete only when asked to remove your message; Telegram allows it for 48 hours.",
+      "Use delete only when asked to remove your message; Telegram allows it for 48 hours. A number needs startsWith too.",
       "A GIF, a voice message, a place, a poll or a forwarded message can only be deleted. Buttons that wait for a press stay by themselves; link and copy buttons of a message without such buttons must be written in text again.",
-      "Change one message per call and wait for its result. Then follow nextStep; on an error follow correction.",
+      "One message per call, then follow nextStep.",
     ].join(" "),
     inputSchema,
     async execute(rawInput, ctx) {

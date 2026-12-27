@@ -26,6 +26,7 @@ import { isObject, parseJsonObject, type JsonObject } from "../../runtime/json.j
 import { parseTelegramUpdate, type TelegramMessage, type TelegramUpdate } from "../../runtime/telegram/inbound.js";
 import type { MessageCaptureOutcome } from "../message-capture.js";
 import { isTelegramUpdateQueued } from "../telegram-ingress-repository.js";
+import { telegramForumTopicId } from "../telegram-group-message-storage.js";
 import { apiKeyDeliveredModelText } from "../telegram-model-placeholders.js";
 import { apiKeyEnvironmentNames, type ApiKeyEncryptedValue } from "./api-key-contract.js";
 import { encryptApiKeyValue, API_KEY_ENCRYPTION_KEY_ENVIRONMENT_NAME } from "./api-key-crypto.js";
@@ -51,7 +52,7 @@ export interface ApiKeyIntakeDependencies {
   store: typeof apiKeyRepository.storeValue;
   telegram: {
     deleteMessage(chatId: string, messageId: string): Promise<void>;
-    sendMessage(chatId: string, text: string): Promise<void>;
+    sendMessage(chatId: string, text: string, messageThreadId: string | null): Promise<void>;
   };
 }
 
@@ -106,9 +107,9 @@ function noticeInPlaceOfKey(message: TelegramMessage, updateId: string, name: st
 }
 
 export function createApiKeyIntake(dependencies: ApiKeyIntakeDependencies) {
-  const notify = async (chatId: string, text: string): Promise<void> => {
+  const notify = async (message: TelegramMessage, text: string): Promise<void> => {
     try {
-      await dependencies.telegram.sendMessage(chatId, text);
+      await dependencies.telegram.sendMessage(message.chat.id, text, telegramForumTopicId(message));
     } catch (error) {
       console.error(JSON.stringify({ code: "AGENT_API_KEY_NOTICE_FAILED", error: errorText(error) }));
     }
@@ -135,14 +136,14 @@ export function createApiKeyIntake(dependencies: ApiKeyIntakeDependencies) {
     }
   };
 
-  const confirmStored = async (chatId: string, messageId: string, name: string, applied: boolean): Promise<void> => {
-    const removed = await deleted(chatId, messageId);
-    await notify(chatId, storedNotice(name, removed, applied));
+  const confirmStored = async (message: TelegramMessage, name: string, applied: boolean): Promise<void> => {
+    const removed = await deleted(message.chat.id, message.messageId);
+    await notify(message, storedNotice(name, removed, applied));
   };
 
-  const withhold = async (chatId: string, messageId: string, text: string): Promise<void> => {
-    const removed = await deleted(chatId, messageId);
-    await notify(chatId, removed ? text : `${text}\n\n⚠️ Не удалось удалить это сообщение — удалите его вручную.`);
+  const withhold = async (message: TelegramMessage, text: string): Promise<void> => {
+    const removed = await deleted(message.chat.id, message.messageId);
+    await notify(message, removed ? text : `${text}\n\n⚠️ Не удалось удалить это сообщение — удалите его вручную.`);
   };
 
   // A crash after storing may have left the message in the chat; it is deleted again, quietly.
@@ -178,7 +179,7 @@ export function createApiKeyIntake(dependencies: ApiKeyIntakeDependencies) {
     if (intake.kind === "guarded") {
       if (text.kind === "ordinary") return FORWARDED;
       console.info(JSON.stringify({ code: "AGENT_API_KEY_LATE_MESSAGE_WITHHELD", name: intake.name }));
-      waitUntil(withhold(chatId, message.messageId, GUARDED_NOTICE));
+      waitUntil(withhold(message, GUARDED_NOTICE));
       return CONSUMED;
     }
     if (text.kind === "key") {
@@ -191,22 +192,22 @@ export function createApiKeyIntake(dependencies: ApiKeyIntakeDependencies) {
       });
       if (!stored) {
         console.info(JSON.stringify({ code: "AGENT_API_KEY_INTAKE_CLOSED", name: intake.name }));
-        waitUntil(withhold(chatId, message.messageId, endedNotice(intake.name)));
+        waitUntil(withhold(message, endedNotice(intake.name)));
         return CONSUMED;
       }
       console.info(JSON.stringify({ code: "AGENT_API_KEY_VALUE_STORED", name: intake.name }));
       const applied = await apply(intake.name);
       const notice = noticeInPlaceOfKey(message, updateId, intake.name, applied);
-      waitUntil(confirmStored(chatId, message.messageId, intake.name, applied));
+      waitUntil(confirmStored(message, intake.name, applied));
       return notice;
     }
     if (text.kind === "secret") {
-      waitUntil(withhold(chatId, message.messageId,
+      waitUntil(withhold(message,
         `В сообщении похоже был ключ вместе с другим текстом, поэтому я его удалил и агенту не передал. Пришлите только сам ключ, без других слов — жду ключ «${intake.name}».`));
       return CONSUMED;
     }
-    await dependencies.cancel({ keyId: intake.keyId, telegramChatId: chatId });
-    waitUntil(notify(chatId, `Ожидание ключа «${intake.name}» отменено: сообщение не похоже на ключ, передаю его агенту.`));
+    if (!await dependencies.cancel({ keyId: intake.keyId, telegramChatId: chatId, writtenIn: { messageThreadId: telegramForumTopicId(message) } })) return FORWARDED;
+    waitUntil(notify(message, `Ожидание ключа «${intake.name}» отменено: сообщение не похоже на ключ, передаю его агенту.`));
     return FORWARDED;
   };
 }

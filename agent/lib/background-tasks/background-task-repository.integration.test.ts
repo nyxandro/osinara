@@ -24,6 +24,7 @@ import { listRunningRootTurns } from "../../runtime/turn/journal-repository.js";
 import { newTestSession } from "../../runtime/turn/turn.integration-fixtures.js";
 import { startTurn } from "../../runtime/turn/turn-start.js";
 import { BACKGROUND_TASK_CONCURRENCY, BACKGROUND_TASK_EVENT_ATTEMPTS, BACKGROUND_TASK_EVENT_LEASE_MS } from "./background-task-config.js";
+import { backgroundTaskContextRepository } from "./background-task-context.js";
 import { backgroundTaskEventRepository } from "./background-task-event-repository.js";
 import { backgroundTaskMessageRepository } from "./background-task-message-repository.js";
 import { backgroundTaskRepository } from "./background-task-repository.js";
@@ -72,6 +73,21 @@ describeWithDatabase("background task repository", () => {
     expect(repeated.id).toBe(first.id);
     expect(other.id).not.toBe(first.id);
     await expect(database().query("UPDATE background_tasks SET state = 'paused' WHERE id = $1", [first.id])).rejects.toThrow();
+  });
+
+  it("finds a task of a private chat's topic from anywhere in the chat, and a group's only in its topic (#644)", async () => {
+    const task = await createTestTask(fixture);
+    const chat = { forumTopicId: null, telegramChatId: task.telegramChatId };
+    const found = async (type: string) => {
+      await database().query("UPDATE background_tasks SET forum_topic_id = 700, telegram_chat_type = $2 WHERE id = $1", [task.id, type]);
+      return [
+        (await backgroundTaskRepository.findInChat(task.id, chat))?.id, (await backgroundTaskRepository.listInChat(chat, T0, 5)).map(({ id }) => id),
+        (await backgroundTaskContextRepository.listForContext(chat)).map(({ id }) => id),
+      ];
+    };
+
+    expect(await found("private")).toEqual([task.id, [task.id], [task.id]]);
+    expect(await found("supergroup")).toEqual([undefined, [], []]);
   });
 
   it("runs three tasks and queues the fourth until a place frees", async () => {

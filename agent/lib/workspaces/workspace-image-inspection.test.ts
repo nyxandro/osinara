@@ -25,7 +25,7 @@ const auth = {
 };
 const authorizeScope = vi.fn(async () => undefined);
 // The avatar branch has its own tests in telegram-avatars/; these inspections never reach it.
-const avatarDependencies = { avatarSource: { download: vi.fn(), lookup: vi.fn() }, findAvatarAuthor: vi.fn() };
+const avatarDependencies = { avatarSource: { download: vi.fn(), lookup: vi.fn(), ownUserId: vi.fn() }, findAvatarAuthor: vi.fn(), saveOwnAvatar: vi.fn() };
 // These inspections carry no GIF, so nothing may cut a still.
 const noAnimationStill = vi.fn(async () => { throw new Error("no GIF in this inspection"); });
 

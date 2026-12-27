@@ -421,4 +421,29 @@ describeWithDatabase("Telegram HITL approval repository", () => {
       }),
     ).resolves.toBe("expired");
   });
+
+  it("takes the press of a topic's card that came to the common chat, and goes on in the topic (#644)", async () => {
+    const familyId = (await database().query<{ id: string }>("INSERT INTO families (name) VALUES ('HITL') RETURNING id")).rows[0]!.id;
+    const userId = (await database().query<{ id: string }>("INSERT INTO users (telegram_user_id, display_name) VALUES ($1, 'Владелец') RETURNING id", [OWNER_TELEGRAM_ID])).rows[0]!.id;
+    await database().query("INSERT INTO family_memberships (family_id, user_id, role) VALUES ($1, $2, 'owner')", [familyId, userId]);
+    const session = await sessionRepository.prepareTurn({
+      baseContinuationToken: `${OWNER_TELEGRAM_ID}:700:`, familyId, groupId: null, kind: "canonical", now: new Date(), scope: "personal", telegramForumTopicId: 700, userId,
+    });
+    await sessionRepository.bindAgentSession(session.id, "wrun_hitl");
+    await sessionRepository.parkSession({ applicationSessionId: session.id, pendingRequestId: "approval-request-1", requesterTelegramUserId: OWNER_TELEGRAM_ID, requesterUserId: userId });
+    await sessionRepository.registerRouteAlias(session.id, `${OWNER_TELEGRAM_ID}:700:88`);
+    await telegramHitlApprovalRepository.register({
+      agentSessionId: "wrun_hitl", agentTurnId: "turn_0", applicationSessionId: session.id, callbackData: ["hitl:0"],
+      callbackOptions: [{ callbackData: "hitl:0", label: "Да, подтвердить", optionId: "approve" }], kind: "tool-approval", promptText: "Подтвердите", requestId: "approval-request-1",
+      telegramChatId: OWNER_TELEGRAM_ID, telegramChatType: "private", telegramMessageId: "88", telegramMessageThreadId: "700", telegramUserId: OWNER_TELEGRAM_ID,
+      toolCallId: "call-1", toolInputHash: "a".repeat(64), toolName: "test_tool",
+    });
+    // The press names no topic: Telegram shows the card in the common chat.
+    const press = { baseContinuationToken: `${OWNER_TELEGRAM_ID}::88`, callbackData: "hitl:0", telegramChatId: OWNER_TELEGRAM_ID, telegramMessageId: "88" };
+
+    await expect(telegramHitlApprovalRepository.claimCallback({ ...press, telegramUserId: "999999" })).resolves.toEqual({ status: "forbidden" });
+    await expect(telegramHitlApprovalRepository.claimCallback({ ...press, telegramUserId: OWNER_TELEGRAM_ID })).resolves.toMatchObject({
+      auth: { attributes: { telegramForumTopicId: "700", telegramMessageThreadId: "700" } }, status: "authorized",
+    });
+  });
 });

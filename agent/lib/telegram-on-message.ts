@@ -44,10 +44,8 @@ import {
   telegramWorkspaceAuthorization,
 } from "./telegram-on-message-context.js";
 import { buildTelegramTurnResult } from "./telegram-turn-result.js";
-import {
-  telegramBaseContinuationToken,
-  telegramReplyContinuationTokens,
-} from "./telegram-reply-routing.js";
+import { privatePlaceOf } from "./private-topics/private-topic-place.js";
+import { telegramBaseContinuationToken, telegramReplyContinuationTokens } from "./telegram-reply-routing.js";
 import { authorizeTelegramReply } from "./telegram-reply-authorization.js";
 import { telegramReplyAttachmentTarget } from "./telegram-reply-attachment.js";
 import { replyTargetForTurn } from "./telegram-reply-target.js";
@@ -116,7 +114,7 @@ export function createTelegramMessageHandler(repositories: TelegramMessageReposi
     // untrusted external zone, and never in the mode reserved for the verified human owner.
     if (actor.kind !== "telegram_user" &&
       (group?.type !== "external" || group.messageMode === "owner_only")) return null;
-    const forumTopicId = group ? telegramForumTopicId(message) : null;
+    const groupTopicId = group ? telegramForumTopicId(message) : null;
     let journalDuplicate = false;
     let inboundTimeline: Awaited<
       ReturnType<TelegramMessageRepositories["journal"]["record"]>
@@ -347,10 +345,17 @@ export function createTelegramMessageHandler(repositories: TelegramMessageReposi
     }
     // One instant anchors session rotation, pending-delivery visibility, and model-visible time.
     const resolvedSessionScope = telegramSessionScope(decision);
+    const privatePlace = message.chat.type === "private"
+      ? await privatePlaceOf({
+        conversationId: conversation.id, message, replyToSequenceId: inboundTimeline.replyToSequenceId,
+        ...(verifiedReplyRoute === undefined ? {} : { verifiedReplyRoute }),
+      }, { timeline: repositories.timeline, topics: repositories.privateTopics })
+      : null;
+    const forumTopicId = privatePlace === null ? groupTopicId : privatePlace.forumTopicId;
     const verifiedForumTopicId = forumTopicId === null ? null : Number(forumTopicId);
     const baseContinuationToken = group
       ? groupCanonicalContinuationToken(group.groupId, verifiedForumTopicId)
-      : telegramBaseContinuationToken(message, verifiedReplyRoute);
+      : privatePlace?.continuationToken ?? telegramBaseContinuationToken(message, verifiedReplyRoute);
     const appSession: PreparedSession = await repositories.session.prepareTurn({
       baseContinuationToken,
       familyId: access.familyId,
@@ -394,6 +399,7 @@ export function createTelegramMessageHandler(repositories: TelegramMessageReposi
         applicationSessionId: appSession.id,
         now: turnStartedAt,
         timezone,
+        wholeChat: privatePlace?.wholeChat === true,
       })
       : null;
     // The turn context shows the target's words when the timeline of the turn does not hold it, the
@@ -417,6 +423,7 @@ export function createTelegramMessageHandler(repositories: TelegramMessageReposi
           replyTargetUnavailable: inboundTimeline.replyTargetUnavailable,
           replyToSequenceId: inboundTimeline.replyToSequenceId,
           timezone,
+          wholeChat: privatePlace?.wholeChat === true,
           ...(group ? { triggeredBy: requireGroupTurnTrigger(groupTurnTrigger) } : {}),
         })
       : null;
@@ -470,6 +477,7 @@ export function createTelegramMessageHandler(repositories: TelegramMessageReposi
       profileSignals,
       profileReplyTimelineSequence: inboundTimeline.replyToSequenceId,
       plannedWakeups,
+      privatePlace,
       reminderOffers,
       shownDuringTurn,
       turnInterjectionMarker,

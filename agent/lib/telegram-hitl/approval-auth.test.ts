@@ -28,6 +28,7 @@ const ROW: ApprovalAuthRow = {
   telegram_chat_id: "101",
   telegram_chat_type: "private",
   telegram_message_id: "55",
+  telegram_forum_topic_id: null,
   telegram_message_thread_id: null,
   thread_id: "00000000-0000-4000-8000-000000000005",
 };

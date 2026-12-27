@@ -170,7 +170,7 @@ export async function recordToolDeliveryInTimeline(
         contentText: input.contentText,
         conversationId: target.conversationId!,
         deliveredAt: new Date(),
-        messageThreadId: null,
+        messageThreadId: target.forumTopicId ?? null,
         replyToEntryId,
         telegramMessageIds: input.telegramMessageIds,
       });

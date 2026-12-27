@@ -162,16 +162,17 @@ export const scheduleCheckRepository = {
 
   /** The sandbox of the schedule's chat; null while the chat has no live conversation to take it from. */
   async chatSandbox(check: DueScheduleCheck): Promise<LiveConversationSession | null> {
-    return await inTransaction((client) => loadLiveConversationSession(client, {
+    const live = async (messageThreadId: string | null, telegramForumTopicId: string | null) => await inTransaction((client) => loadLiveConversationSession(client, {
       baseContinuationToken: conversationCanonicalRouteToken({
-        groupId: check.scope === "family" ? check.groupId : null,
-        messageThreadId: check.messageThreadId,
-        telegramChatId: check.telegramChatId,
-        telegramForumTopicId: check.forumTopicId,
+        groupId: check.scope === "family" ? check.groupId : null, messageThreadId, telegramChatId: check.telegramChatId, telegramForumTopicId,
       }),
       // A separate scenario belongs to its chat, not to one conversation of it.
       ...(check.executionContext === "conversation" ? { conversationSessionId: check.conversationSessionId } : {}),
     }));
+    // A person's separate scenario only writes to a topic (#644): nobody may have talked there, so the common chat's sandbox
+    // comes first. A person who talks in topics alone has none there, and the topic's own serves.
+    const onlyWritesToTopic = check.scope === "personal" && check.executionContext !== "conversation" && check.forumTopicId !== null;
+    return (onlyWritesToTopic ? await live(null, null) : null) ?? await live(check.messageThreadId, check.forumTopicId);
   },
 
   /** A look that wakes nobody. */

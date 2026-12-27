@@ -121,13 +121,14 @@ const EXTERNAL_DIRECT_TOOL_PRESENTATION: Readonly<
       "Analyze an image of the current external group from exactly one source: attachmentId, avatarOfSequence, telegramMessageId or path.",
       "For path pass a relative path inside the group scope, for example photos/image.png, not /workspace/group/photos/image.png.",
       "For a participant's current avatar pass avatarOfSequence, not telegramMessageId: the #N of any of their messages in this group, {\"avatarOfSequence\":\"53247\",\"scope\":\"group\",\"question\":\"Есть ли на аватарке человек? Если да, опиши внешность\"}; the avatar is fetched fresh every time and never saved.",
+      "Your own avatar is {\"avatarOfSequence\":\"self\",…}: look before you describe or draw yourself; savedPath of the result is its file.",
       "The result contains analysis, path and scope; the analysis does not save Telegram bytes. avatar=missing means the participant has no avatar or hides it from bots.",
     ].join(" "),
     inputSchema: z
       .object({
         attachmentId: z.uuid().optional(),
-        avatarOfSequence: z.string().regex(/^\d{1,18}$/u)
-          .describe("For a participant's current Telegram avatar: the #N timeline number of any of their messages, without #")
+        avatarOfSequence: z.string().regex(/^(?:\d{1,18}|self)$/u)
+          .describe("For a participant's current Telegram avatar: the #N timeline number of any of their messages, without #; \"self\" for your own avatar")
           .optional(),
         path: z.string().min(1).max(EXTERNAL_IMAGE_PATH_MAX_LENGTH).optional(),
         question: z.string().min(1).max(EXTERNAL_MODEL_TEXT_MAX_LENGTH),
@@ -327,6 +328,8 @@ const TRUSTED_SCHEDULED_SURFACES: Readonly<Record<TrustedSurfaceKey, ToolMap>> =
     const {
       background_task: _backgroundTask,
       manage_behavior_preference: _manageBehaviorPreference,
+      // Topics of the chat change only at the person's request (#644).
+      manage_chat_topics: _manageChatTopics,
       // A scenario writes its own message; correcting an earlier one takes a person who asks for it.
       manage_own_message: _manageOwnMessage,
       manage_skill: _manageSkill,

@@ -3,7 +3,7 @@
  *
  * Exports:
  * - `backgroundTaskContextRepository.listForContext`: tasks of the chat and topic still at work, and those
- *   whose outcome has not reached the chat yet.
+ *   whose outcome has not reached the chat yet; of a private chat, those of all its topics (#644).
  * - `formatBackgroundTasksContext`: the bounded, escaped block for the turn's context.
  *
  * It lets the agent see that a task already does what the person asks again, and that a message answers
@@ -27,7 +27,7 @@ export const backgroundTaskContextRepository = {
   async listForContext(chat: BackgroundTaskChat): Promise<BackgroundTask[]> {
     const result = await database().query<TaskRow>(
       `SELECT * FROM background_tasks
-        WHERE telegram_chat_id = $1 AND forum_topic_id IS NOT DISTINCT FROM $2
+        WHERE telegram_chat_id = $1 AND (telegram_chat_type = 'private' OR forum_topic_id IS NOT DISTINCT FROM $2)
           AND (state = ANY($3::text[]) OR EXISTS (
             -- An outcome still on its way; one given up never comes, so it is not announced.
             SELECT 1 FROM background_task_events event

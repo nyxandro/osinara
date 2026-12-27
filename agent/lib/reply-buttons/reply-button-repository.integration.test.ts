@@ -145,6 +145,18 @@ describeWithDatabase("reply button repository", () => {
     expect((await database().query("SELECT status FROM telegram_reply_button_sets")).rows).toEqual([{ status: "selected" }]);
   });
 
+  it("leaves the buttons of another topic of a private chat (#644)", async () => {
+    const inTopic = await stageTurn("turn_1", "A".repeat(22), { ...TARGET, messageThreadId: "700" } as typeof TARGET);
+    await replyButtonRepository.activate(inTopic.id, "50", []);
+    const common = await delivered("turn_2", "51", "B".repeat(22));
+    const wrote = (messageThreadId: string | null) => ({ addresseeTelegramUserId: "101", afterUpdateId: "9000", messageThreadId, telegramChatId: "101", writtenAt: new Date(Date.now() + 1_000) });
+
+    expect((await replyButtonRepository.dismissForAddressee(wrote(null))).map((set) => set.id)).toEqual([common.id]);
+    expect(await replyButtonRepository.hasActiveForAddressee(wrote(null))).toBe(false);
+    expect(await replyButtonRepository.hasActiveForAddressee(wrote("700"))).toBe(true);
+    expect((await replyButtonRepository.dismissForAddressee(wrote("700"))).map((set) => set.id)).toEqual([inTopic.id]);
+  });
+
   it("dismisses only the addressee's buttons offered before their message", async () => {
     const before = await delivered("turn_1", "50", "A".repeat(22));
     const other = await stageTurn("turn_2", "B".repeat(22), { ...TARGET, addresseeTelegramUserId: "202" });
@@ -155,6 +167,7 @@ describeWithDatabase("reply button repository", () => {
       [after.id, new Date(writtenAt.getTime() + 1_000)]);
 
     const dismissed = await replyButtonRepository.dismissForAddressee({
+      messageThreadId: null,
       addresseeTelegramUserId: "101", afterUpdateId: "9000", telegramChatId: "101", writtenAt,
     });
 
@@ -176,6 +189,7 @@ describeWithDatabase("reply button repository", () => {
     const plain = await delivered("turn_plain", "61", "P".repeat(22));
 
     const dismissed = await replyButtonRepository.dismissForAddressee({
+      messageThreadId: null,
       addresseeTelegramUserId: "101", afterUpdateId: "9000", telegramChatId: "101", writtenAt: new Date(Date.now() + 1_000),
     });
 
@@ -215,8 +229,9 @@ describeWithDatabase("reply button repository", () => {
     await offer("turn_taken", "63", "Q".repeat(22), "Оплатить школу");
     await pressOf({ telegramMessageId: "63", token: "Q".repeat(22) });
 
-    await expect(replyButtonRepository.hasActiveForAddressee({ addresseeTelegramUserId: "101", telegramChatId: "101" })).resolves.toBe(false);
+    await expect(replyButtonRepository.hasActiveForAddressee({ messageThreadId: null, addresseeTelegramUserId: "101", telegramChatId: "101" })).resolves.toBe(false);
     await expect(replyButtonRepository.dismissForAddressee({
+      messageThreadId: null,
       addresseeTelegramUserId: "101", afterUpdateId: "9000", telegramChatId: "101", writtenAt: new Date(Date.now() + 1_000),
     })).resolves.toEqual([]);
 
@@ -281,6 +296,7 @@ describeWithDatabase("reply button repository", () => {
     );
 
     const dismissed = await replyButtonRepository.dismissForAddressee({
+      messageThreadId: null,
       addresseeTelegramUserId: "101", afterUpdateId: "9000", telegramChatId: "101", writtenAt: new Date(Date.now() + 1_000),
     });
 
@@ -298,15 +314,16 @@ describeWithDatabase("reply button repository", () => {
        VALUES (8999, $1, '101::', $2::jsonb, 'pending')`,
       [queue.rows[0]!.id, JSON.stringify({ callback_query: { data: `rb:${"A".repeat(22)}:0`, from: { id: 202 } }, update_id: 8999 })],
     );
-    await expect(replyButtonRepository.hasActiveForAddressee({ addresseeTelegramUserId: "101", telegramChatId: "101" }))
+    await expect(replyButtonRepository.hasActiveForAddressee({ messageThreadId: null, addresseeTelegramUserId: "101", telegramChatId: "101" }))
       .resolves.toBe(true);
 
     const dismissed = await replyButtonRepository.dismissForAddressee({
+      messageThreadId: null,
       addresseeTelegramUserId: "101", afterUpdateId: "9000", telegramChatId: "101", writtenAt: new Date(Date.now() + 1_000),
     });
 
     expect(dismissed.map((set) => set.id)).toEqual([offered.id]);
-    await expect(replyButtonRepository.hasActiveForAddressee({ addresseeTelegramUserId: "101", telegramChatId: "101" }))
+    await expect(replyButtonRepository.hasActiveForAddressee({ messageThreadId: null, addresseeTelegramUserId: "101", telegramChatId: "101" }))
       .resolves.toBe(false);
   });
 

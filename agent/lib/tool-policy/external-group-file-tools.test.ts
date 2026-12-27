@@ -7,13 +7,15 @@
  * - Read-only dynamic skill files require a current code-reviewed group grant.
  * - Symlink components cannot redirect an operation outside the group workspace.
  * - Allowed paths retain the built-in executor contracts.
- * - Native filesystem failures become safe model-facing correction contracts.
+ * - Native filesystem failures become safe model-facing correction contracts; the refusal that protects a file from
+ *   being overwritten blindly reaches the model with its reason.
  */
 import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { ToolDefinition } from "../../runtime/tool.js";
+import { executeWriteFileOnSandbox } from "../../runtime/tools/write-file.js";
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
 import type { GroupSafeSkillName } from "../group-skills/group-skill-catalog.js";
@@ -226,6 +228,28 @@ describe("external-group file tools", () => {
       /AGENT_WORKSPACE_ACCESS_DENIED/u,
     );
     expect(executors[name]).not.toHaveBeenCalled();
+  });
+
+  it("tells the group's model why a write was refused and what to do, without a path of the server (#650)", async () => {
+    const changed = `${GROUP_ROOT}/docs/allowed.txt`;
+    executors.write_file.mockImplementationOnce(async () => await executeWriteFileOnSandbox({
+      readTextFile: async () => "правка из bash", run: vi.fn(), writeTextFile: vi.fn(),
+    } as never, { readFileStamp: async () => ({ byteLength: 1, contentHash: "old" }), writeFileStamp: vi.fn() } as never, { content: "new", filePath: changed }));
+
+    const refused = await tools().write_file!.execute({ content: "new", filePath: changed }, context()).then(() => null, (error: unknown) => error);
+
+    expect(refused).toMatchObject({ contract: { code: "AGENT_FILE_CHANGED_SINCE_READ", retryable: true, sideEffectStatus: "not_started" } });
+    expect(String(refused)).toContain(changed);
+    expect(String(refused)).not.toContain(root);
+  });
+
+  it("still hides an unknown write failure behind the common error", async () => {
+    executors.write_file.mockRejectedValueOnce(new Error(`EIO: ${root}/docs/new.txt`));
+
+    const refused = await tools().write_file!.execute({ content: "new", filePath: `${GROUP_ROOT}/docs/new.txt` }, context()).then(() => null, (error: unknown) => error);
+
+    expect(refused).toMatchObject({ contract: { code: "AGENT_FILE_TOOL_EXECUTION_FAILED", retryable: false, sideEffectStatus: "unknown" } });
+    expect(String(refused)).not.toContain(root);
   });
 
   it("normalizes a raw native reader failure without exposing the host path", async () => {

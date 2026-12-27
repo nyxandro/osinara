@@ -137,12 +137,15 @@ export const backgroundTaskRepository = {
     return result.rows[0] ? mapTask(result.rows[0]) : null;
   },
 
-  /** A task of this chat and topic, or null: a task of another chat does not exist here. */
+  /**
+   * A task of this chat and topic, or null: a task of another chat does not exist here. A private chat is one place for its
+   * person (#644): a topic may be gone while its task asks a question.
+   */
   async findInChat(id: string, chat: BackgroundTaskChat): Promise<BackgroundTask | null> {
     if (!/^[1-9]\d{0,17}$/u.test(id)) return null;
     const result = await database().query<TaskRow>(
       `SELECT * FROM background_tasks
-        WHERE id = $1 AND telegram_chat_id = $2 AND forum_topic_id IS NOT DISTINCT FROM $3`,
+        WHERE id = $1 AND telegram_chat_id = $2 AND (telegram_chat_type = 'private' OR forum_topic_id IS NOT DISTINCT FROM $3)`,
       [id, chat.telegramChatId, chat.forumTopicId],
     );
     return result.rows[0] ? mapTask(result.rows[0]) : null;
@@ -152,7 +155,7 @@ export const backgroundTaskRepository = {
   async listInChat(chat: BackgroundTaskChat, since: Date, limit: number): Promise<BackgroundTask[]> {
     const result = await database().query<TaskRow>(
       `SELECT * FROM background_tasks
-        WHERE telegram_chat_id = $1 AND forum_topic_id IS NOT DISTINCT FROM $2
+        WHERE telegram_chat_id = $1 AND (telegram_chat_type = 'private' OR forum_topic_id IS NOT DISTINCT FROM $2)
           AND (state = ANY($3::text[]) OR created_at >= $4)
         ORDER BY id DESC LIMIT $5`,
       [chat.telegramChatId, chat.forumTopicId, BACKGROUND_TASK_ACTIVE_STATES, since, limit],

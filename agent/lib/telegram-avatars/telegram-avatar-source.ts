@@ -1,5 +1,5 @@
 /**
- * The current Telegram profile photo of a chat participant.
+ * The current Telegram profile photo of a chat participant or of the bot itself.
  *
  * Exports:
  * - `TelegramAvatarPhoto`, `TelegramAvatarLookup`, `TelegramAvatarSource`: what a lookup finds.
@@ -41,6 +41,8 @@ const profilePhotosSchema = z.object({
   }),
 });
 
+const ownAccountSchema = z.object({ ok: z.literal(true), result: z.object({ id: z.number().int().positive() }) });
+
 export interface TelegramAvatarPhoto {
   fileId: string;
   fileUniqueId: string;
@@ -54,10 +56,14 @@ export type TelegramAvatarLookup = { status: "none" } | { photo: TelegramAvatarP
 export interface TelegramAvatarSource {
   download(photo: TelegramAvatarPhoto): Promise<Buffer>;
   lookup(telegramUserId: string): Promise<TelegramAvatarLookup>;
+  /** The bot's own Telegram id: its messages in the journal carry none. */
+  ownUserId(): Promise<string>;
 }
 
 interface TelegramAvatarSourceAdapter {
   download(attachment: TelegramAttachment): Promise<Buffer>;
+  /** The raw answer to `getMe`; throws only when the call itself failed. */
+  me(): Promise<TelegramApiResponse>;
   /** The raw answer to `getUserProfilePhotos` for one photo; throws only when the call itself failed. */
   profilePhotos(telegramUserId: string): Promise<TelegramApiResponse>;
 }
@@ -101,6 +107,14 @@ function avatarUnavailable(code: "AGENT_TELEGRAM_AVATAR_DOWNLOAD_FAILED" | "AGEN
   });
 }
 
+async function answered(call: () => Promise<TelegramApiResponse>): Promise<TelegramApiResponse> {
+  try {
+    return await call();
+  } catch (error) {
+    throw avatarUnavailable("AGENT_TELEGRAM_AVATAR_LOOKUP_FAILED", { error: failureCode(error) });
+  }
+}
+
 export function createTelegramAvatarSource(adapter: TelegramAvatarSourceAdapter): TelegramAvatarSource {
   return {
     async download(photo) {
@@ -129,12 +143,7 @@ export function createTelegramAvatarSource(adapter: TelegramAvatarSourceAdapter)
       if (!TELEGRAM_USER_ID_PATTERN.test(telegramUserId)) {
         throw new AppError("AGENT_TELEGRAM_AVATAR_USER_INVALID", "У автора сообщения нет корректного Telegram ID");
       }
-      let response: TelegramApiResponse;
-      try {
-        response = await adapter.profilePhotos(telegramUserId);
-      } catch (error) {
-        throw avatarUnavailable("AGENT_TELEGRAM_AVATAR_LOOKUP_FAILED", { error: failureCode(error) });
-      }
+      const response = await answered(() => adapter.profilePhotos(telegramUserId));
       if (isUserNotFound(response)) return { status: "none" };
       if (!response.ok) throw avatarUnavailable("AGENT_TELEGRAM_AVATAR_LOOKUP_FAILED", { providerStatus: response.status });
       const parsed = profilePhotosSchema.safeParse(response.body);
@@ -152,11 +161,23 @@ export function createTelegramAvatarSource(adapter: TelegramAvatarSourceAdapter)
       })));
       return { photo, status: "photo" };
     },
+    async ownUserId() {
+      const response = await answered(() => adapter.me());
+      if (!response.ok) throw avatarUnavailable("AGENT_TELEGRAM_AVATAR_LOOKUP_FAILED", { providerStatus: response.status });
+      const parsed = ownAccountSchema.safeParse(response.body);
+      if (!parsed.success) {
+        throw new AppError("AGENT_TELEGRAM_AVATAR_RESPONSE_INVALID", "Telegram вернул неожиданный ответ о самом боте");
+      }
+      return String(parsed.data.result.id);
+    },
   };
 }
 
 export const telegramAvatarSource = createTelegramAvatarSource({
   download: downloadTelegramAttachment,
+  async me() {
+    return await callTelegramApi({ body: {}, botToken: process.env.TELEGRAM_BOT_TOKEN, method: "getMe" });
+  },
   async profilePhotos(telegramUserId) {
     return await callTelegramApi({
       body: { limit: 1, user_id: Number(telegramUserId) },

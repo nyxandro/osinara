@@ -43,6 +43,7 @@ describe("reply button dismissal", () => {
 
     expect(repository.dismissForAddressee).toHaveBeenCalledWith({
       addresseeTelegramUserId: "101",
+      messageThreadId: null,
       afterUpdateId: "7002",
       telegramChatId: "-100777",
       writtenAt: new Date(1_793_000_000 * 1_000),

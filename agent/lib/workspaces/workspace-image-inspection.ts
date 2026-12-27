@@ -18,11 +18,12 @@ import { extractAnimationStill } from "../attachments/animation-still.js";
 import { downloadTelegramAttachment } from "../attachments/telegram-attachment-download.js";
 import { telegramGroupAttachmentRepository } from "../attachments/telegram-group-attachment-repository.js";
 import { validateVisionImageBytes } from "../attachments/telegram-vision-attachment.js";
+import { createOwnAvatarSaver } from "../telegram-avatars/own-avatar-file.js";
 import {
   type TelegramAvatarAuthor,
   telegramAvatarAuthorRepository,
 } from "../telegram-avatars/telegram-avatar-author-repository.js";
-import { inspectTelegramAvatar } from "../telegram-avatars/telegram-avatar-inspection.js";
+import { inspectTelegramAvatar, type TelegramAvatarInspectionDependencies } from "../telegram-avatars/telegram-avatar-inspection.js";
 import { type TelegramAvatarSource, telegramAvatarSource } from "../telegram-avatars/telegram-avatar-source.js";
 import {
   type WorkspaceBinaryFile,
@@ -58,6 +59,7 @@ interface WorkspaceImageInspectorDependencies {
     scope: WorkspaceScope,
     telegramMessageId: string,
   ): Promise<WorkspaceBinaryFile>;
+  saveOwnAvatar: TelegramAvatarInspectionDependencies["saveOwnAvatar"];
 }
 
 type WorkspaceImageLocation =
@@ -116,6 +118,7 @@ export function createWorkspaceImageInspector(
         analyze: (analysis) => analyzeImage(dependencies, analysis),
         authorizeScope: dependencies.authorizeScope,
         findAuthor: dependencies.findAvatarAuthor,
+        saveOwnAvatar: dependencies.saveOwnAvatar,
         source: dependencies.avatarSource,
       }, auth, input);
     }
@@ -214,4 +217,5 @@ export const inspectWorkspaceImage = createWorkspaceImageInspector({
   findTelegramAttachment: telegramGroupAttachmentRepository.find,
   readBinary: workspaceBinaryRepository.readBinary,
   readTelegramInboxAttachment: workspaceBinaryRepository.readTelegramInboxAttachment,
+  saveOwnAvatar: createOwnAvatarSaver(workspaceBinaryRepository.writeBinary),
 });

@@ -7,7 +7,7 @@
  * - `deliverWorkspaceFile`: sends exact bytes as a voice note. Other files go inside the rich message
  *   of the answer that shows them (`answer-files/`).
  */
-import { requireTelegramGroupWritable, resolveTelegramBotToken } from "../../runtime/telegram/api.js";
+import { isLostPrivateTopic, logLostPrivateTopic, requireTelegramGroupWritable, resolveTelegramBotToken } from "../../runtime/telegram/api.js";
 
 import {
   TELEGRAM_API_REQUEST_TIMEOUT_MS,
@@ -125,6 +125,12 @@ export async function deliverWorkspaceFile(
   }
   if (!response.ok) {
     const description = await rejectionDescription(response);
+    // The topic of the private chat is gone (#644): refused means not sent, so the voice goes to the common chat.
+    if (isLostPrivateTopic(input.chatId, input.messageThreadId, { description, status: response.status })) {
+      logLostPrivateTopic(method);
+      const { messageThreadId: _lost, ...toCommonChat } = input;
+      return await deliverWorkspaceFile(toCommonChat, fetchImplementation);
+    }
     const voiceForbidden = description?.includes(TELEGRAM_VOICE_FORBIDDEN_DESCRIPTION) === true;
     console.error(JSON.stringify({
       code: voiceForbidden ? "AGENT_TELEGRAM_VOICE_FORBIDDEN" : "AGENT_WORKSPACE_FILE_DELIVERY_FAILED",

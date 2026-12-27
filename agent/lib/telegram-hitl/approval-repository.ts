@@ -6,6 +6,7 @@
  * - `telegramHitlApprovalRepository`: PostgreSQL implementation with atomic callback claims.
  * - Approval input/result types used by Telegram channel boundaries.
  */
+import { telegramContinuationToken } from "../../runtime/telegram/api.js";
 import type { SessionAuthContext } from "../../runtime/context.js";
 import type { PoolClient } from "pg";
 
@@ -131,6 +132,7 @@ async function lockApproval(
             s.pending_operation,
             s.retired_at,
             s.scope,
+            s.telegram_forum_topic_id::text,
             s.thread_id
        FROM telegram_hitl_approvals a
        JOIN conversation_sessions s ON s.id = a.application_session_id
@@ -164,6 +166,18 @@ function selectedCallbackOption(
     ) return { label: value.label, optionId: value.optionId };
   }
   return null;
+}
+
+/**
+ * A card of a private chat's topic comes to the common chat when the topic is gone (#644), and its press names no topic.
+ * The chat and the number of the message have found the request already, so its own route is the one to check.
+ */
+function cardRoute(row: ApprovalRow, pressed: string): string {
+  if (row.telegram_chat_type !== "private") return pressed;
+  return telegramContinuationToken({
+    chatId: row.telegram_chat_id, conversationId: row.telegram_message_id,
+    ...(row.telegram_message_thread_id === null ? {} : { messageThreadId: Number(row.telegram_message_thread_id) }),
+  });
 }
 
 async function routeBelongsToSession(
@@ -306,11 +320,7 @@ export const telegramHitlApprovalRepository: TelegramHitlApprovalRepository = {
         await client.query("ROLLBACK");
         return { status: "forbidden" };
       }
-      if (!await routeBelongsToSession(
-        client,
-        input.baseContinuationToken,
-        row.application_session_id,
-      )) {
+      if (!await routeBelongsToSession(client, cardRoute(row, input.baseContinuationToken), row.application_session_id)) {
         await client.query("ROLLBACK");
         return { status: "expired" };
       }

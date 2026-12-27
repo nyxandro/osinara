@@ -4,9 +4,9 @@
  * Exports:
  * - `OwnMessageChoice`: how a message is named: by its record number, the last one, or the one the
  *   current message answers.
- * - `OwnMessage`, `OwnMessageRecord`: a found message and where its text is kept.
+ * - `OwnMessage`, `OwnMessageRecord`: a found message and where its text is kept; `RecentOwnMessage`: one of a list.
  * - `DELETED_OWN_MESSAGE_TEXT`: what the history shows in place of a deleted message.
- * - `ownMessageRepository`: finds a message and records what became of it.
+ * - `ownMessageRepository`: finds a message, lists the recent ones and records what became of a message.
  *
  * Key constructs:
  * - The chat comes from the verified context: a number is looked up only in this conversation.
@@ -20,6 +20,7 @@
 import { database } from "../database.js";
 
 export const DELETED_OWN_MESSAGE_TEXT = "[сообщение удалено агентом]";
+const RECENT_RECORDS_MAX = 2_000;
 
 export type OwnMessageChoice = { readonly kind: "last" } | { readonly kind: "number"; readonly number: string } | { readonly kind: "replied" };
 export type OwnMessageRecord = { readonly id: string; readonly kind: "journal" | "proactive" };
@@ -34,6 +35,8 @@ export interface OwnMessage {
   readonly record: OwnMessageRecord;
   readonly telegramMessageIds: readonly string[];
 }
+
+export type RecentOwnMessage = Pick<OwnMessage, "addresseeTelegramUserId" | "contentText"> & { readonly number: string };
 
 interface JournalRow {
   actor_kind: string;
@@ -146,6 +149,21 @@ export const ownMessageRepository = {
       )).rows[0]);
     }
     return await lastMessage(input.conversationId, input.forumTopicId, input.telegramChatId);
+  },
+
+  /** The agent's answers of the chat that Telegram still lets it delete, the newest first; only the latest records are read. */
+  async recent(conversationId: string): Promise<readonly RecentOwnMessage[]> {
+    const { rows } = await database().query<{ addressee: string | null; content_text: string; sequence_id: string }>(
+      `SELECT message.content_text, message.sequence_id::text, answered.telegram_user_id AS addressee
+         FROM (SELECT id, actor_kind, content_text, reply_to_entry_id, sent_at, sequence_id FROM telegram_group_messages
+                WHERE conversation_id = $1 ORDER BY sequence_id DESC LIMIT $2) message
+         LEFT JOIN telegram_group_messages answered ON answered.id = message.reply_to_entry_id
+        WHERE message.actor_kind = 'agent_self' AND message.sent_at > now() - interval '48 hours' AND message.content_text IS NOT NULL
+          AND EXISTS (SELECT 1 FROM telegram_group_message_ids alias WHERE alias.entry_id = message.id)
+        ORDER BY message.sequence_id DESC`,
+      [conversationId, RECENT_RECORDS_MAX],
+    );
+    return rows.map((row) => ({ addresseeTelegramUserId: row.addressee, contentText: row.content_text, number: row.sequence_id }));
   },
 
   async recordEdit(message: OwnMessage, telegramChatId: string, contentText: string): Promise<void> {
