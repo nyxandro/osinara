@@ -47,6 +47,12 @@ describe("manage_chat_topics", () => {
     expect(double.create).toHaveBeenCalledWith(CHAT, { brief: "Плитка выбрана", title: "Ремонт" });
   });
 
+  it("deletes the topic by the title the person confirmed", async () => {
+    const double = service();
+    await execute(double, { action: "delete", title: "Ремонт", topicId: TOPIC.id });
+    expect(double.delete).toHaveBeenCalledWith(CHAT, TOPIC.id, "Ремонт");
+  });
+
   it("shows where every scenario writes", async () => {
     expect(await execute(service(), { action: "list" })).toMatchObject({ enabled: true, schedules: [{ id: SCHEDULE, place: "common" }], topics: [{ topicId: TOPIC.id }] });
   });

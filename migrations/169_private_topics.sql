@@ -51,3 +51,6 @@ ALTER TABLE proactive_deliveries
 
 -- Кнопки ответа ждут в той теме, где показаны: сообщение из другой темы их не снимает.
 ALTER TABLE telegram_reply_button_sets ADD COLUMN message_thread_id bigint CHECK (message_thread_id > 0);
+
+-- Где попросили ключ: ожидание снимает обычное сообщение там же, а не в другой теме.
+ALTER TABLE sandbox_api_keys ADD COLUMN intake_message_thread_id bigint CHECK (intake_message_thread_id > 0);

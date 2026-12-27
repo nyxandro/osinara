@@ -65,7 +65,7 @@ function message(text: string, overrides: Partial<TelegramMessage> = {}): Telegr
 
 function setup(found: Awaited<ReturnType<ApiKeyIntakeDependencies["find"]>> = OPEN) {
   const dependencies = {
-    cancel: vi.fn().mockResolvedValue(undefined),
+    cancel: vi.fn().mockResolvedValue(true),
     encrypt: vi.fn().mockReturnValue(ENCRYPTED),
     find: vi.fn().mockResolvedValue(found),
     isQueued: vi.fn().mockResolvedValue(false),
@@ -231,12 +231,20 @@ describe("API key intake", () => {
 
       expect(await run(message(text))).toEqual({ kind: "forwarded" });
 
-      expect(dependencies.cancel).toHaveBeenCalledWith({ keyId: "key-1", telegramChatId: "101" });
+      expect(dependencies.cancel).toHaveBeenCalledWith({ keyId: "key-1", telegramChatId: "101", writtenIn: { messageThreadId: null } });
       expect(dependencies.store).not.toHaveBeenCalled();
       expect(dependencies.telegram.deleteMessage).not.toHaveBeenCalled();
       expect(dependencies.telegram.sendMessage.mock.calls[0]![1]).toContain("отменено");
     },
   );
+
+  it("says nothing about the wait when the message belongs to another topic (#644)", async () => {
+    const { dependencies, run } = setup();
+    dependencies.cancel.mockResolvedValue(false);
+
+    expect(await run(message("а где взять ключ?"))).toEqual({ kind: "forwarded" });
+    expect(dependencies.telegram.sendMessage).not.toHaveBeenCalled();
+  });
 
   // The guard cannot tell which service a key belongs to: the owner may be sending a key of another
   // service, so the notice must not attribute it to the key whose request opened the guard.

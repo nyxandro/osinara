@@ -9,13 +9,14 @@
  * Key constructs:
  * - Telegram's switch belongs to the whole bot: it is on while at least one chat needs it. Every change of a mark and of the
  *   switch runs under one lock, or two people changing theirs at once could leave it wrong.
- * - The mark is saved only after Telegram has agreed. If the save then fails, the next change sets the switch by the marks
- *   again, and a message to a topic that is not there goes to the common chat meanwhile.
+ * - The mark is saved only after Telegram has agreed. When something fails after the switch, the switch is set by the saved
+ *   marks again, or one person's failed request would leave topics on for everybody.
  * - A topic is deleted in Telegram first: it cannot be undone, and a repeat after a failure finds it gone and finishes here.
+ *   A new one that could not be recorded is deleted again; only a lost answer of Telegram may leave an empty one behind.
  */
 import type { PoolClient } from "pg";
 
-import { AppError } from "../app-error.js";
+import { AppError, isAppError } from "../app-error.js";
 import { database } from "../database.js";
 import { type PrivateTopic, type PrivateTopicChat, privateTopicRepository } from "./private-topic-repository.js";
 import { type PlacedSchedule, privateTopicSchedules } from "./private-topic-schedules.js";
@@ -47,10 +48,54 @@ export interface PrivateTopicsOverview {
 }
 
 export function createPrivateTopicService(telegram: PrivateTopicTelegram) {
+  /** Runs a change that may move the switch; after a failure the switch follows the saved marks again. */
+  async function change<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+    try {
+      return await underSwitchLock(work);
+    } catch (error) {
+      if (!isAppError(error) || !error.isExpectedRefusal) await restoreSwitch();
+      throw error;
+    }
+  }
+
+  async function restoreSwitch(): Promise<void> {
+    try {
+      await underSwitchLock(async (client) => { await telegram.switchTopics(await privateTopicRepository.anyEnabled(client)); });
+    } catch (error) {
+      console.error(JSON.stringify({ code: "AGENT_CHAT_TOPICS_SWITCH_UNKNOWN", error: error instanceof Error ? error.message : String(error) }));
+    }
+  }
+
   async function enable(client: PoolClient, chat: PrivateTopicChat): Promise<void> {
-    await privateTopicRepository.setEnabled(client, chat, true);
+    if (!await privateTopicRepository.isEnabled(chat.telegramChatId, client)) {
+      await privateTopicSchedules.requireNoneRunning(client, chat.telegramChatId, "topics");
+      await privateTopicRepository.setEnabled(client, chat, true);
+      await privateTopicSchedules.returnHome(client, chat.telegramChatId);
+    }
+    // Also when the mark is on already: the switch may have been turned off by hand in BotFather.
     await telegram.switchTopics(true);
-    await privateTopicSchedules.returnHome(client, chat.telegramChatId);
+  }
+
+  async function deleteInTelegram(client: PoolClient, telegramChatId: string, messageThreadId: string): Promise<void> {
+    // Telegram manages topics only while its switch is on: it may be off for everybody, or by hand in BotFather.
+    await telegram.switchTopics(true);
+    try {
+      await telegram.deleteTopic(telegramChatId, messageThreadId);
+    } finally {
+      if (!await privateTopicRepository.anyEnabled(client)) await telegram.switchTopics(false);
+    }
+  }
+
+  async function removeUnrecorded(telegramChatId: string, messageThreadId: string): Promise<void> {
+    try {
+      await underSwitchLock((client) => deleteInTelegram(client, telegramChatId, messageThreadId));
+    } catch (error) {
+      console.error(JSON.stringify({ code: "AGENT_CHAT_TOPIC_UNRECORDED", error: error instanceof Error ? error.message : String(error), messageThreadId }));
+    }
+  }
+
+  function sameTitle(topics: readonly PrivateTopic[], title: string): PrivateTopic | undefined {
+    return topics.find((topic) => topic.title.toLowerCase() === title.toLowerCase());
   }
 
   async function requireTopic(client: PoolClient, telegramChatId: string, topicId: string): Promise<PrivateTopic> {
@@ -69,12 +114,12 @@ export function createPrivateTopicService(telegram: PrivateTopicTelegram) {
     },
 
     async turnOn(chat: PrivateTopicChat): Promise<void> {
-      await underSwitchLock((client) => enable(client, chat));
+      await change((client) => enable(client, chat));
     },
 
     /** `tabsStay`: somebody else still uses topics, so Telegram goes on showing the tabs of this chat too. */
     async turnOff(chat: PrivateTopicChat): Promise<{ tabsStay: boolean }> {
-      return await underSwitchLock(async (client) => {
+      return await change(async (client) => {
         await privateTopicSchedules.requireNoneRunning(client, chat.telegramChatId, "topics");
         await privateTopicRepository.setEnabled(client, chat, false);
         await privateTopicSchedules.leaveTopics(client, chat.telegramChatId, { forget: false, messageThreadId: null });
@@ -84,25 +129,34 @@ export function createPrivateTopicService(telegram: PrivateTopicTelegram) {
       });
     },
 
-    /** A topic with this title is not made twice: the first call may have come through without an answer. */
+    /** A title is used once in a chat: the person tells topics apart by it, and so does the card of a deletion. */
     async create(chat: PrivateTopicChat, wanted: { brief: string | null; title: string }): Promise<{ created: boolean; topic: PrivateTopic }> {
-      return await underSwitchLock(async (client) => {
-        // Also when the chat's mark is on: the switch may have been turned off by hand in BotFather.
-        await enable(client, chat);
-        const topics = await privateTopicRepository.list(chat.telegramChatId, client);
-        const same = topics.find((topic) => topic.title.toLowerCase() === wanted.title.toLowerCase());
-        if (same !== undefined) return { created: false, topic: same };
-        if (topics.length >= PRIVATE_TOPICS_MAX) {
-          throw new AppError("AGENT_CHAT_TOPIC_LIMIT_REACHED", `В чате уже ${PRIVATE_TOPICS_MAX} тем. Предложите человеку удалить лишнюю`, { isExpectedRefusal: true });
-        }
-        const messageThreadId = await telegram.createTopic(chat.telegramChatId, wanted.title);
-        return { created: true, topic: await privateTopicRepository.add(client, chat.telegramChatId, { ...wanted, messageThreadId }) };
-      });
+      let madeThreadId: string | null = null;
+      try {
+        return await change(async (client) => {
+          const topics = await privateTopicRepository.list(chat.telegramChatId, client);
+          const same = sameTitle(topics, wanted.title);
+          if (same === undefined && topics.length >= PRIVATE_TOPICS_MAX) {
+            throw new AppError("AGENT_CHAT_TOPIC_LIMIT_REACHED", `В чате уже ${PRIVATE_TOPICS_MAX} тем. Предложите человеку удалить лишнюю`, { isExpectedRefusal: true });
+          }
+          await enable(client, chat);
+          if (same !== undefined) return { created: false, topic: same };
+          madeThreadId = await telegram.createTopic(chat.telegramChatId, wanted.title);
+          return { created: true, topic: await privateTopicRepository.add(client, chat.telegramChatId, { ...wanted, messageThreadId: madeThreadId }) };
+        });
+      } catch (error) {
+        if (madeThreadId !== null) await removeUnrecorded(chat.telegramChatId, madeThreadId);
+        throw error;
+      }
     },
 
     async rename(chat: PrivateTopicChat, topicId: string, title: string): Promise<PrivateTopic> {
       return await underSwitchLock(async (client) => {
         const topic = await requireTopic(client, chat.telegramChatId, topicId);
+        const same = sameTitle(await privateTopicRepository.list(chat.telegramChatId, client), title);
+        if (same !== undefined && same.id !== topic.id) {
+          throw new AppError("AGENT_CHAT_TOPIC_TITLE_TAKEN", `Тема «${same.title}» в этом чате уже есть. Назовите эту иначе`, { isExpectedRefusal: true });
+        }
         await telegram.renameTopic(chat.telegramChatId, topic.messageThreadId, title);
         await privateTopicRepository.rename(topic.id, title, client);
         return { ...topic, title };
@@ -135,18 +189,15 @@ export function createPrivateTopicService(telegram: PrivateTopicTelegram) {
       });
     },
 
-    async delete(chat: PrivateTopicChat, topicId: string): Promise<{ title: string }> {
-      return await underSwitchLock(async (client) => {
+    /** `title` is what the person confirmed: a topic renamed since then is another choice. */
+    async delete(chat: PrivateTopicChat, topicId: string, title: string): Promise<{ title: string }> {
+      return await change(async (client) => {
         const topic = await requireTopic(client, chat.telegramChatId, topicId);
-        await privateTopicSchedules.requireNoneRunning(client, chat.telegramChatId, { messageThreadId: topic.messageThreadId });
-        // Telegram manages topics only while its switch is on, and it may be off for everybody.
-        const needed = await privateTopicRepository.anyEnabled(client);
-        if (!needed) await telegram.switchTopics(true);
-        try {
-          await telegram.deleteTopic(chat.telegramChatId, topic.messageThreadId);
-        } finally {
-          if (!needed) await telegram.switchTopics(false);
+        if (topic.title !== title) {
+          throw new AppError("AGENT_CHAT_TOPIC_NOT_FOUND", `Тема теперь называется «${topic.title}», а подтверждали удаление «${title}». Ничего не удалено, спросите человека снова`, { isExpectedRefusal: true });
         }
+        await privateTopicSchedules.requireNoneRunning(client, chat.telegramChatId, { messageThreadId: topic.messageThreadId });
+        await deleteInTelegram(client, chat.telegramChatId, topic.messageThreadId);
         await privateTopicSchedules.leaveTopics(client, chat.telegramChatId, { forget: true, messageThreadId: topic.messageThreadId });
         await privateTopicRepository.markDeleted(client, topic.id);
         return { title: topic.title };

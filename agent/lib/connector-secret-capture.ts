@@ -26,6 +26,7 @@ import { privateChatCaller } from "./connector-caller.js";
 import { errorCauseFields } from "./error-cause.js";
 import type { FamilyIdentity } from "./family-access.js";
 import type { MessageCapture, MessageCaptureOutcome } from "./message-capture.js";
+import { telegramForumTopicId } from "./telegram-group-message-storage.js";
 import { telegramRepository } from "./telegram-repository.js";
 
 export interface ConnectorSecretCaptureDependencies {
@@ -35,7 +36,7 @@ export interface ConnectorSecretCaptureDependencies {
   findIdentity(telegramUserId: string): Promise<FamilyIdentity | null>;
   telegram: {
     deleteMessage(chatId: string, messageId: string): Promise<void>;
-    sendMessage(chatId: string, text: string): Promise<void>;
+    sendMessage(chatId: string, text: string, messageThreadId: string | null): Promise<void>;
   };
 }
 
@@ -73,9 +74,9 @@ export function createConnectorSecretCapture(dependencies: ConnectorSecretCaptur
     }
   };
 
-  const notify = async (connector: string, chatId: string, text: string): Promise<void> => {
+  const notify = async (connector: string, message: { readonly chatId: string; readonly messageThreadId: string | null }, text: string): Promise<void> => {
     try {
-      await dependencies.telegram.sendMessage(chatId, text);
+      await dependencies.telegram.sendMessage(message.chatId, text, message.messageThreadId);
     } catch (error) {
       console.error(JSON.stringify({ code: "AGENT_CONNECTOR_CAPTURE_NOTICE_FAILED", connector, ...errorCauseFields(error) }));
     }
@@ -84,20 +85,20 @@ export function createConnectorSecretCapture(dependencies: ConnectorSecretCaptur
   const handOver = async (
     { declaration, runtime }: ConnectorSecretCaptureDependencies["connectors"][number],
     caller: ConnectorCaller,
-    message: { readonly chatId: string; readonly messageId: string; readonly text: string },
+    message: { readonly chatId: string; readonly messageId: string; readonly messageThreadId: string | null; readonly text: string },
   ): Promise<void> => {
     const removed = await deleted(declaration.name, message.chatId, message.messageId);
     try {
       if (runtime?.capture === undefined) throw new Error("AGENT_CONNECTOR_UNAVAILABLE: the connector failed to load");
-      await runtime.capture.take(message, caller);
-      if (!removed) await notify(declaration.name, message.chatId, undeletedNotice(declaration.title));
+      await runtime.capture.take({ chatId: message.chatId, messageId: message.messageId, text: message.text }, caller);
+      if (!removed) await notify(declaration.name, message, undeletedNotice(declaration.title));
     } catch (error) {
       console.error(JSON.stringify({
         code: "AGENT_CONNECTOR_CAPTURE_FAILED",
         connector: declaration.name,
         ...errorCauseFields(error, { redact: withoutSecrets(declaration.secretPatterns) }),
       }));
-      await notify(declaration.name, message.chatId, failedNotice(declaration.title, removed));
+      await notify(declaration.name, message, failedNotice(declaration.title, removed));
     }
   };
 
@@ -114,7 +115,7 @@ export function createConnectorSecretCapture(dependencies: ConnectorSecretCaptur
     const identity = await dependencies.findIdentity(message.from.id);
     if (identity === null) return FORWARDED;
     const caller = await dependencies.callerFor(identity, message.from.id);
-    waitUntil(handOver(connector, caller, { chatId: message.chat.id, messageId: message.messageId, text }));
+    waitUntil(handOver(connector, caller, { chatId: message.chat.id, messageId: message.messageId, messageThreadId: telegramForumTopicId(message), text }));
     return CONSUMED;
   };
 }
@@ -145,8 +146,8 @@ export const captureConnectorSecret = createConnectorSecretCapture({
       });
       if (!response.ok) throw new Error(`AGENT_CONNECTOR_CAPTURE_TELEGRAM_REJECTED: Telegram rejected deleteMessage with HTTP ${response.status}`);
     },
-    async sendMessage(chatId, text) {
-      await sendTelegramMessage({ body: { text }, chatId, credentials: { botToken: botToken() }, fetch: fetchWithTimeout() });
+    async sendMessage(chatId, text, messageThreadId) {
+      await sendTelegramMessage({ body: { ...(messageThreadId === null ? {} : { message_thread_id: Number(messageThreadId) }), text }, chatId, credentials: { botToken: botToken() }, fetch: fetchWithTimeout() });
     },
   },
 });

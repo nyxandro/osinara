@@ -68,9 +68,12 @@ export const privateTopicRepository = {
     );
   },
 
-  /** Whether any chat needs the mode of the whole bot. */
+  /** Whether any chat needs the mode of the whole bot. A person who lost access needs nothing (#642). */
   async anyEnabled(client: Queryable): Promise<boolean> {
-    const { rows } = await client.query<{ needed: boolean }>("SELECT EXISTS (SELECT 1 FROM private_topic_chats WHERE enabled) AS needed");
+    const { rows } = await client.query<{ needed: boolean }>(`SELECT EXISTS (SELECT 1 FROM private_topic_chats chat
+         JOIN family_memberships membership ON membership.family_id = chat.family_id AND membership.user_id = chat.user_id
+        WHERE chat.enabled
+          AND NOT EXISTS (SELECT 1 FROM guest_accounts guest WHERE guest.user_id = chat.user_id AND guest.status = 'revoked')) AS needed`);
     return rows[0]!.needed;
   },
 

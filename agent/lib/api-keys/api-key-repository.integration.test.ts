@@ -89,7 +89,7 @@ function intake(fixture: Fixture, name: string, overrides: Partial<typeof SETTIN
     expiresAt,
     familyId: fixture.familyId,
     guardUntil: new Date(expiresAt.getTime() + GUARD_MS),
-    name,
+    messageThreadId: null, name,
     ownerUserId: fixture.ownerUserId,
     telegramChatId: fixture.chatId,
   };
@@ -162,6 +162,18 @@ describeWithDatabase("API key repository", () => {
     ]);
     expect(await apiKeyRepository.findIntake({ telegramChatId: fixture.chatId, updateId: "2" }))
       .toMatchObject({ kind: "open", name: "openai" });
+  });
+
+  it("ends a wait only by a message written where the key was asked for (#644)", async () => {
+    const fixture = await createFixture("topic");
+    const { keyId } = await apiKeyRepository.openIntake({ ...intake(fixture, "neuraldeep"), messageThreadId: "700" });
+    const cancel = async (messageThreadId: string | null) => await apiKeyRepository.cancelIntake({ keyId, telegramChatId: fixture.chatId, writtenIn: { messageThreadId } });
+
+    expect(await cancel(null)).toBe(false);
+    expect(await cancel("701")).toBe(false);
+    expect(await apiKeyRepository.findIntake({ telegramChatId: fixture.chatId, updateId: "1" })).toMatchObject({ kind: "open" });
+    expect(await cancel("700")).toBe(true);
+    expect(await apiKeyRepository.findIntake({ telegramChatId: fixture.chatId, updateId: "1" })).toMatchObject({ kind: "guarded" });
   });
 
   it("stores a value once for its own wait, recognizes its update again and keeps the chat guarded", async () => {

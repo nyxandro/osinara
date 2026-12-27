@@ -11,11 +11,13 @@
  */
 import { z } from "zod";
 
+import { TELEGRAM_API_REQUEST_TIMEOUT_MS } from "../../config.js";
 import type { JsonObject } from "../../runtime/json.js";
 import { callTelegramApi, type TelegramApiResponse } from "../../runtime/telegram/api.js";
 import { AppError } from "../app-error.js";
 
-const TOPIC_GONE_PATTERN = /TOPIC_ID_INVALID|message thread not found|the chat is not a forum/iu;
+// «The chat is not a forum» is not here: with the mode off the topic still exists, and it has not been deleted.
+const TOPIC_GONE_PATTERN = /TOPIC_ID_INVALID|message thread not found/iu;
 const refusalSchema = z.object({ description: z.string() });
 const createdSchema = z.object({ ok: z.literal(true), result: z.object({ message_thread_id: z.number().int().positive() }) });
 
@@ -48,7 +50,7 @@ export function createPrivateTopicTelegram(call: Call): PrivateTopicTelegram {
   };
   return {
     async createTopic(telegramChatId, title) {
-      const response = await checked("createForumTopic", { chat_id: telegramChatId, name: title }, "тему создать не удалось");
+      const response = await checked("createForumTopic", { chat_id: telegramChatId, name: title }, "создание темы не подтверждено, в чате могла появиться пустая вкладка");
       const parsed = createdSchema.safeParse(response.body);
       if (!parsed.success) throw new AppError("AGENT_CHAT_TOPICS_PROVIDER_FAILED", "Telegram не назвал номер созданной темы");
       return String(parsed.data.result.message_thread_id);
@@ -72,7 +74,13 @@ export function createPrivateTopicTelegram(call: Call): PrivateTopicTelegram {
 }
 
 export const privateTopicTelegram = createPrivateTopicTelegram(async (method, body) =>
-  await callTelegramApi({ body, botToken: process.env.TELEGRAM_BOT_TOKEN, method }));
+  await callTelegramApi({
+    body,
+    botToken: process.env.TELEGRAM_BOT_TOKEN,
+    // The calls run under a lock of the whole bot and hold a database connection.
+    fetch: (request, init) => fetch(request, { ...init, signal: AbortSignal.timeout(TELEGRAM_API_REQUEST_TIMEOUT_MS) }),
+    method,
+  }));
 
 export function privateTopicLink(messageThreadId: string): string {
   const username = process.env.TELEGRAM_BOT_USERNAME;

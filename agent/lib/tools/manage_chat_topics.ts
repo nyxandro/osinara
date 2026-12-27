@@ -154,7 +154,7 @@ export function createManageChatTopicsTool(service: Service): AnyToolDefinition 
           return { placed: placed.map(({ id, title: name, topicId: place }) => ({ id, place: place ?? COMMON_CHAT, title: name })) };
         }
         case "delete": {
-          const { title: gone } = await service.delete(chat, input.topicId);
+          const { title: gone } = await service.delete(chat, input.topicId, input.title);
           return { deleted: gone, nextStep: "Тема удалена вместе с сообщениями, её сценарии теперь пишут в общий чат." };
         }
         default: throw new AppError("AGENT_CHAT_TOPICS_INPUT_INVALID", "Неизвестное действие с темами");

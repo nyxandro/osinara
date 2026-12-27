@@ -783,7 +783,10 @@ own conversation, ingress queue and sandbox session; memory, files, notes and re
 come to the common chat. With topics off scenarios write to the common chat and remember their topic
 (`agent_schedules.home_topic_id`). `AGENT_PRIVATE_TOPIC_UNAVAILABLE` (warning) says that Telegram refused a message to a topic
 that is not there now and the message went to the common chat; a few after topics were switched off are expected.
-`AGENT_CHAT_TOPICS_PROVIDER_FAILED` carries Telegram's refusal to create, rename, delete or switch.
+`AGENT_CHAT_TOPICS_PROVIDER_FAILED` carries Telegram's refusal to create, rename, delete or switch;
+`AGENT_CHAT_TOPICS_SWITCH_UNKNOWN` means that after a failure the switch could not be set by the marks again (the next change
+does it), and `AGENT_CHAT_TOPIC_UNRECORDED` that an empty tab stayed in a person's chat. A release without topics answers every
+message written in a topic with `AGENT_SESSION_SCOPE_MISMATCH`: before returning to one, have topics turned off in every chat.
 
 Since v0.71.0 the owner may let in guests, people outside the family (#471): section `guests` of
 `owner_settings` (`manage_guest_access`) creates a one-time link (an `invitations` row with

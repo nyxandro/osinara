@@ -136,6 +136,8 @@ export const apiKeyRepository = {
     expiresAt: Date;
     familyId: string;
     guardUntil: Date;
+    /** The topic of the owner's chat the key was asked for in (#644); null in the common chat. */
+    messageThreadId: string | null;
     name: string;
     ownerUserId: string;
     telegramChatId: string;
@@ -180,8 +182,8 @@ export const apiKeyRepository = {
       const saved = await client.query<{ id: string; inserted: boolean }>(
         `INSERT INTO sandbox_api_keys
            (family_id, name, purpose, upstream_base_url, auth_header, auth_scheme, created_by,
-            intake_chat_id, intake_expires_at, intake_guard_until)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            intake_chat_id, intake_expires_at, intake_guard_until, intake_message_thread_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::bigint)
          ON CONFLICT (family_id, name) DO UPDATE
            SET purpose = EXCLUDED.purpose,
                upstream_base_url = EXCLUDED.upstream_base_url,
@@ -189,10 +191,11 @@ export const apiKeyRepository = {
                auth_scheme = EXCLUDED.auth_scheme,
                intake_chat_id = EXCLUDED.intake_chat_id,
                intake_expires_at = EXCLUDED.intake_expires_at,
-               intake_guard_until = EXCLUDED.intake_guard_until
+               intake_guard_until = EXCLUDED.intake_guard_until,
+               intake_message_thread_id = EXCLUDED.intake_message_thread_id
          RETURNING id, (xmax = 0) AS inserted`,
         [input.familyId, input.name, input.purpose, input.upstreamBaseUrl, input.authHeader, input.authScheme,
-          input.ownerUserId, input.telegramChatId, input.expiresAt, input.guardUntil],
+          input.ownerUserId, input.telegramChatId, input.expiresAt, input.guardUntil, input.messageThreadId],
       );
       const keyId = saved.rows[0]!.id;
       const personal = await targetWorkspace(client, {
@@ -266,13 +269,18 @@ export const apiKeyRepository = {
     return result.rowCount === 1;
   },
 
-  /** Ends the wait; the guard stays, so a key sent after all is still withheld from the model. */
-  async cancelIntake(input: { keyId: string; telegramChatId: string }): Promise<void> {
-    await database().query(
+  /**
+   * Ends the wait; the guard stays, so a key sent after all is still withheld from the model. With `writtenIn` only a wait
+   * asked for in that very place ends: a message in another topic is about something else (#644). Tells whether it ended.
+   */
+  async cancelIntake(input: { keyId: string; telegramChatId: string; writtenIn?: { messageThreadId: string | null } }): Promise<boolean> {
+    const result = await database().query(
       `UPDATE sandbox_api_keys SET intake_expires_at = now()
-        WHERE id = $1 AND intake_chat_id = $2 AND intake_expires_at > now()`,
-      [input.keyId, input.telegramChatId],
+        WHERE id = $1 AND intake_chat_id = $2 AND intake_expires_at > now()
+          AND ($3::boolean OR intake_message_thread_id IS NOT DISTINCT FROM $4::bigint)`,
+      [input.keyId, input.telegramChatId, input.writtenIn === undefined, input.writtenIn?.messageThreadId ?? null],
     );
+    return result.rowCount === 1;
   },
 
   async list(familyId: string): Promise<ApiKeySummary[]> {

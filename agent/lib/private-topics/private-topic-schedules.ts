@@ -43,12 +43,12 @@ export const privateTopicSchedules = {
 
   /** Locks the chat's tasks for the transaction and refuses while one of the named ones, or of the named topic, runs. */
   async requireNoneRunning(client: PoolClient, telegramChatId: string, of: { readonly messageThreadId: string } | { readonly scheduleIds: readonly string[] } | "topics"): Promise<void> {
-    const { rows } = await client.query<{ id: string; message_thread_id: string | null; status: string; title: string }>(
-      `SELECT schedule.id::text, schedule.message_thread_id::text, schedule.status::text, schedule.title FROM agent_schedules schedule WHERE ${PERSONAL} AND ${OPEN} FOR UPDATE`,
+    const { rows } = await client.query<{ home_topic_id: string | null; id: string; message_thread_id: string | null; status: string; title: string }>(
+      `SELECT schedule.id::text, schedule.message_thread_id::text, schedule.home_topic_id::text, schedule.status::text, schedule.title FROM agent_schedules schedule WHERE ${PERSONAL} AND ${OPEN} FOR UPDATE`,
       [telegramChatId],
     );
     const running = rows.find((row) => row.status === "leased" && (of === "topics"
-      ? row.message_thread_id !== null
+      ? row.message_thread_id !== null || row.home_topic_id !== null
       : "scheduleIds" in of ? of.scheduleIds.includes(row.id) : row.message_thread_id === of.messageThreadId));
     if (running !== undefined) {
       throw new AppError("AGENT_CHAT_TOPIC_SCHEDULE_RUNNING", `Сценарий «${running.title}» сейчас выполняется, поэтому ничего не изменено. Повторите через минуту`, { isExpectedRefusal: true });
@@ -69,7 +69,7 @@ export const privateTopicSchedules = {
       `UPDATE agent_schedules schedule SET message_thread_id = topic.message_thread_id, forum_topic_id = topic.message_thread_id, updated_at = now()
          FROM private_chat_topics topic
         WHERE ${PERSONAL} AND topic.id = schedule.home_topic_id AND topic.deleted_at IS NULL AND schedule.message_thread_id IS NULL
-          AND schedule.execution_context <> 'conversation' AND schedule.status <> 'leased'`,
+          AND schedule.execution_context <> 'conversation'`,
       [telegramChatId],
     );
   },
@@ -86,12 +86,13 @@ export const privateTopicSchedules = {
           AND ($2::bigint IS NULL OR schedule.message_thread_id = $2)`,
       [...params, options.forget],
     );
-    // The common chat has a conversation as soon as the person has ever written there.
+    // Found by the route a wake-up is started by (`loadLiveConversationSession`): the key of a replaced conversation may be
+    // another one. The common chat has a route as soon as the person has ever written there.
     await client.query(
       `UPDATE agent_schedules schedule
           SET message_thread_id = NULL, forum_topic_id = NULL, updated_at = now(),
-              conversation_session_id = coalesce((SELECT session.id FROM conversation_sessions session
-                WHERE session.conversation_key = $3 AND session.kind = 'canonical' AND session.retired_at IS NULL ORDER BY session.generation DESC LIMIT 1), schedule.conversation_session_id),
+              conversation_session_id = coalesce((SELECT session.id FROM conversation_session_routes route JOIN conversation_sessions session ON session.id = route.session_id
+                WHERE route.base_continuation_token = $3 AND session.kind = 'canonical' AND session.retired_at IS NULL), schedule.conversation_session_id),
               ingress_queue_id = coalesce((SELECT alias.queue_id FROM telegram_ingress_continuation_aliases alias WHERE alias.continuation_key = $3), schedule.ingress_queue_id)
         WHERE ${PERSONAL} AND schedule.execution_context = 'conversation' AND schedule.message_thread_id IS NOT NULL
           AND ($2::bigint IS NULL OR schedule.message_thread_id = $2)`,

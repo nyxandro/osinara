@@ -12,6 +12,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { agentScheduleRepository } from "../agent-schedules/agent-schedule-repository.js";
 import { AppError } from "../app-error.js";
+import { loadLiveConversationSession } from "../conversation-wakeups/conversation-live-session.js";
 import { longTaskCardsRepository } from "../conversation-wakeups/long-task-cards.js";
 import { closeDatabase, database } from "../database.js";
 import type { PrivateTopicChat } from "./private-topic-repository.js";
@@ -42,10 +43,12 @@ async function person(telegramId: string): Promise<PrivateTopicChat> {
 async function conversation(chat: PrivateTopicChat, thread: string): Promise<{ queueId: string; sessionId: string }> {
   const key = `${chat.telegramChatId}:${thread}:`;
   const sessionId = (await database().query<{ id: string }>(
-    `INSERT INTO conversation_sessions (thread_id, generation, family_id, owner_user_id, scope, kind, telegram_forum_topic_id, conversation_key, continuation_token, started_at, last_activity_at)
-     VALUES (gen_random_uuid(), 0, $1, $2, 'personal', 'canonical', $3::bigint, $4, $4, now(), now()) RETURNING id`,
+    `INSERT INTO conversation_sessions (thread_id, generation, family_id, owner_user_id, scope, kind, telegram_forum_topic_id, conversation_key, continuation_token, agent_session_id, started_at, last_activity_at)
+     VALUES (gen_random_uuid(), 0, $1, $2, 'personal', 'canonical', $3::bigint, $4 || '55', $4 || '55', 'agent-' || $4, now(), now()) RETURNING id`,
     [chat.familyId, chat.userId, thread === "" ? null : thread, key],
   )).rows[0]!.id;
+  // Its key is a reply's: the conversation was replaced on one. The chat still finds it by the route.
+  await database().query("INSERT INTO conversation_session_routes (base_continuation_token, session_id) VALUES ($1, $2)", [key, sessionId]);
   const queueId = (await database().query<{ id: string }>("INSERT INTO telegram_ingress_queues (current_continuation_key) VALUES ($1) RETURNING id", [key])).rows[0]!.id;
   await database().query("INSERT INTO telegram_ingress_continuation_aliases (queue_id, continuation_key) VALUES ($1, $2) ON CONFLICT DO NOTHING", [queueId, key]);
   return { queueId, sessionId };
@@ -98,15 +101,42 @@ const placeOf = async (id: string) => (await database().query<{ conversation_ses
 
     await expect(service.create(anna, { brief: null, title: "Ремонт" })).rejects.toMatchObject({ code: "AGENT_CHAT_TOPICS_PROVIDER_FAILED" });
     expect(await service.overview("101")).toEqual({ enabled: false, schedules: [], topics: [] });
+    // A topic Telegram did not make: the switch it needed goes off again, for nobody uses topics.
+    telegram.switchTopics.mockClear();
+    telegram.createTopic.mockRejectedValueOnce(new AppError("AGENT_CHAT_TOPICS_PROVIDER_FAILED", "отказ"));
+    await expect(service.create(anna, { brief: null, title: "Ремонт" })).rejects.toMatchObject({ code: "AGENT_CHAT_TOPICS_PROVIDER_FAILED" });
+    expect(telegram.switchTopics.mock.calls).toEqual([[true], [false]]);
+    expect((await service.overview("101")).enabled).toBe(false);
+  });
+
+  it("deletes a topic it could not record, and does not keep the switch on for a person who left", async () => {
+    const [anna, boris] = [await person("101"), await person("102")];
+    const telegram = telegramDouble();
+    const service = createPrivateTopicService(telegram);
+    telegram.createTopic.mockResolvedValueOnce("0");
+    await expect(service.create(anna, { brief: null, title: "Ремонт" })).rejects.toThrow(/private_chat_topics/u);
+    expect(telegram.deleteTopic).toHaveBeenCalledExactlyOnceWith("101", "0");
+
+    await service.turnOn(boris);
+    await service.turnOn(anna);
+    await database().query("DELETE FROM family_memberships WHERE user_id = $1", [boris.userId]);
+    expect(await service.turnOff(anna)).toEqual({ tabsStay: false });
+    expect(telegram.switchTopics).toHaveBeenLastCalledWith(false);
   });
 
   it("makes a topic once, however the title is written, and no more than the limit", async () => {
     const anna = await person("101");
-    const service = createPrivateTopicService(telegramDouble());
+    const telegram = telegramDouble();
+    const service = createPrivateTopicService(telegram);
     const first = await service.create(anna, { brief: "Плитка выбрана", title: "Ремонт" });
     expect(await service.create(anna, { brief: null, title: "ремонт" })).toEqual({ created: false, topic: first.topic });
     for (let index = 1; index < PRIVATE_TOPICS_MAX; index += 1) await service.create(anna, { brief: null, title: `Тема ${index}` });
+    await expect(service.rename(anna, first.topic.id, "тема 1")).rejects.toMatchObject({ code: "AGENT_CHAT_TOPIC_TITLE_TAKEN" });
+    await service.turnOff(anna);
+    telegram.switchTopics.mockClear();
+    // Refused before the switch: one person's extra topic must not turn topics on for everybody.
     await expect(service.create(anna, { brief: null, title: "Лишняя" })).rejects.toMatchObject({ code: "AGENT_CHAT_TOPIC_LIMIT_REACHED" });
+    expect(telegram.switchTopics).not.toHaveBeenCalled();
   });
 
   it("takes scenarios out of a topic with topics off and brings them back", async () => {
@@ -143,12 +173,14 @@ const placeOf = async (id: string) => (await database().query<{ conversation_ses
     telegram.switchTopics.mockClear();
     telegram.deleteTopic.mockResolvedValueOnce(false);
 
-    expect(await service.delete(anna, topic.id)).toEqual({ title: "Сводки" });
+    await expect(service.delete(anna, topic.id, "Ремонт")).rejects.toMatchObject({ code: "AGENT_CHAT_TOPIC_NOT_FOUND" });
+    expect(telegram.deleteTopic).not.toHaveBeenCalled();
+    expect(await service.delete(anna, topic.id, "Сводки")).toEqual({ title: "Сводки" });
     // Telegram manages topics only with the switch on: it goes on for the call and off again.
     expect(telegram.switchTopics.mock.calls).toEqual([[true], [false]]);
     await service.turnOn(anna);
     expect(await placeOf(digest)).toMatchObject({ thread: null });
-    await expect(service.delete(anna, topic.id)).rejects.toMatchObject({ code: "AGENT_CHAT_TOPIC_NOT_FOUND" });
+    await expect(service.delete(anna, topic.id, "Сводки")).rejects.toMatchObject({ code: "AGENT_CHAT_TOPIC_NOT_FOUND" });
   });
 
   it("moves a wake-up of a topic into the common conversation when the topic goes away", async () => {
@@ -162,6 +194,13 @@ const placeOf = async (id: string) => (await database().query<{ conversation_ses
     await expect(service.place(anna, [wakeup], null)).rejects.toMatchObject({ code: "AGENT_CHAT_TOPIC_WAKEUP_STAYS" });
     await service.turnOff(anna);
     expect(await placeOf(wakeup)).toEqual({ conversation_session_id: common.sessionId, forum: null, ingress_queue_id: common.queueId, thread: null });
+    // What its next run looks for: a live conversation of the common chat that is the schedule's own.
+    const client = await database().connect();
+    try {
+      expect(await loadLiveConversationSession(client, { baseContinuationToken: "101::", conversationSessionId: common.sessionId })).toMatchObject({ applicationSessionId: common.sessionId });
+    } finally {
+      client.release();
+    }
   });
 
   it("keeps a task in the topic it was set in, and takes it along when it is resumed elsewhere", async () => {
@@ -209,10 +248,16 @@ const placeOf = async (id: string) => (await database().query<{ conversation_ses
     await service.place(anna, [digest], topic.id);
     await lease(digest);
 
-    for (const change of [() => service.turnOff(anna), () => service.delete(anna, topic.id), () => service.place(anna, [digest], null)]) {
+    for (const change of [() => service.turnOff(anna), () => service.delete(anna, topic.id, "Сводки"), () => service.place(anna, [digest], null)]) {
       await expect(change()).rejects.toMatchObject({ code: "AGENT_CHAT_TOPIC_SCHEDULE_RUNNING" });
     }
     expect((await service.overview("101")).enabled).toBe(true);
     expect(await placeOf(digest)).toMatchObject({ thread: topic.messageThreadId });
+
+    // Nor back into its topic: the person would hear that the scenarios are there again.
+    await database().query("UPDATE agent_schedules SET status = 'active', lease_token = NULL, lease_expires_at = NULL WHERE id = $1", [digest]);
+    await service.turnOff(anna);
+    await lease(digest);
+    await expect(service.turnOn(anna)).rejects.toMatchObject({ code: "AGENT_CHAT_TOPIC_SCHEDULE_RUNNING" });
   });
 });
