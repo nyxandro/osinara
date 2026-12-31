@@ -2,6 +2,7 @@
   "name": "osinara-family-agent",
   "version": "0.92.0",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "imports": {
     "#*": "./agent/*"

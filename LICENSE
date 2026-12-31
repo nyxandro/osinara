@@ -1,0 +1,56 @@
+Osinara License, version 1.0
+
+Copyright (c) 2026 nyxandro (https://nyxandro.ru)
+
+In short (this summary is not part of the terms): use Osinara freely, change it
+and build on it. If you make money with it, show "Osinara by nyxandro" with a
+link to https://nyxandro.ru.
+
+TERMS
+
+1. Permission. Permission is hereby granted, free of charge, to any person
+   obtaining a copy of this software and associated documentation files (the
+   "Software"), to use, copy, modify, merge, publish, distribute, sublicense
+   and sell copies of the Software, for any purpose, including commercial ones,
+   subject to the conditions below.
+
+2. Notice. The above copyright notice and this license must be included in all
+   copies or substantial portions of the Software, modified or not.
+
+3. Attribution in commercial use. "Commercial Use" means selling the Software
+   or a work based on it, charging for access to it or for its installation,
+   customization or support, offering it as part of a paid product or service,
+   or using it in the operations of a business. Anyone who makes Commercial Use
+   of the Software, or of a work based on a substantial portion of it, must
+   display this attribution:
+
+       Osinara by nyxandro — https://nyxandro.ru
+
+   a) The attribution must be legible and easy to find for the people who use
+      the product or service: in the description or the welcome message of the
+      bot, or on the "About" page of the product. If the product or service is
+      offered on a website, it must also appear on that website.
+   b) Where the medium allows links, the address must be a working link.
+   c) The wording may be translated or extended, for example "Based on Osinara
+      by nyxandro", as long as both names and the address remain.
+   d) Your own name and brand may be used alongside the attribution. The
+      attribution must not suggest that nyxandro endorses your product.
+
+   Personal, family, educational and other non-commercial use does not require
+   this attribution; section 2 still applies.
+
+4. Third-party materials. This license covers only the parts of the Software
+   whose rights belong to nyxandro. Third-party materials remain under their
+   own licenses, see THIRD_PARTY_NOTICES.md and the license files next to them.
+
+5. Termination. If you break these terms, your rights under this license end.
+   They are restored if you correct the violation within 30 days of learning
+   about it.
+
+6. No warranty. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+   EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO
+   EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES
+   OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+   ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+   DEALINGS IN THE SOFTWARE.
