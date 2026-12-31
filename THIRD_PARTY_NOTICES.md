@@ -8,6 +8,12 @@ https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz (SHA-256
 Telegram GIF. FFmpeg is licensed under the GNU Lesser General Public License, version 2.1 or later;
 its text travels in the image as `/usr/local/share/doc/ffmpeg/COPYING.LGPLv2.1`.
 
+The skills `config/skills/docx`, `config/skills/pdf` and `config/skills/xlsx` come from
+https://github.com/anthropics/skills, commit `719bc4d770751e89b8937629f83a2f87bcdef070`, by Anthropic, PBC, under the
+Apache License, Version 2.0 (`LICENSE.txt` in each folder). Osinara modified them: script paths in the
+instructions point at the sandbox's skill folder, a note on the required Python modules was added, and long
+dashes and angle quotes were replaced with plain ones, in the scripts as well.
+
 Osinara includes code adapted from **eve 0.40.0** (https://github.com/vercel/eve, tag `eve@0.40.0`,
 commit `6b4950c2d6c71d561ed6bfcac2efc128999d718b`, directory `packages/eve/src/`).
 

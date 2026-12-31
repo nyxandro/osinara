@@ -1,6 +1,6 @@
 **CRITICAL: You MUST complete these steps in order. Do not skip ahead to writing code.**
 
-If you need to fill out a PDF form, first check to see if the PDF has fillable form fields. Run this script from this file's directory:
+If you need to fill out a PDF form, first check to see if the PDF has fillable form fields. Run this script:
  `python $HOME/.agents/skills/pdf/scripts/check_fillable_fields.py <file.pdf>`, and depending on the result go to either the "Fillable fields" or "Non-fillable fields" and follow those instructions.
 
 # Fillable fields
@@ -50,7 +50,7 @@ If the PDF has fillable form fields:
   }
 ]
 ```
-- Convert the PDF to PNGs (one image for each page) with this script (run from this file's directory):
+- Convert the PDF to PNGs (one image for each page) with this script:
 `python $HOME/.agents/skills/pdf/scripts/convert_pdf_to_images.py <file.pdf> <output_directory>`
 Then analyze the images to determine the purpose of each form field (make sure to convert the bounding box PDF coordinates to image coordinates).
 - Create a `field_values.json` file in this format with the values to be entered for each field:
@@ -71,7 +71,7 @@ Then analyze the images to determine the purpose of each form field (make sure t
   // more fields
 ]
 ```
-- Run the `fill_fillable_fields.py` script from this file's directory to create a filled-in PDF:
+- Run the `fill_fillable_fields.py` script to create a filled-in PDF:
 `python $HOME/.agents/skills/pdf/scripts/fill_fillable_fields.py <input pdf> <field_values.json> <output pdf>`
 This script will verify that the field IDs and values you provide are valid; if it prints error messages, correct the appropriate fields and try again.
 
