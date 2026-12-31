@@ -222,6 +222,11 @@ describe("osinara alert rules", () => {
     }
   });
 
+  it("keeps OsinaraErrorBurst off the one line every web search writes", () => {
+    const [block] = alertBlocks("OsinaraErrorBurst");
+    expect(excludesCode(block!, "WEB_SEARCH_METRICS")).toBe(true);
+  });
+
   it("keeps OsinaraErrorBurst off a site that did not open", () => {
     const [block] = alertBlocks("OsinaraErrorBurst");
 

@@ -64,8 +64,8 @@ describe("web tools", () => {
   });
 
   it("the search names the found sites as the authors", async () => {
-    proxied.mockImplementation(async (_url: unknown, init: { body: string }) => Response.json({
-      id: (JSON.parse(init.body) as { id: string }).id, jsonrpc: "2.0", result: { content: [{ text: "Чайник, https://shop.example", type: "text" }] },
+    proxied.mockImplementation(async () => Response.json({
+      results: [{ snippet: "Чайник", title: "Магазин", url: "https://shop.example" }],
     }));
     const result = await conversationWebSearch.execute({ numResults: 5, query: "чайник" }, context) as { content: string; untrusted_content: string };
     expect(result.untrusted_content).toContain("The sites found wrote the text below");
