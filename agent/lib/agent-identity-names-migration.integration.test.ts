@@ -55,8 +55,8 @@ describeWithDatabase("126 agent identity names", () => {
     ]));
     // 28 since `telegram_reply_button_sets` (migration 141) carries both; 30 since `telegram_widgets`
     // (migration 152) records the turn that sent each widget; 31 since `background_tasks` (migration 156)
-    // records its task's runtime session.
-    expect(identity.rows).toHaveLength(31);
+    // records its task's runtime session; 32 since `acquaintance_steps` (migration 170) records the turn that raised each topic.
+    expect(identity.rows).toHaveLength(32);
   });
 
   it("labels carried-over sessions as imported and drops the removed recovery state", async () => {

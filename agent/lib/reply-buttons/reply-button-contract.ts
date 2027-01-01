@@ -5,7 +5,8 @@
  * Exports:
  * - `ReplyButton`, `ReplyButtonRows`, `ReplyButtonColor`: one stored set, row by row. A button is an
  *   answer, a link (`url`), a copy button (`copyText`), a scenario's "read" button
- *   (`skipScheduleId`, #480) or an offered reminder (`remind`, #636, `reminder-offers/`).
+ *   (`skipScheduleId`, #480) or an offered reminder (`remind`, #636, `reminder-offers/`); an answer asked of a new
+ *   person waits for its tap (`stay`, #660).
  * - `STAYING_BUTTONS_JSON_PATH`: the buttons a person's next message leaves on screen, as a JSON path
  *   over a stored set.
  * - `skipScheduleIdOf`, `skipScheduleIds`, `validateSkipScheduleId`: the scenario a "read" button
@@ -74,8 +75,8 @@ export interface ReminderOffer {
   readonly timezone?: string;
 }
 
-/** A "read" button waits for the day's tasks to be read, an offered reminder for its tap. */
-export const STAYING_BUTTONS_JSON_PATH = "$[*][*] ? (exists(@.skipScheduleId) || exists(@.remind))";
+/** A "read" button waits for the day's tasks to be read, an offered reminder and a button for a new person for their tap. */
+export const STAYING_BUTTONS_JSON_PATH = "$[*][*] ? (exists(@.skipScheduleId) || exists(@.remind) || exists(@.stay))";
 
 export interface ReplyButton {
   readonly color?: ReplyButtonColor;
@@ -88,6 +89,8 @@ export interface ReplyButton {
    * so it needs an addressee and a stored set like an answer, but never reaches the model.
    */
   readonly skipScheduleId?: string;
+  /** An answer asked of a new person (#660): it waits for the tap, whatever was said since. */
+  readonly stay?: true;
   readonly text: string;
   /** A link button: the web page it opens. */
   readonly url?: string;

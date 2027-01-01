@@ -19,7 +19,7 @@ import { isServiceSkillName } from "./service-skills.js";
 
 // Mia's threshold: four working calls make a task more than a quick answer.
 export const SKILL_HINT_MIN_STEPS = 4;
-const SERVICE_TOOLS = new Set(["load_skill", "remember", "search_memories", "todo"]);
+const SERVICE_TOOLS = new Set(["getting_acquainted", "load_skill", "remember", "search_memories", "todo"]);
 // Listing memory is a service step like a search: an action of `manage_memory` since #457. Reading a
 // section of the owner's settings door (#459) is one too; only a call of a section is work.
 const SERVICE_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = { manage_memory: new Set(["list"]) };

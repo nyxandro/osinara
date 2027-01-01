@@ -15,6 +15,7 @@
  * - A reminder's buttons ride on a rich message that keeps its text literal.
  * - An offered reminder (#636) goes out with its date and the person's zone; when it cannot, the answer goes out
  *   without it and keeps its links, and nothing waits for a press.
+ * - The buttons of a question or a tip for a new person wait for the tap (#660).
  * - Link and copy buttons need no addressee and no set: alone they go out in any chat, and beside
  *   answers that cannot go out they go out by themselves.
  */
@@ -36,6 +37,9 @@ const repository = vi.hoisted(() => ({
   stageForTurn: vi.fn(),
 }));
 vi.mock("./reply-button-repository.js", () => ({ replyButtonRepository: repository }));
+
+const raisedInTurn = vi.hoisted(() => vi.fn(async () => false));
+vi.mock("../acquaintance/acquaintance-repository.js", () => ({ acquaintanceRepository: { raisedInTurn } }));
 
 const { timezoneOf } = vi.hoisted(() => ({ timezoneOf: vi.fn() }));
 vi.mock("../reminder-offers/reminder-offer-context.js", () => ({ reminderOfferContextRepository: { timezoneOf } }));
@@ -140,6 +144,18 @@ describe("reply buttons on a turn's final answer", () => {
       token: expect.stringMatching(/^[A-Za-z0-9_-]{22}$/u),
     });
     expect(repository.activateForTurn).toHaveBeenCalledWith("turn-1", "601", []);
+  });
+
+  it("lets the buttons of a question to a new person wait for the tap (#660)", async () => {
+    repository.stageForTurn.mockResolvedValue(SET);
+    raisedInTurn.mockResolvedValueOnce(true);
+
+    await turnReplyButtons(TURN)!.sendLast(CHUNK, vi.fn().mockResolvedValue(SENT));
+
+    expect(raisedInTurn).toHaveBeenCalledWith("turn-1");
+    expect(repository.stageForTurn).toHaveBeenCalledWith(expect.objectContaining({
+      buttons: ROWS.map((row) => row.map((button) => ({ ...button, stay: true }))),
+    }));
   });
 
   it("keeps the files of the message its buttons went out under", async () => {

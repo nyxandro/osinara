@@ -13,11 +13,13 @@
 import { defineTool } from "../../runtime/tool.js";
 import { z } from "zod";
 
+import { deliverWelcome } from "../acquaintance/welcome.js";
 import { isAppError } from "../app-error.js";
 import { requirePrivateTelegramOwner } from "../family-context.js";
 import { familyRepository } from "../family-repository.js";
 import { familyGroupAccess } from "../members/family-group-access.js";
 import { deliverFamilyInvitation } from "../telegram-delivery.js";
+import { telegramRepository } from "../telegram-repository.js";
 import { withCallExamples, type CallExamples } from "../tool-call-examples.js";
 import {
   requireAction,
@@ -60,6 +62,23 @@ function requireApproveInput(input: Record<string, unknown>) {
     invitationId: requiredUuid(input, "invitationId", INPUT_ERROR_CODE, "приглашение из manage_family_invitation с action=list"),
   };
 }
+
+/** Whether the approved person was told that the access is open (#660). The approval stands whatever happens here. */
+async function welcomeApproved(familyId: string, telegramUserId: string): Promise<boolean> {
+  try {
+    const identity = await telegramRepository.findIdentity(telegramUserId);
+    if (identity === null || identity.familyId !== familyId) return false;
+    return await deliverWelcome({ familyId, role: identity.role, telegramUserId, userId: identity.userId }) !== "failed";
+  } catch (error) {
+    console.error(JSON.stringify({ code: "AGENT_ACQUAINTANCE_WELCOME_FAILED", error: error instanceof Error ? error.message : String(error) }));
+    return false;
+  }
+}
+
+const NOT_TOLD = {
+  ownerMustTell: "Доступ открыт, но подтверждения, что сообщение дошло до человека, нет. Напишите ему сами, что агентом уже можно пользоваться.",
+  personNotified: false,
+} as const;
 
 function requireManageFamilyInvitationInput(input: unknown) {
   const payload = requireInputRecord(input, "manage_family_invitation", INPUT_ERROR_CODE);
@@ -116,11 +135,13 @@ export default withCallExamples(defineTool({
         operationKey: ctx.callId,
         ...parsed.candidate,
       });
-      if (!approved.returned) return { approved: true };
+      const notified = await welcomeApproved(owner.familyId, parsed.candidate.candidateTelegramUserId) ? { personNotified: true } : NOT_TOLD;
+      if (!approved.returned) return { approved: true, ...notified };
       // The removal banned them in the family's group: the owner's new decision lifts that too (#642).
       const stillClosed = await familyGroupAccess.readmit({ familyId: owner.familyId, telegramUserId: parsed.candidate.candidateTelegramUserId });
       return {
         approved: true,
+        ...notified,
         returned: true,
         nextStep: "The person is back with their memory and files. Tell the owner: if they are not in the family's Telegram group, add them there again; their personal reminders and scenarios, and those shared scenarios of theirs that nobody has resumed, stay paused until resumed; their shared reminders, and the shared scenarios the owner has resumed meanwhile, are the owner's now and stay so; the services they had connected have to be connected anew.",
         ...(stillClosed.length === 0 ? {} : {
