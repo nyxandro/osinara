@@ -23,6 +23,7 @@ const loadCurrentExternalGroupCapabilities = vi.hoisted(() => vi.fn());
 const loadGuestAccessPolicy = vi.hoisted(() => vi.fn());
 const loadGroupSkillAllowlist = vi.hoisted(() => vi.fn());
 vi.mock("../guests/guest-repository.js", () => ({ loadGuestAccessPolicy }));
+vi.mock("../acquaintance/acquaintance-repository.js", () => ({ acquaintanceRepository: { load: vi.fn(async () => null) } }));
 vi.mock("../group-skills/group-skill-repository.js", () => ({ groupSkillPolicyRepository: { loadGroupSkillAllowlist } }));
 vi.mock("../group-connection/group-connection-repository.js", async (importOriginal) => ({
   ...await importOriginal<object>(),

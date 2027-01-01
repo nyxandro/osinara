@@ -104,16 +104,15 @@ describe("createTelegramMessageHandler", () => {
     const repository = repositories();
     repository.telegram.hasOwner.mockResolvedValue(false);
     repository.telegram.claimFirstOwner.mockResolvedValue("claimed");
+    repository.telegram.findIdentity.mockResolvedValueOnce(null).mockResolvedValue({ familyId: "family-1", role: "owner", userId: "user-1" });
     const handler = createTelegramMessageHandler(repository);
     const { context, sendMessage } = telegramContext();
     const code = "a".repeat(43);
     const result = await handler(context, privateMessage(`/start ${code}`));
 
     expect(result).toBeNull();
-    expect(sendMessage).toHaveBeenCalledWith(
-      "Владелец создан. Семейный агент готов к настройке.",
-    );
-    expect(repository.telegram.findIdentity).toHaveBeenCalledTimes(1);
+    expect(repository.acquaintance.welcome).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ role: "owner", userId: "user-1" }));
+    expect(sendMessage).not.toHaveBeenCalled();
     expect(repository.family.claimInvitation).not.toHaveBeenCalled();
     expect(repository.telegram.claimFirstOwner).toHaveBeenCalledWith(code, expect.objectContaining({
       telegramUserId: "telegram-101",
@@ -178,6 +177,7 @@ describe("createTelegramMessageHandler", () => {
       role: "member",
       userId: "user-1",
     });
+    repository.acquaintance.welcome.mockResolvedValue("sent_before");
     const handler = createTelegramMessageHandler(repository);
     const { context, sendMessage } = telegramContext();
 

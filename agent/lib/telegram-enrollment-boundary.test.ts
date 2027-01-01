@@ -6,6 +6,7 @@
  * - Ordinary private text cannot consume a bootstrap attempt.
  * - Existing identities cannot turn invitation deep links into conversation content.
  * - A removed person reads that their access was closed; a guest link does not take a former member (#642).
+ * - Whoever is let in gets one welcome (#660); a link handled again after a crash sends the one that was lost.
  * - A returning guest's API keys go back to the sandbox proxy (#474); a failed publication is logged and the
  *   guest is still let in.
  */
@@ -24,6 +25,7 @@ describe("handleTelegramEnrollmentBoundary", () => {
     const code = "a".repeat(43);
     repository.telegram.hasOwner.mockResolvedValue(false);
     repository.telegram.claimFirstOwner.mockResolvedValue("claimed");
+    repository.telegram.findIdentity.mockResolvedValue({ familyId: "family-1", role: "owner", userId: "user-1" });
     const { context, sendMessage } = telegramContext();
 
     const consumed = await handleTelegramEnrollmentBoundary({
@@ -40,9 +42,10 @@ describe("handleTelegramEnrollmentBoundary", () => {
       telegramUserId: "telegram-101",
       username: "anna",
     });
-    expect(sendMessage).toHaveBeenCalledWith(
-      "Владелец создан. Семейный агент готов к настройке.",
-    );
+    expect(repository.acquaintance.welcome).toHaveBeenCalledExactlyOnceWith({
+      familyId: "family-1", role: "owner", telegramUserId: "telegram-101", userId: "user-1",
+    });
+    expect(sendMessage).not.toHaveBeenCalled();
   });
 
   it("does not spend bootstrap attempts on ordinary private text", async () => {
@@ -99,6 +102,7 @@ describe("handleTelegramEnrollmentBoundary", () => {
     const repository = repositories();
     repository.telegram.hasOwner.mockResolvedValue(true);
     repository.family.claimInvitation.mockResolvedValue({ guest: "joined", hostOwnerTelegramUserId: "owner-77" });
+    repository.telegram.findIdentity.mockResolvedValue({ familyId: "guest-family", role: "member", userId: "guest-1" });
     const { context, sendMessage } = telegramContext();
     const request = vi.fn().mockResolvedValue({ ok: true });
     Object.assign(context.telegram, { request });
@@ -112,9 +116,10 @@ describe("handleTelegramEnrollmentBoundary", () => {
     });
 
     expect(consumed).toBe(true);
-    expect(sendMessage).toHaveBeenCalledWith(
-      "Готово, вы подключены к агенту как гость. Пишите сюда — я помогу с поиском, файлами, напоминаниями и другими задачами. Ваша память отдельная и не пересекается с памятью других людей.",
-    );
+    expect(repository.acquaintance.welcome).toHaveBeenCalledExactlyOnceWith({
+      familyId: "guest-family", role: "member", telegramUserId: "telegram-101", userId: "guest-1",
+    });
+    expect(sendMessage).not.toHaveBeenCalled();
     expect(request).toHaveBeenCalledWith("sendMessage", {
       chat_id: "owner-77",
       text: "Гость подключился по вашей ссылке: Анна (@anna). Посмотреть гостей, выключить им инструменты и скиллы или закрыть доступ можно здесь, в личном чате со мной.",
@@ -127,6 +132,7 @@ describe("handleTelegramEnrollmentBoundary", () => {
     const repository = repositories();
     repository.telegram.hasOwner.mockResolvedValue(true);
     repository.family.claimInvitation.mockResolvedValue({ guest: "returned", hostOwnerTelegramUserId: "owner-77" });
+    repository.telegram.findIdentity.mockResolvedValue({ familyId: "guest-family", role: "member", userId: "guest-1" });
     const { context, sendMessage } = telegramContext();
     Object.assign(context.telegram, { request: vi.fn().mockResolvedValue({ body: {}, ok: false, status: 403 }) });
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -140,9 +146,8 @@ describe("handleTelegramEnrollmentBoundary", () => {
     });
 
     expect(consumed).toBe(true);
-    expect(sendMessage).toHaveBeenCalledWith(
-      "С возвращением! Доступ к агенту снова открыт: ваша память и файлы на месте, а напоминания и сценарии стоят на паузе — попросите меня их возобновить. Сервисы, которые вы подключали, нужно подключить заново.",
-    );
+    expect(repository.acquaintance.welcome).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ userId: "guest-1" }));
+    expect(sendMessage).not.toHaveBeenCalled();
     expect(logged.mock.calls.some(([line]) => String(line).includes("AGENT_GUEST_JOIN_OWNER_NOTICE_FAILED"))).toBe(true);
     expect(repository.apiKeys.publish).toHaveBeenCalledOnce();
     logged.mockRestore();
@@ -152,6 +157,7 @@ describe("handleTelegramEnrollmentBoundary", () => {
     const repository = repositories();
     repository.telegram.hasOwner.mockResolvedValue(true);
     repository.family.claimInvitation.mockResolvedValue({ guest: "returned", hostOwnerTelegramUserId: "owner-77" });
+    repository.telegram.findIdentity.mockResolvedValue({ familyId: "guest-family", role: "member", userId: "guest-1" });
     repository.apiKeys.publish.mockRejectedValue(new Error("disk full"));
     const { context, sendMessage } = telegramContext();
     Object.assign(context.telegram, { request: vi.fn().mockResolvedValue({ ok: true }) });
@@ -165,7 +171,7 @@ describe("handleTelegramEnrollmentBoundary", () => {
       repositories: repository,
     })).resolves.toBe(true);
 
-    expect(sendMessage).toHaveBeenCalledWith(expect.stringContaining("С возвращением!"));
+    expect(repository.acquaintance.welcome).toHaveBeenCalledOnce();
     expect(logged.mock.calls.some(([line]) => String(line).includes("AGENT_API_KEY_PUBLISH_FAILED"))).toBe(true);
     logged.mockRestore();
   });
@@ -189,8 +195,27 @@ describe("handleTelegramEnrollmentBoundary", () => {
     );
   });
 
+  it("sends the welcome a crash had swallowed when the same link is handled again", async () => {
+    const repository = repositories();
+    repository.telegram.findIdentity.mockResolvedValue({ familyId: "guest-family", role: "member", userId: "guest-1" });
+    const { context, sendMessage } = telegramContext();
+
+    await expect(handleTelegramEnrollmentBoundary({
+      ctx: context,
+      identity: { familyId: "guest-family", role: "member", userId: "guest-1" },
+      invitationCode: "g".repeat(32),
+      message: privateMessage(`/start ${"g".repeat(32)}`),
+      repositories: repository,
+    })).resolves.toBe(true);
+
+    expect(repository.acquaintance.welcome).toHaveBeenCalledOnce();
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
   it("consumes an existing member invitation without claiming it", async () => {
     const repository = repositories();
+    repository.acquaintance.welcome.mockResolvedValue("sent_before");
+    repository.telegram.findIdentity.mockResolvedValue({ familyId: "family-1", role: "member", userId: "user-1" });
     const { context, sendMessage } = telegramContext();
 
     const consumed = await handleTelegramEnrollmentBoundary({

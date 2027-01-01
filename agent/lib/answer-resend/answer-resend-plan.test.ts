@@ -14,6 +14,7 @@ const EVERY_FIELD: Required<ReplyButton> = {
   copyText: "SUMMER25",
   remind: { about: "Продлить полис", at: "2026-12-28T10:00", timezone: "Europe/Moscow" },
   skipScheduleId: "0f398fc5-e589-4e66-bf52-8db8aa3f7251",
+  stay: true,
   text: "⏰ Напомнить",
   url: "https://example.com",
 };

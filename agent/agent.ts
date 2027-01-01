@@ -16,6 +16,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { AGENT_COMPACTION_THRESHOLD, AGENT_MAX_MODEL_STEPS_PER_TURN } from "./config.js";
+import { acquaintanceInstructions } from "./instructions/acquaintance.js";
 import { conversationModeInstructions } from "./instructions/conversation-mode.js";
 import { delegationInstructions } from "./instructions/delegation.js";
 import { longTaskCardInstructions } from "./instructions/long-task-cards.js";
@@ -54,6 +55,7 @@ export function createOsinaraAgent(): RuntimeAgent {
       delegationInstructions,
       presentationPreferenceInstructions,
       longTaskCardInstructions,
+      acquaintanceInstructions,
       reactionSetInstructions,
       previousTaskStepsInstructions,
       retrievedMemoryInstructions,

@@ -48,6 +48,10 @@ vi.mock("./family-repository.js", () => ({
 vi.mock("./telegram-delivery.js", () => ({ deliverFamilyInvitation }));
 const readmit = vi.hoisted(() => vi.fn());
 vi.mock("./members/family-group-access.js", () => ({ familyGroupAccess: { readmit } }));
+const deliverWelcome = vi.hoisted(() => vi.fn());
+vi.mock("./acquaintance/welcome.js", () => ({ deliverWelcome }));
+const findIdentity = vi.hoisted(() => vi.fn());
+vi.mock("./telegram-repository.js", () => ({ telegramRepository: { findIdentity } }));
 
 import manageFamilyInvitation, { MANAGE_FAMILY_INVITATION_CALL_EXAMPLES } from "./tools/manage_family_invitation.js";
 
@@ -67,6 +71,8 @@ describe("manage_family_invitation model input", () => {
     deliverFamilyInvitation.mockReset();
     markInvitationDelivered.mockReset();
     markInvitationDeliveryStarted.mockReset();
+    deliverWelcome.mockReset().mockResolvedValue("delivered");
+    findIdentity.mockReset().mockResolvedValue({ familyId: "family-1", role: "member", userId: "user-2" });
     createInvitation.mockResolvedValue({
       deliveryRequired: false,
       expiresAt: new Date("2026-08-06T10:00:00.000Z"),
@@ -120,7 +126,7 @@ describe("manage_family_invitation model input", () => {
   it("lifts the ban of a returned member in the family's group, and says where it did not work (#642)", async () => {
     const candidate = { candidateDisplayName: "Анна", candidateTelegramUserId: "123456789", invitationId: "00000000-0000-4000-8000-000000000001" };
     approveInvitation.mockResolvedValue({ approved: true, returned: false });
-    await expect(manageFamilyInvitation.execute({ action: "approve", ...candidate } as never, context)).resolves.toEqual({ approved: true });
+    await expect(manageFamilyInvitation.execute({ action: "approve", ...candidate } as never, context)).resolves.toEqual({ approved: true, personNotified: true });
     expect(readmit).not.toHaveBeenCalled();
 
     approveInvitation.mockResolvedValue({ approved: true, returned: true });
@@ -160,6 +166,29 @@ describe("manage_family_invitation model input", () => {
       .toBeLessThan(deliverFamilyInvitation.mock.invocationCallOrder[0]!);
     expect(deliverFamilyInvitation.mock.invocationCallOrder[0])
       .toBeLessThan(markInvitationDelivered.mock.invocationCallOrder[0]!);
+  });
+
+  it("tells the approved person that the access is open, and the owner when that did not reach them (#660)", async () => {
+    const candidate = { candidateDisplayName: "Анна", candidateTelegramUserId: "123456789", invitationId: "00000000-0000-4000-8000-000000000001" };
+    approveInvitation.mockResolvedValue({ approved: true, returned: false });
+    await manageFamilyInvitation.execute({ action: "approve", ...candidate } as never, context);
+    expect(deliverWelcome).toHaveBeenCalledExactlyOnceWith({
+      familyId: "family-1", role: "member", telegramUserId: "123456789", userId: "user-2",
+    });
+
+    deliverWelcome.mockResolvedValue("failed");
+    await expect(manageFamilyInvitation.execute({ action: "approve", ...candidate } as never, context))
+      .resolves.toMatchObject({ approved: true, personNotified: false, ownerMustTell: expect.stringContaining("Напишите ему сами") });
+
+    // A broken lookup costs the message, never the approval or the returned member's way back into the group.
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    approveInvitation.mockResolvedValue({ approved: true, returned: true });
+    findIdentity.mockRejectedValue(new Error("database down"));
+    readmit.mockReset().mockResolvedValue([]);
+    await expect(manageFamilyInvitation.execute({ action: "approve", ...candidate } as never, context))
+      .resolves.toMatchObject({ approved: true, personNotified: false, returned: true });
+    expect(readmit).toHaveBeenCalledOnce();
+    logged.mockRestore();
   });
 
   it("ignores only known approve siblings when MiniMax materializes them for create", async () => {

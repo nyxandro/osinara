@@ -18,11 +18,11 @@ async function skillFile(skill: string, file = "SKILL.md"): Promise<string> {
 describe("document skill packages", () => {
   it("uses exact PDF supporting-file names and executable script paths", async () => {
     const skill = await skillFile("pdf");
-    const forms = await skillFile("pdf", "forms.md");
+    const forms = await skillFile("pdf", "FORMS.md");
 
-    expect(skill).toContain("reference.md");
-    expect(skill).toContain("forms.md");
-    expect(skill).not.toMatch(/REFERENCE\.md|FORMS\.md/u);
+    expect(skill).toContain("REFERENCE.md");
+    expect(skill).toContain("FORMS.md");
+    expect(skill).not.toMatch(/reference\.md|forms\.md/u);
     expect(forms).toContain("$HOME/.agents/skills/pdf/scripts/check_fillable_fields.py");
     expect(forms).not.toMatch(/python scripts\//u);
   });

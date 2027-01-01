@@ -15,7 +15,7 @@ import { CONNECTOR_DECLARATIONS } from "../../connectors/declarations.js";
 import { localMoment } from "../chat-clock/local-moment.js";
 import { escapeUntrustedContextJson } from "../untrusted-context-json.js";
 
-const CORE_SOURCE_KINDS = ["agent_schedule", "reminder", "reminder_timezone_followup", "schedule_idle_notice"] as const;
+const CORE_SOURCE_KINDS = ["agent_schedule", "reminder", "reminder_timezone_followup", "schedule_idle_notice", "welcome"] as const;
 
 /** One of the core's kinds, or one a connector's declaration names (`noticeKinds`). */
 export type ProactiveDeliverySourceKind = (typeof CORE_SOURCE_KINDS)[number] | (string & {});
