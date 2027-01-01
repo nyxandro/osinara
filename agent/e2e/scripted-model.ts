@@ -12,6 +12,8 @@
  * - `f`: the provider fails;
  * - `p`: one call of the owner's `group_profiles` settings through `owner_settings` that needs the owner's button;
  * - `s`: `load_skill` of `behavior-preferences`; `d`: delegate to a subagent, which answers `child-<marker>`;
+ * - `q`: ask the permission to raise the city with a new person (#660); allowed, the answer is followed by
+ *   `ask-<marker>` with a button as a message of its own; refused, the answer goes alone;
  * - every other turn runs one `bash` command; `k` makes it never finish (the process is killed
  *   under it), `h` makes it wait until the test releases the marker;
  * - then the answer `reply-<marker>`; `w` makes it wait until the test releases the marker.
@@ -98,6 +100,15 @@ async function rootStep(db: Pick<Pool, "query">, marker: string, user: string, r
       input: { call: { action: "update", enabled: true, groupRef: policy.group_ref }, section: "group_profiles" },
       name: "owner_settings",
     } };
+  }
+  if (flags.includes("q")) {
+    const asked = results.find((result) => result.toolName === "getting_acquainted");
+    if (asked === undefined) {
+      return { toolCall: { input: { about: "в каком городе человек", action: "ask", topic: "city" }, name: "getting_acquainted" } };
+    }
+    return { text: resultText(asked).includes("\"accepted\":false")
+      ? `reply-${marker}`
+      : `reply-${marker}\n\n[[split]]\n\nask-${marker}\n\n<tg-button-row><tg-button>Москва</tg-button></tg-button-row>` };
   }
   if (results.some((result) => result.output.type === "error-text" && !resultText(result).includes("AGENT_TOOL_OUTCOME_UNKNOWN"))) {
     throw new Error(`TEST_TOOL_FAILED: ${JSON.stringify(results.at(-1))}`);

@@ -21,7 +21,7 @@ const PRIVATE = { addresseeTelegramUserId: "111", chatId: "111", chatType: "priv
 const GROUP_A = { addresseeTelegramUserId: "111", chatId: "-1001", chatType: "supergroup" as const, groupId: "group-1", ownerUserId: null };
 const GROUP_B = { ...GROUP_A, chatId: "-1002", groupId: "group-2" };
 
-function setup(options: { failChat?: string; refuseRich?: number; stageFails?: boolean } = {}) {
+function setup(options: { activationFails?: boolean; failChat?: string; recordFails?: boolean; refuseRich?: number; stageFails?: boolean } = {}) {
   const sent: Array<{ body: Record<string, unknown>; method: string }> = [];
   const recorded: Array<Record<string, unknown>> = [];
   const staged: unknown[] = [];
@@ -30,6 +30,7 @@ function setup(options: { failChat?: string; refuseRich?: number; stageFails?: b
   const dependencies: ConnectorNoticeDependencies = {
     buttons: {
       async activate(id, messageId) {
+        if (options.activationFails) throw new Error("database down");
         activated.push(`${id}:${messageId}`);
       },
       async discard(id) {
@@ -42,6 +43,7 @@ function setup(options: { failChat?: string; refuseRich?: number; stageFails?: b
       },
     },
     async recordDelivery(delivery) {
+      if (options.recordFails) throw new Error("database down");
       recorded.push(delivery as unknown as Record<string, unknown>);
     },
     async send(method, body) {
@@ -128,6 +130,27 @@ describe("connector notices", () => {
     expect(JSON.parse(String(error.mock.calls[0]![0]))).toMatchObject({
       code: "AGENT_CONNECTOR_NOTICE_FAILED", connector: "fixture", groupId: "group-1", kind: FIXTURE_KIND,
     });
+  });
+
+  it("counts a message the person has as delivered even when its record failed", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const run = setup({ recordFails: true });
+    await expect(run.notices.deliver({ ...NOTICE, recipients: [PRIVATE] })).resolves.toEqual({ delivered: 1, failed: 0 });
+    expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts a message as delivered when only its buttons could not be activated", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const run = setup({ activationFails: true });
+    await expect(run.notices.deliver({ ...NOTICE, buttons: ["Начать"], recipients: [PRIVATE] })).resolves.toEqual({ delivered: 1, failed: 0 });
+    expect(run.recorded).toHaveLength(1);
+    expect(String(error.mock.calls[0]![0])).toContain("AGENT_CONNECTOR_NOTICE_ACTIVATION_FAILED");
+  });
+
+  it("marks buttons that wait for a tap", async () => {
+    const run = setup();
+    await run.notices.deliver({ ...NOTICE, buttons: ["Начать"], buttonsStay: true, recipients: [PRIVATE] });
+    expect(run.staged).toEqual([expect.objectContaining({ buttons: [[{ stay: true, text: "Начать" }]] })]);
   });
 
   it("counts a refused plain message as failed", async () => {

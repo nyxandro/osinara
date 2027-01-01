@@ -9,6 +9,8 @@
  * - Invitation claims and existing-member deep links never become ordinary model turns.
  * - A person whose access the owner closed reads that, not the invitation offered to a stranger (#642).
  * - A guest link admits its claimant at once (#471): the guest is welcomed and the inviting owner told.
+ * - Whoever is let in gets one welcome with first tasks to tap (#660, `acquaintance/welcome.ts`). When a crash came between
+ *   the access and the welcome, the same command handled again makes up for it; otherwise it changes nothing.
  * - A returning guest's API keys go back to the sandbox proxy (#474). The return is already committed: a failed
  *   publication is logged, and the next one (any key change, a repeated grant, a restart) puts them back.
  */
@@ -22,10 +24,8 @@ import type { TelegramMessageRepositories } from "./telegram-on-message-reposito
 
 const OWNER_BOOTSTRAP_COMMAND_PATTERN = /^\/start ([A-Za-z0-9_-]{43})$/u;
 
-const GUEST_WELCOME: Readonly<Record<GuestInvitationClaim["guest"], string>> = {
-  joined: "Готово, вы подключены к агенту как гость. Пишите сюда — я помогу с поиском, файлами, напоминаниями и другими задачами. Ваша память отдельная и не пересекается с памятью других людей.",
-  returned: "С возвращением! Доступ к агенту снова открыт: ваша память и файлы на месте, а напоминания и сценарии стоят на паузе — попросите меня их возобновить. Сервисы, которые вы подключали, нужно подключить заново.",
-};
+const GUEST_RETURNED =
+  "С возвращением! Доступ к агенту снова открыт: ваша память и файлы на месте, а напоминания и сценарии стоят на паузе — попросите меня их возобновить. Сервисы, которые вы подключали, нужно подключить заново.";
 
 /**
  * One line to the owner about each guest who came in by their link, so a forwarded link that reached the wrong
@@ -60,6 +60,31 @@ async function restoreReturningGuestKeys(apiKeys: TelegramMessageRepositories["a
   }
 }
 
+type EnrollmentRepositories = Pick<TelegramMessageRepositories, "acquaintance" | "apiKeys" | "family" | "formerPeople" | "telegram">;
+
+async function admittedIdentity(repositories: EnrollmentRepositories, message: TelegramMessage) {
+  const telegramUserId = message.from?.id;
+  const identity = telegramUserId === undefined ? null : await repositories.telegram.findIdentity(telegramUserId);
+  if (telegramUserId === undefined || identity === null) {
+    throw new Error("AGENT_TELEGRAM_ENROLLMENT_IDENTITY_MISSING: после подключения не нашлась учётная запись человека");
+  }
+  return { ...identity, telegramUserId };
+}
+
+async function welcomeAdmitted(repositories: EnrollmentRepositories, message: TelegramMessage) {
+  const { familyId, role, telegramUserId, userId } = await admittedIdentity(repositories, message);
+  return await repositories.acquaintance.welcome({ familyId, role, telegramUserId, userId });
+}
+
+/** They have known the agent before: no questions of a new acquaintance. A failure costs at most one of those. */
+async function markReturned(repositories: EnrollmentRepositories, message: TelegramMessage): Promise<void> {
+  try {
+    await repositories.acquaintance.endAsReturned((await admittedIdentity(repositories, message)).userId, new Date());
+  } catch (error) {
+    console.error(JSON.stringify({ code: "AGENT_ACQUAINTANCE_END_FAILED", error: error instanceof Error ? error.message : String(error) }));
+  }
+}
+
 type TelegramIdentity = Awaited<ReturnType<TelegramMessageRepositories["telegram"]["findIdentity"]>>;
 
 export async function handleTelegramEnrollmentBoundary(input: {
@@ -67,12 +92,16 @@ export async function handleTelegramEnrollmentBoundary(input: {
   identity: TelegramIdentity;
   invitationCode: string | null;
   message: TelegramMessage;
-  repositories: Pick<TelegramMessageRepositories, "apiKeys" | "family" | "formerPeople" | "telegram">;
+  repositories: EnrollmentRepositories;
 }): Promise<boolean> {
   // A replay after owner creation must never forward the one-time bootstrap secret to the model.
-  if (input.identity && OWNER_BOOTSTRAP_COMMAND_PATTERN.test(input.message.text.trim())) return true;
+  if (input.identity && OWNER_BOOTSTRAP_COMMAND_PATTERN.test(input.message.text.trim())) {
+    await welcomeAdmitted(input.repositories, input.message);
+    return true;
+  }
   // Invitation secrets are channel commands, not conversation content, even for existing members.
   if (input.identity && input.invitationCode) {
+    if (await welcomeAdmitted(input.repositories, input.message) === "delivered") return true;
     await input.ctx.telegram.sendMessage(
       "AGENT_INVITATION_NOT_APPLICABLE: Вы уже подключены к агенту.",
     );
@@ -103,7 +132,7 @@ export async function handleTelegramEnrollmentBoundary(input: {
       ...(sender.username ? { username: sender.username } : {}),
     });
     if (claim === "claimed") {
-      await input.ctx.telegram.sendMessage("Владелец создан. Семейный агент готов к настройке.");
+      await welcomeAdmitted(input.repositories, input.message);
       return true;
     }
     await input.ctx.telegram.sendMessage(
@@ -138,11 +167,17 @@ export async function handleTelegramEnrollmentBoundary(input: {
       return true;
     }
     if (claim !== "invalid") {
-      // The owner's line goes out first and whatever happens to the welcome: it is how a wrong claimant is noticed.
+      // At once: after a crash the same link must not greet them as someone new.
+      if (claim.guest === "returned") await markReturned(input.repositories, input.message);
+      // The owner's line goes out before the welcome, whatever happens to it: it is how a wrong claimant is noticed.
       await tellOwnerAboutGuest(input.ctx, claim, input.message);
       // The removal took the guest's grants out of the proxy file; a new guest has none to put back.
-      if (claim.guest === "returned") await restoreReturningGuestKeys(input.repositories.apiKeys);
-      await input.ctx.telegram.sendMessage(GUEST_WELCOME[claim.guest]);
+      if (claim.guest === "returned") {
+        await restoreReturningGuestKeys(input.repositories.apiKeys);
+        await input.ctx.telegram.sendMessage(GUEST_RETURNED);
+        return true;
+      }
+      await welcomeAdmitted(input.repositories, input.message);
       return true;
     }
   }

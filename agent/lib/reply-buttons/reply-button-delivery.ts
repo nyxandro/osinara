@@ -36,8 +36,10 @@ import {
 } from "../agent-schedules/agent-schedule-skip.js";
 import { REMINDER_OFFERS_ATTRIBUTE, settledReminderOffer } from "../reminder-offers/reminder-offer.js";
 import { reminderOfferContextRepository } from "../reminder-offers/reminder-offer-context.js";
+import { acquaintanceRepository } from "../acquaintance/acquaintance-repository.js";
 import {
   hasAnswerButtons,
+  isAnswerButton,
   newReplyButtonToken,
   skipScheduleIds,
   withoutAnswerButtons,
@@ -134,6 +136,12 @@ async function withSettledReminderOffer(
   return settled.rows;
 }
 
+/** The buttons of a question or a tip for a new person wait for the tap (#660). */
+async function withStayingAnswers(rows: ReplyButtonRows, chatType: ButtonChatType, agentTurnId: string): Promise<ReplyButtonRows> {
+  if (chatType !== "private" || !await acquaintanceRepository.raisedInTurn(agentTurnId)) return rows;
+  return rows.map((row) => row.map((button) => isAnswerButton(button) ? { ...button, stay: true as const } : button));
+}
+
 /** Link and copy buttons alone: written into the last message, with no set to stage or activate. */
 function unstagedReplyButtons(rows: ReplyButtonRows, agentTurnId: string): TurnReplyButtons {
   return {
@@ -210,7 +218,7 @@ export function turnReplyButtons(input: {
         ...target,
         agentSessionId: input.agentSessionId,
         agentTurnId: input.agentTurnId,
-        buttons: checked,
+        buttons: await withStayingAnswers(checked, target.telegramChatType, input.agentTurnId),
         messageText: chunk.text,
         token: newReplyButtonToken(),
       });

@@ -19,6 +19,7 @@ import type { ToolDefinition } from "../runtime/tool.js";
 import { withLocalMomentTools } from "../lib/chat-clock/local-moment-tools.js";
 import { resolveConversationEnvironment } from "../lib/conversation-environment.js";
 import { isFamilyOwner } from "../lib/family-context.js";
+import { withAcquaintanceTool } from "../lib/acquaintance/acquaintance-tool-surface.js";
 import { guestPolicyFor } from "../lib/guests/guest-policy.js";
 import { guestToolSurface } from "../lib/guests/guest-tool-surface.js";
 import { scheduledGroupHistoryAccess } from "../lib/agent-schedules/scheduled-group-history-context.js";
@@ -63,7 +64,7 @@ async function guestScopedSurface(auth: DynamicResolveContext["session"]["auth"]
 }
 
 export async function resolveToolSurface(ctx: DynamicResolveContext) {
-  return withLocalMomentTools(await resolveTurnToolSurface(ctx), ctx.session.auth);
+  return withLocalMomentTools(await withAcquaintanceTool(ctx, await resolveTurnToolSurface(ctx)), ctx.session.auth);
 }
 
 async function resolveTurnToolSurface(ctx: DynamicResolveContext): Promise<ToolMap> {

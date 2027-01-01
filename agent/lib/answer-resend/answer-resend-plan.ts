@@ -17,6 +17,7 @@ const replyButtonSchema = z.object({
   copyText: z.string().optional(),
   remind: z.object({ about: z.string(), at: z.string(), timezone: z.string().optional() }).optional(),
   skipScheduleId: z.string().optional(),
+  stay: z.literal(true).optional(),
   text: z.string(),
   url: z.string().optional(),
 });

@@ -202,6 +202,7 @@ const POST_V0101_MIGRATIONS = [
         "167_withdrawn_schedule_runs_are_no_failure.sql",
         "168_schedule_checks.sql",
         "169_private_topics.sql",
+        "170_acquaintance.sql",
 ] as const;
 
 const EXPECTED_R0_R7_TABLES = [

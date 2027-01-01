@@ -54,6 +54,8 @@ export interface ConnectorNotice {
   readonly messageThreadId?: string | null;
   /** Buttons under the words, one to a row, pressed by the recipient's addressee. */
   readonly buttons?: readonly string[];
+  /** The buttons wait for a tap even after the person writes something else (#660). */
+  readonly buttonsStay?: boolean;
   readonly now: Date;
 }
 
@@ -102,7 +104,7 @@ async function stageButtons(
   try {
     return await dependencies.buttons.stage({
       addresseeTelegramUserId: recipient.addresseeTelegramUserId,
-      buttons: buttons.map((text) => [{ text }]),
+      buttons: buttons.map((text) => [notice.buttonsStay === true ? { stay: true, text } : { text }]),
       messageText: notice.text,
       telegramChatId: recipient.chatId,
       telegramChatType: recipient.chatType,
@@ -134,7 +136,14 @@ async function deliverOne(dependencies: ConnectorNoticeDependencies, notice: Con
       if (answer.status === TELEGRAM_BAD_REQUEST_STATUS) answer = await plain();
     } else {
       const messageId = messageIdOf(answer);
-      if (messageId !== null) await dependencies.buttons.activate(staged.id, messageId);
+      if (messageId !== null) {
+        try {
+          await dependencies.buttons.activate(staged.id, messageId);
+        } catch (error) {
+          // The words are out, and a button that is only staged still accepts its press.
+          console.error(JSON.stringify({ code: "AGENT_CONNECTOR_NOTICE_ACTIVATION_FAILED", connector: notice.connector, error: errorMessage(error), messageId }));
+        }
+      }
     }
   }
   const messageId = answer.ok ? messageIdOf(answer) : null;
@@ -144,12 +153,14 @@ async function deliverOne(dependencies: ConnectorNoticeDependencies, notice: Con
 
 export function createConnectorNotices(dependencies: ConnectorNoticeDependencies) {
   return {
+    /** `delivered` counts what Telegram confirmed, recorded or not. */
     async deliver(notice: ConnectorNotice): Promise<{ delivered: number; failed: number }> {
       let delivered = 0;
-      let failed = 0;
       for (const recipient of notice.recipients) {
         try {
           const messageId = await deliverOne(dependencies, notice, recipient);
+          // The message is with the person whatever happens to its record.
+          delivered += 1;
           await dependencies.recordDelivery({
             content: notice.text,
             deliveredAt: notice.now,
@@ -165,16 +176,14 @@ export function createConnectorNotices(dependencies: ConnectorNoticeDependencies
             telegramMessageId: messageId,
             title: notice.title,
           });
-          delivered += 1;
         } catch (error) {
-          failed += 1;
           console.error(JSON.stringify({
             code: "AGENT_CONNECTOR_NOTICE_FAILED", connector: notice.connector, error: errorMessage(error),
             groupId: recipient.groupId, kind: notice.kind, sourceId: notice.sourceId,
           }));
         }
       }
-      return { delivered, failed };
+      return { delivered, failed: notice.recipients.length - delivered };
     },
   };
 }

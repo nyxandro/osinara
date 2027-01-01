@@ -23,6 +23,7 @@ const EXPECTED_TOOL_MODULES = [
   "forward_message.ts",
   "get_current_time.ts",
   "get_memory_source.ts",
+  "getting_acquainted.ts",
   "import_telegram_attachment.ts",
   "inspect_workspace_image.ts",
   "list_group_history.ts",

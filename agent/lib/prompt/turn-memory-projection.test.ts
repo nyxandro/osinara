@@ -18,6 +18,7 @@ import { resolve } from "node:path";
 import type { LanguageModelV4Prompt } from "@ai-sdk/provider";
 import { describe, expect, it } from "vitest";
 
+import { formatAcquaintance } from "../acquaintance/acquaintance-block.js";
 import { buildBehaviorPreferenceInstructions } from "../behavior-preferences.js";
 import { formatLongTaskCards } from "../conversation-wakeups/long-task-cards.js";
 import { formatRetrievedMemoryInstructions } from "../memory-retrieval.js";
@@ -244,5 +245,12 @@ describe("turn memory projection", () => {
     const projected = projectTurnTail([system(CORE, MODE, NOTES, cards, MEMORY), user("Текущий вопрос")]);
 
     expect(projected).toEqual([system(CORE, MODE), user(NOTES), user(cards), user(MEMORY), user("Текущий вопрос")]);
+  });
+
+  it("carries the acquaintance with a new person in the tail and leaves the prefix as it was (#660)", () => {
+    const block = formatAcquaintance({ available: null, raised: [{ about: "в каком городе", raisedAt: new Date("2027-01-10T12:00:00Z"), topic: "city" }] });
+    const projected = projectTurnTail([system(CORE, MODE, block), user("Привет")]);
+
+    expect(projected).toEqual([system(CORE, MODE), user(block), user("Привет")]);
   });
 });
