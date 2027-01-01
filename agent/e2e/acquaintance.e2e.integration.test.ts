@@ -23,6 +23,8 @@ if (enabled && !new URL(process.env.DATABASE_URL!).pathname.endsWith("_test")) t
 const UPDATE_BASE = 940_000_000;
 const GUEST = 903;
 const NOTHING_NOW = "Add no question about them and no tip in this turn.";
+// The opening of the block, whatever it allows; the core instructions only name its tag.
+const BLOCK_OPENING = "This person is new here, and you two are getting acquainted";
 
 let agent: RunningAgent;
 let family: Awaited<ReturnType<typeof seedFamily>>;
@@ -69,6 +71,8 @@ const steps = async () => (await database().query<{ topic: string }>("SELECT top
     await write(GUEST, "e2e-1-");
     const first = (await modelCalls("e2e-1-"))[0]!;
     expect(first.tools).toContain("getting_acquainted");
+    expect(first.system).toContain(BLOCK_OPENING);
+    expect(first.system).toContain(NOTHING_NOW);
 
     await write(GUEST, "e2e-2-q");
     expect((await sentTo(GUEST)).filter((body) => body.includes("reply-e2e-2-q") || body.includes("ask-e2e-2-q"))).toEqual([
@@ -100,7 +104,7 @@ const steps = async () => (await database().query<{ topic: string }>("SELECT top
     await write(CHATS.owner, "e2e-4-");
     for (const call of await modelCalls("e2e-4-")) {
       expect(call.tools).not.toContain("getting_acquainted");
-      expect(call.system).not.toContain(NOTHING_NOW);
+      expect(call.system).not.toContain(BLOCK_OPENING);
     }
   }, 60_000);
 });

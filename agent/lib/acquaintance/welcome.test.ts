@@ -13,8 +13,8 @@ import { createWelcome, welcomeMessage } from "./welcome.js";
 const NOW = new Date("2027-01-10T12:00:00Z");
 const RECIPIENT = { familyId: "family-1", role: "member" as const, telegramUserId: "700", userId: "user-1" };
 
-function setup(options: { claimed?: boolean; confirmed?: boolean; delivered?: number; guest?: boolean } = {}) {
-  const repository = { claimWelcome: vi.fn().mockResolvedValue(options.claimed ?? true), welcomeConfirmed: vi.fn().mockResolvedValue(options.confirmed ?? true) };
+function setup(options: { returned?: boolean;  claimed?: boolean; confirmed?: boolean; delivered?: number; guest?: boolean } = {}) {
+  const repository = { hasReturned: vi.fn().mockResolvedValue(options.returned ?? false), claimWelcome: vi.fn().mockResolvedValue(options.claimed ?? true), welcomeConfirmed: vi.fn().mockResolvedValue(options.confirmed ?? true) };
   const deliver = vi.fn().mockResolvedValue({ delivered: options.delivered ?? 1, failed: 0 });
   const welcome = createWelcome({ deliver, isGuest: async () => options.guest ?? false, repository, voice: true });
   return { deliver, repository, welcome };
@@ -54,9 +54,10 @@ describe("welcome", () => {
     await expect(setup({ claimed: false, confirmed: false }).welcome(RECIPIENT, NOW)).resolves.toBe("failed");
   });
 
-  it("greets a returned member without first tasks and ends the acquaintance", async () => {
-    const run = setup();
-    await run.welcome({ ...RECIPIENT, returned: true }, NOW);
+  it.each([[true, "returned_guest"], [false, "returned_member"]] as const)("greets a returned person without first tasks (guest: %s)", async (guest, audience) => {
+    const run = setup({ guest, returned: true });
+    await run.welcome(RECIPIENT, NOW);
+    expect(run.deliver.mock.calls[0]![0]).toMatchObject({ text: welcomeMessage(audience, { voice: true }).text });
     expect(run.repository.claimWelcome).toHaveBeenCalledWith("user-1", NOW, { returned: true });
     expect(run.deliver.mock.calls[0]![0]).not.toHaveProperty("buttons");
   });

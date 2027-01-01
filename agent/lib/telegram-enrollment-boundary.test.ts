@@ -146,14 +146,10 @@ describe("handleTelegramEnrollmentBoundary", () => {
     });
 
     expect(consumed).toBe(true);
-    expect(sendMessage).toHaveBeenCalledWith(
-      "С возвращением! Доступ к агенту снова открыт: ваша память и файлы на месте, а напоминания и сценарии стоят на паузе — попросите меня их возобновить. Сервисы, которые вы подключали, нужно подключить заново.",
-    );
+    expect(repository.acquaintance.welcome).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ userId: "guest-1" }));
+    expect(sendMessage).not.toHaveBeenCalled();
     expect(logged.mock.calls.some(([line]) => String(line).includes("AGENT_GUEST_JOIN_OWNER_NOTICE_FAILED"))).toBe(true);
     expect(repository.apiKeys.publish).toHaveBeenCalledOnce();
-    // They have known the agent before: no welcome with first tasks and no questions.
-    expect(repository.acquaintance.endAsReturned).toHaveBeenCalledWith("guest-1", expect.any(Date));
-    expect(repository.acquaintance.welcome).not.toHaveBeenCalled();
     logged.mockRestore();
   });
 
@@ -175,7 +171,7 @@ describe("handleTelegramEnrollmentBoundary", () => {
       repositories: repository,
     })).resolves.toBe(true);
 
-    expect(sendMessage).toHaveBeenCalledWith(expect.stringContaining("С возвращением!"));
+    expect(repository.acquaintance.welcome).toHaveBeenCalledOnce();
     expect(logged.mock.calls.some(([line]) => String(line).includes("AGENT_API_KEY_PUBLISH_FAILED"))).toBe(true);
     logged.mockRestore();
   });

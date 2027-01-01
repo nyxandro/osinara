@@ -154,7 +154,7 @@ async function readState(client: Queryable, person: AcquaintancePerson, now: Dat
   return { available: available.length === 0 ? null : available, raised };
 }
 
-async function end(client: Queryable, userId: string, reason: "declined" | "finished" | "returned", now: Date): Promise<void> {
+async function end(client: Queryable, userId: string, reason: "declined" | "finished", now: Date): Promise<void> {
   await client.query(
     `INSERT INTO acquaintances (user_id, ended_at, end_reason) VALUES ($1, $2, $3)
      ON CONFLICT (user_id) DO UPDATE SET ended_at = EXCLUDED.ended_at, end_reason = EXCLUDED.end_reason
@@ -212,17 +212,25 @@ export const acquaintanceRepository = {
     await end(database(), userId, "declined", now);
   },
 
-  /** A person the owner let back in is not new, and is greeted as one who came back: the welcome is taken with it. */
-  async endAsReturned(userId: string, now: Date): Promise<void> {
-    await end(database(), userId, "returned", now);
-    await database().query("UPDATE acquaintances SET welcomed_at = $2 WHERE user_id = $1", [userId, now]);
+  /**
+   * Whether the owner had closed this person's access before and gave it back, from what is stored: a crash between the
+   * access and the welcome leaves nobody else to tell it. A new guest's account and membership share one instant.
+   */
+  async hasReturned(userId: string): Promise<boolean> {
+    return (await database().query<{ returned: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM audit_events WHERE event_type = 'member.removed' AND subject_id = $1)
+           OR EXISTS (SELECT 1 FROM guest_accounts guest JOIN family_memberships membership ON membership.user_id = guest.user_id
+                       WHERE guest.user_id = $1 AND membership.created_at > guest.created_at) AS returned`,
+      [userId],
+    )).rows[0]!.returned;
   },
 
   /**
    * True for the one who sends the welcome: once for each time the person was let in, and only within a day of it, so
-   * an old link tapped again greets nobody. Taken before the send: a crash in between loses it and never repeats it.
+   * an old link tapped again greets nobody. Taken before the send: a crash in between loses it and never repeats it. The
+   * welcome of a returned person ends the acquaintance with it, for they are not new.
    */
-  async claimWelcome(userId: string, now: Date, options: { readonly returned: boolean } = { returned: false }): Promise<boolean> {
+  async claimWelcome(userId: string, now: Date, options: { readonly returned: boolean }): Promise<boolean> {
     const result = await database().query(
       `INSERT INTO acquaintances (user_id, welcomed_at, ended_at, end_reason)
        SELECT user_id, $2, CASE WHEN $3 THEN $2::timestamptz END, CASE WHEN $3 THEN 'returned' END

@@ -5,7 +5,6 @@
  * - `TelegramMessageRepositories`: explicit repository surface consumed by authorization handling.
  * - `productionTelegramMessageRepositories`: PostgreSQL, attachment, notice, and workspace adapters.
  */
-import { acquaintanceRepository } from "./acquaintance/acquaintance-repository.js";
 import { deliverWelcome, type WelcomeOutcome, type WelcomeRecipient } from "./acquaintance/welcome.js";
 import { backgroundTaskContextRepository } from "./background-tasks/background-task-context.js";
 import type { TelegramMessage } from "../runtime/telegram/inbound.js";
@@ -78,9 +77,8 @@ export interface TelegramMessageRepositories {
     typeof profileProjectionPolicyRepository,
     "claimPendingGroupNotice" | "markGroupNoticePresented"
   >;
-  /** The first message to a person just let in, and the mark that a returned one is not new (#660). */
+  /** The first message to a person just let in (#660). */
   acquaintance: {
-    endAsReturned(userId: string, now: Date): Promise<void>;
     welcome(recipient: WelcomeRecipient): Promise<WelcomeOutcome>;
   };
   /** The sandbox proxy's file of API key grants, rewritten when a removed guest comes back (#474). */
@@ -109,7 +107,7 @@ export interface TelegramMessageRepositories {
 
 // Production wiring stays separate from authorization flow so tests can replace every side effect.
 export const productionTelegramMessageRepositories = {
-  acquaintance: { endAsReturned: acquaintanceRepository.endAsReturned, welcome: (recipient) => deliverWelcome(recipient) },
+  acquaintance: { welcome: (recipient) => deliverWelcome(recipient) },
   chatClock: chatTimezoneRepository,
   attachmentReferences: telegramGroupAttachmentRepository,
   attachments: createTelegramWorkspaceAttachmentImporter({

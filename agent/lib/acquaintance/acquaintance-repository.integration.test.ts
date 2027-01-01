@@ -144,7 +144,7 @@ describeWithDatabase("acquaintance", () => {
 
   it("lasts thirty days and at least five conversations", async () => {
     await newcomer(ago(31 * DAY));
-    await acquaintanceRepository.claimWelcome(person.userId, ago(31 * DAY - MINUTE));
+    await acquaintanceRepository.claimWelcome(person.userId, ago(31 * DAY - MINUTE), { returned: false });
     await answered("session-1");
     await message(ago(30 * DAY));
     await message(ago(MINUTE));
@@ -164,7 +164,7 @@ describeWithDatabase("acquaintance", () => {
     expect(await acquaintanceRepository.load(person, NOW)).toBeNull();
   });
 
-  it("never starts again for a person who came back or asked to stop", async () => {
+  it("never starts again for a person who asked to stop", async () => {
     await newcomer(ago(DAY));
     await answered("session-1");
     await message(ago(MINUTE));
@@ -172,12 +172,28 @@ describeWithDatabase("acquaintance", () => {
     expect(await acquaintanceRepository.load(person, NOW)).toBeNull();
     await expect(raise("city")).resolves.toBe(false);
 
-    await database().query("DELETE FROM acquaintances");
-    await acquaintanceRepository.endAsReturned(person.userId, NOW);
-    expect(await acquaintanceRepository.load(person, NOW)).toBeNull();
-    // Greeted as one who came back: the same link tapped again brings no newcomer's welcome.
-    await database().query("UPDATE family_memberships SET created_at = $1", [ago(MINUTE)]);
-    expect(await acquaintanceRepository.claimWelcome(person.userId, NOW)).toBe(false);
+  });
+
+  it("knows a person who came back by what is stored", async () => {
+    await newcomer(ago(MINUTE));
+    expect(await acquaintanceRepository.hasReturned(person.userId)).toBe(false);
+    await database().query(
+      `WITH host AS (INSERT INTO families (name) VALUES ('Хозяева') RETURNING id)
+       INSERT INTO guest_accounts (user_id, guest_family_id, host_family_id, status, created_at)
+       SELECT $1, $2, host.id, 'active', $3 FROM host`,
+      [person.userId, person.familyId, ago(MINUTE)],
+    );
+    expect(await acquaintanceRepository.hasReturned(person.userId)).toBe(false);
+    // The owner closed the access and opened it again: the account stays, the membership is new.
+    await database().query("UPDATE guest_accounts SET created_at = $1", [ago(30 * DAY)]);
+    expect(await acquaintanceRepository.hasReturned(person.userId)).toBe(true);
+
+    await database().query("DELETE FROM guest_accounts");
+    await database().query(
+      "INSERT INTO audit_events (family_id, actor_user_id, event_type, subject_id, metadata) VALUES ($1, $2, 'member.removed', $2, '{}')",
+      [person.familyId, person.userId],
+    );
+    expect(await acquaintanceRepository.hasReturned(person.userId)).toBe(true);
   });
 
   it("offers nothing the person already uses or cannot use", async () => {
@@ -240,8 +256,8 @@ describeWithDatabase("acquaintance", () => {
 
   it("claims the welcome once for each time the person was let in", async () => {
     await newcomer(ago(MINUTE));
-    expect(await acquaintanceRepository.claimWelcome(person.userId, NOW)).toBe(true);
-    expect(await acquaintanceRepository.claimWelcome(person.userId, NOW)).toBe(false);
+    expect(await acquaintanceRepository.claimWelcome(person.userId, NOW, { returned: false })).toBe(true);
+    expect(await acquaintanceRepository.claimWelcome(person.userId, NOW, { returned: false })).toBe(false);
 
     const back = new Date(NOW.getTime() + 5 * DAY);
     await database().query("UPDATE family_memberships SET created_at = $2 WHERE user_id = $1", [person.userId, back]);
@@ -252,6 +268,6 @@ describeWithDatabase("acquaintance", () => {
 
   it("greets nobody by an old link", async () => {
     await newcomer(ago(3 * DAY));
-    expect(await acquaintanceRepository.claimWelcome(person.userId, NOW)).toBe(false);
+    expect(await acquaintanceRepository.claimWelcome(person.userId, NOW, { returned: false })).toBe(false);
   });
 });

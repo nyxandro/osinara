@@ -98,7 +98,6 @@ export function repositories() {
       syncTimelineParticipants: vi.fn().mockResolvedValue([]),
     },
     acquaintance: {
-      endAsReturned: vi.fn().mockResolvedValue(undefined),
       welcome: vi.fn().mockResolvedValue("delivered"),
     },
     apiKeys: {

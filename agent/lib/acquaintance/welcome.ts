@@ -2,7 +2,7 @@
  * The first message a person gets once they are let in (#660).
  *
  * Exports:
- * - `WelcomeAudience`: the owner of a new installation, a guest, a family member, or a member let back in.
+ * - `WelcomeAudience`: the owner of a new installation, a guest, a family member, or one of the last two let back in.
  * - `welcomeMessage`: its words and buttons.
  * - `createWelcome`, `WelcomeOutcome`: sends it once over given dependencies.
  * - `deliverWelcome`: the same over Telegram and PostgreSQL.
@@ -22,31 +22,37 @@ import { voiceTranscriptionModel } from "../model-registry.js";
 import { connectorNotices } from "../proactive-deliveries/connector-notices.js";
 import { acquaintanceRepository } from "./acquaintance-repository.js";
 
-export type WelcomeAudience = "guest" | "member" | "owner" | "returned_member";
+export type WelcomeAudience = NewAudience | "returned_guest" | "returned_member";
+type NewAudience = "guest" | "member" | "owner";
 
 /** `sent_before`: it reached the person earlier; `failed`: Telegram confirmed nothing, now or in an earlier attempt. */
 export type WelcomeOutcome = "delivered" | "failed" | "sent_before";
 
-const FIRST_LINE: Readonly<Record<Exclude<WelcomeAudience, "returned_member">, string>> = {
+const FIRST_LINE: Readonly<Record<NewAudience, string>> = {
   guest: `Привет! Я ${AGENT_DISPLAY_NAME}.`,
   member: `Привет! Я ${AGENT_DISPLAY_NAME}. Владелец открыл вам доступ.`,
   owner: `Привет! Я ${AGENT_DISPLAY_NAME}. Вы — владелец этого агента.`,
 };
 
-const MEMORY_LINE: Readonly<Record<Exclude<WelcomeAudience, "returned_member">, string>> = {
+const MEMORY_LINE: Readonly<Record<NewAudience, string>> = {
   guest: "Ваша память отдельная и не пересекается с памятью других людей.",
   member: "Личное остаётся в этом чате, в семейную память я записываю только по вашей просьбе.",
   owner: "Близких и гостей приглашаете только вы, у каждого будет своя память.",
 };
 
-const RETURNED_MEMBER =
-  "С возвращением! Доступ снова открыт: ваша память и файлы на месте, а напоминания и сценарии стоят на паузе — попросите меня их возобновить. Сервисы, которые вы подключали, нужно подключить заново.";
+// A removed member's shared reminders went to the owner and go on (#642): only their own wait for them.
+const RETURNED = {
+  returned_guest:
+    "С возвращением! Доступ к агенту снова открыт: ваша память и файлы на месте, а напоминания и сценарии стоят на паузе — попросите меня их возобновить. Сервисы, которые вы подключали, нужно подключить заново.",
+  returned_member:
+    "С возвращением! Доступ снова открыт: ваша память и файлы на месте. Личные напоминания и сценарии стоят на паузе — попросите меня их возобновить; общие напоминания остались у владельца. Сервисы, которые вы подключали, нужно подключить заново.",
+} as const;
 
 const FIRST_TASKS = ["⏰ Напомнить о деле", "📄 Разобрать файл", "🔎 Найти и сравнить", "✨ Что вы умеете?"] as const;
 const INVITE_BUTTON = "👥 Добавить близких";
 
 export function welcomeMessage(audience: WelcomeAudience, options: { readonly voice: boolean }): { readonly buttons: readonly string[]; readonly text: string } {
-  if (audience === "returned_member") return { buttons: [], text: RETURNED_MEMBER };
+  if (audience === "returned_guest" || audience === "returned_member") return { buttons: [], text: RETURNED[audience] };
   const how = options.voice ? "Пишите или наговаривайте голосом обычными словами" : "Пишите обычными словами";
   return {
     buttons: audience === "owner" ? [...FIRST_TASKS, INVITE_BUTTON] : FIRST_TASKS,
@@ -60,8 +66,6 @@ export function welcomeMessage(audience: WelcomeAudience, options: { readonly vo
 
 export interface WelcomeRecipient {
   readonly familyId: string;
-  /** The owner had removed this member before and let them back in. */
-  readonly returned?: boolean;
   readonly role: FamilyRole;
   readonly telegramUserId: string;
   readonly userId: string;
@@ -70,24 +74,25 @@ export interface WelcomeRecipient {
 interface WelcomeDependencies {
   readonly deliver: typeof connectorNotices.deliver;
   readonly isGuest: (familyId: string) => Promise<boolean>;
-  readonly repository: Pick<typeof acquaintanceRepository, "claimWelcome" | "welcomeConfirmed">;
+  readonly repository: Pick<typeof acquaintanceRepository, "claimWelcome" | "hasReturned" | "welcomeConfirmed">;
   readonly voice: boolean;
 }
 
 export function createWelcome(dependencies: WelcomeDependencies) {
-  async function audienceOf(recipient: WelcomeRecipient): Promise<WelcomeAudience> {
-    if (recipient.returned === true) return "returned_member";
+  async function audienceOf(recipient: WelcomeRecipient, returned: boolean): Promise<WelcomeAudience> {
     if (recipient.role === "owner") return "owner";
     // A guest is the only member of a family of their own (#471).
-    return await dependencies.isGuest(recipient.familyId) ? "guest" : "member";
+    const audience = await dependencies.isGuest(recipient.familyId) ? "guest" : "member";
+    return returned ? `returned_${audience}` : audience;
   }
 
   return async function deliverWelcome(recipient: WelcomeRecipient, now = new Date()): Promise<WelcomeOutcome> {
     try {
-      if (!await dependencies.repository.claimWelcome(recipient.userId, now, { returned: recipient.returned === true })) {
+      const returned = await dependencies.repository.hasReturned(recipient.userId);
+      if (!await dependencies.repository.claimWelcome(recipient.userId, now, { returned })) {
         return await dependencies.repository.welcomeConfirmed(recipient.userId) ? "sent_before" : "failed";
       }
-      const audience = await audienceOf(recipient);
+      const audience = await audienceOf(recipient, returned);
       const { buttons, text } = welcomeMessage(audience, { voice: dependencies.voice });
       const { delivered } = await dependencies.deliver({
         ...(buttons.length === 0 ? {} : { buttons, buttonsStay: true }),

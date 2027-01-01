@@ -173,12 +173,22 @@ describe("manage_family_invitation model input", () => {
     approveInvitation.mockResolvedValue({ approved: true, returned: false });
     await manageFamilyInvitation.execute({ action: "approve", ...candidate } as never, context);
     expect(deliverWelcome).toHaveBeenCalledExactlyOnceWith({
-      familyId: "family-1", returned: false, role: "member", telegramUserId: "123456789", userId: "user-2",
+      familyId: "family-1", role: "member", telegramUserId: "123456789", userId: "user-2",
     });
 
     deliverWelcome.mockResolvedValue("failed");
     await expect(manageFamilyInvitation.execute({ action: "approve", ...candidate } as never, context))
       .resolves.toMatchObject({ approved: true, personNotified: false, ownerMustTell: expect.stringContaining("Напишите ему сами") });
+
+    // A broken lookup costs the message, never the approval or the returned member's way back into the group.
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    approveInvitation.mockResolvedValue({ approved: true, returned: true });
+    findIdentity.mockRejectedValue(new Error("database down"));
+    readmit.mockReset().mockResolvedValue([]);
+    await expect(manageFamilyInvitation.execute({ action: "approve", ...candidate } as never, context))
+      .resolves.toMatchObject({ approved: true, personNotified: false, returned: true });
+    expect(readmit).toHaveBeenCalledOnce();
+    logged.mockRestore();
   });
 
   it("ignores only known approve siblings when MiniMax materializes them for create", async () => {

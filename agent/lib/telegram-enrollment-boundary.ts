@@ -9,7 +9,7 @@
  * - Invitation claims and existing-member deep links never become ordinary model turns.
  * - A person whose access the owner closed reads that, not the invitation offered to a stranger (#642).
  * - A guest link admits its claimant at once (#471): the guest is welcomed and the inviting owner told.
- * - Whoever is let in gets one welcome with first tasks to tap (#660, `acquaintance/welcome.ts`). When a crash came between
+ * - Whoever is let in gets one welcome, a new person with first tasks to tap (#660, `acquaintance/welcome.ts`). When a crash came between
  *   the access and the welcome, the same command handled again makes up for it; otherwise it changes nothing.
  * - A returning guest's API keys go back to the sandbox proxy (#474). The return is already committed: a failed
  *   publication is logged, and the next one (any key change, a repeated grant, a restart) puts them back.
@@ -23,9 +23,6 @@ import { telegramProfileName } from "./telegram-on-message-context.js";
 import type { TelegramMessageRepositories } from "./telegram-on-message-repositories.js";
 
 const OWNER_BOOTSTRAP_COMMAND_PATTERN = /^\/start ([A-Za-z0-9_-]{43})$/u;
-
-const GUEST_RETURNED =
-  "С возвращением! Доступ к агенту снова открыт: ваша память и файлы на месте, а напоминания и сценарии стоят на паузе — попросите меня их возобновить. Сервисы, которые вы подключали, нужно подключить заново.";
 
 /**
  * One line to the owner about each guest who came in by their link, so a forwarded link that reached the wrong
@@ -74,15 +71,6 @@ async function admittedIdentity(repositories: EnrollmentRepositories, message: T
 async function welcomeAdmitted(repositories: EnrollmentRepositories, message: TelegramMessage) {
   const { familyId, role, telegramUserId, userId } = await admittedIdentity(repositories, message);
   return await repositories.acquaintance.welcome({ familyId, role, telegramUserId, userId });
-}
-
-/** They have known the agent before: no questions of a new acquaintance. A failure costs at most one of those. */
-async function markReturned(repositories: EnrollmentRepositories, message: TelegramMessage): Promise<void> {
-  try {
-    await repositories.acquaintance.endAsReturned((await admittedIdentity(repositories, message)).userId, new Date());
-  } catch (error) {
-    console.error(JSON.stringify({ code: "AGENT_ACQUAINTANCE_END_FAILED", error: error instanceof Error ? error.message : String(error) }));
-  }
 }
 
 type TelegramIdentity = Awaited<ReturnType<TelegramMessageRepositories["telegram"]["findIdentity"]>>;
@@ -167,16 +155,10 @@ export async function handleTelegramEnrollmentBoundary(input: {
       return true;
     }
     if (claim !== "invalid") {
-      // At once: after a crash the same link must not greet them as someone new.
-      if (claim.guest === "returned") await markReturned(input.repositories, input.message);
       // The owner's line goes out before the welcome, whatever happens to it: it is how a wrong claimant is noticed.
       await tellOwnerAboutGuest(input.ctx, claim, input.message);
       // The removal took the guest's grants out of the proxy file; a new guest has none to put back.
-      if (claim.guest === "returned") {
-        await restoreReturningGuestKeys(input.repositories.apiKeys);
-        await input.ctx.telegram.sendMessage(GUEST_RETURNED);
-        return true;
-      }
+      if (claim.guest === "returned") await restoreReturningGuestKeys(input.repositories.apiKeys);
       await welcomeAdmitted(input.repositories, input.message);
       return true;
     }
