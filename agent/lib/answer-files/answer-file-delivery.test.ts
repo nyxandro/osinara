@@ -13,7 +13,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { WorkspaceAuthorization } from "../workspaces/workspace-repository.js";
-import { prepareAnswerFiles, presentTelegramAnswer } from "./answer-file-delivery.js";
+import { prepareAnswerFiles, presentTelegramAnswer, withRefusedFiles } from "./answer-file-delivery.js";
 import type { AnswerFileMeasure, AnswerFileProblem, AnswerFileResolution, ResolvedAnswerFile } from "./answer-file-resolution.js";
 
 const auth = { familyId: "family-1", role: "owner" } as WorkspaceAuthorization;
@@ -77,6 +77,16 @@ describe("an answer with files", () => {
       pacing: "immediate",
       text: "Готово, отчёт ниже.\n\n![](tg://document?id=f0)",
     }]);
+  });
+
+  it("places a GIF by the video link Telegram takes an animation with, and names it if refused", async () => {
+    const { chunks } = await present("Готово:\n\n![Перо](/workspace/personal/spin.gif)", {
+      "spin.gif": { ...file("spin.gif", "animation"), mediaType: "image/gif" },
+    });
+
+    expect(chunks[0]!.text).toBe("Готово:\n\n![](tg://video?id=f0 \"Перо\")");
+    expect(chunks[0]!.media).toEqual([expect.objectContaining({ id: "f0", kind: "animation", mediaType: "image/gif" })]);
+    expect(withRefusedFiles(chunks[0]!.text, chunks[0]!.media)).toContain("Не удалось приложить «spin.gif»");
   });
 
   it("uploads a file shown twice once and escapes its captions", async () => {

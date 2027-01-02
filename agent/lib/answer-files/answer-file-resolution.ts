@@ -17,8 +17,8 @@
  *   photo it cannot take (PHOTO_INVALID_DIMENSIONS); such a picture still arrives as a document.
  * - Video and audio are only the types tried in a live rich message (MP4, MP3, and an Ogg Opus voice
  *   note on 09.11.2026, which Telegram refuses as a document with RICH_MESSAGE_DOCUMENT_INVALID and
- *   shows as a voice note when sent as audio, #480); a GIF there was refused as an animation and
- *   accepted as a document. Anything else is a document.
+ *   shows as a voice note when sent as audio, #480). A GIF is an animation: as a document it is
+ *   refused with the same error (02.01.2027). Anything else is a document.
  * - The files of one answer share one upload limit: every message of the answer then fits it too.
  */
 import { basename } from "node:path";
@@ -35,7 +35,7 @@ import type { WorkspaceScope } from "../workspaces/workspace-file-record.js";
 import type { WorkspaceAuthorization } from "../workspaces/workspace-repository.js";
 import type { AnswerFileReference } from "./answer-file-references.js";
 
-export type AnswerFileKind = "audio" | "document" | "photo" | "video";
+export type AnswerFileKind = "animation" | "audio" | "document" | "photo" | "video";
 export type AnswerFileProblem = "forbidden" | "invalid_path" | "not_found" | "too_large";
 
 export interface MeasuredAnswerFile {
@@ -73,6 +73,7 @@ const TELEGRAM_RICH_KINDS_BY_MEDIA_TYPE: Readonly<Record<string, AnswerFileKind>
   "audio/mpeg": "audio",
   // The type the workspace detects for a voice note (`workspace-file-metadata.ts`).
   "audio/ogg; codecs=opus": "audio",
+  "image/gif": "animation",
   "video/mp4": "video",
 };
 const PROBLEMS_BY_WORKSPACE_CODE: Readonly<Record<string, AnswerFileProblem>> = {
