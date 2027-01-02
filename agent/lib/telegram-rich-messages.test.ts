@@ -248,6 +248,32 @@ describe("postTelegramRichMessage", () => {
     expect(sent.media).toEqual([{ fileId: "voice-1", id: "f0", kind: "audio" }]);
   });
 
+  it("sends a GIF as an animation and learns the file it became next to a video", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(telegramResponse({
+      chat: { type: "private" },
+      message_id: 95,
+      rich_message: { blocks: [
+        { animation: { file_id: "animation-1", thumb: { file_id: "thumb-1" } }, type: "animation" },
+        { type: "video", video: { file_id: "video-1" } },
+      ] },
+    }));
+
+    const sent = await postTelegramRichMessageChunk("![](tg://video?id=f0)\n\n![](tg://video?id=f1)", telegramTarget(), undefined, undefined, [
+      { bytes: new Uint8Array([1]), fileName: "spin.gif", id: "f0", kind: "animation", mediaType: "image/gif", sha256: "s0" },
+      { bytes: new Uint8Array([2]), fileName: "clip.mp4", id: "f1", kind: "video", mediaType: "video/mp4", sha256: "s1" },
+    ]);
+
+    const form = fetchMock.mock.calls[0]![1]!.body as FormData;
+    expect(JSON.parse(String(form.get("rich_message"))).media).toEqual([
+      { id: "f0", media: { media: "attach://f0", type: "animation" } },
+      { id: "f1", media: { media: "attach://f1", type: "video" } },
+    ]);
+    expect(sent.media).toEqual([
+      { fileId: "animation-1", id: "f0", kind: "animation" },
+      { fileId: "video-1", id: "f1", kind: "video" },
+    ]);
+  });
+
   it("does not take a media-like line the model showed as code for a block", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(telegramResponse({
       chat: { type: "private" },

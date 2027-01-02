@@ -8,6 +8,7 @@
  * - `SentTelegramMessage`: confirmed Telegram identity for each delivered rich chunk.
  * - `TelegramRichMediaUpload`: a file uploaded with a chunk and placed by its media block.
  * - `SentRichMedia`: the Telegram file an upload became, which a later edit must name again.
+ * - `richMediaLinkKind`: the `tg://` link a file of each kind is placed by.
  * - `richMediaBlockLines`: the `tg://` media blocks of a text, each on a line of its own, outside code.
  * - `telegramRichMessageRequest`, `sentRichMediaOf`: the request of a rich message with its files and
  *   the Telegram files they became, for a sender with its own transport (a reminder).
@@ -21,7 +22,7 @@
  * - Final-delivery ambiguity diagnostics without automatic retries.
  * - First-chunk group replies anchored to a verified inbound message.
  * - A chunk with files goes as one multipart request: Bot API 10.2 `InputRichMessage.media` names
- *   each `tg://<kind>?id=` of the text and points at its `attach://` part. Telegram reads the files
+ *   each `tg://` media block of the text and points at its `attach://` part. Telegram reads the files
  *   before it answers, so the upload has its own longer timeout.
  */
 import { createHash } from "node:crypto";
@@ -81,12 +82,12 @@ export interface SentRichMedia {
   readonly kind: TelegramRichMediaUpload["kind"];
 }
 
-/** A file uploaded with a rich message and placed in it by a `tg://<kind>?id=<id>` media block. */
+/** A file uploaded with a rich message and placed in it by a `tg://` media block (`richMediaLinkKind`). */
 export interface TelegramRichMediaUpload {
   readonly bytes: Uint8Array;
   readonly fileName: string;
   readonly id: string;
-  readonly kind: "audio" | "document" | "photo" | "video";
+  readonly kind: "animation" | "audio" | "document" | "photo" | "video";
   readonly mediaType: string;
   readonly sha256: string;
 }
@@ -350,9 +351,17 @@ export async function sendTelegramRichMessageDraft(
   };
 }
 
-const MEDIA_BLOCK_KINDS: ReadonlySet<string> = new Set(["audio", "document", "photo", "video"]);
+const MEDIA_BLOCK_KINDS: ReadonlySet<string> = new Set(["animation", "audio", "document", "photo", "video"]);
 const RETURNED_VOICE_NOTE = "voice_note";
 const MEDIA_BLOCK_LINE_PATTERN = /^!\[\]\(tg:\/\/(audio|document|photo|video)\?id=([A-Za-z0-9_-]{1,64})(?: "(?:[^"\\\n]|\\.)*")?\)$/gmu;
+
+/**
+ * Bot API has no `tg://animation` link: an animation is placed by `tg://video`, while its media entry
+ * keeps the type `animation` (live probe of 02.01.2027).
+ */
+export function richMediaLinkKind(kind: string): string {
+  return kind === "animation" ? "video" : kind;
+}
 
 /**
  * The `tg://` media blocks of a rich text in order, as the lines the presentation wrote. A line that
@@ -401,12 +410,15 @@ export function sentRichMediaOf(
   response: TelegramApiResponse,
 ): readonly SentRichMedia[] | undefined {
   const uploaded = new Map(media.map((upload) => [upload.id, upload]));
-  const written = richMediaBlockLines(markdown).filter((block) => uploaded.get(block.id)?.kind === block.kind);
+  const written = richMediaBlockLines(markdown).filter((block) => {
+    const upload = uploaded.get(block.id);
+    return upload !== undefined && richMediaLinkKind(upload.kind) === block.kind;
+  });
   const returned = returnedMediaBlocks((response.body as { result?: { rich_message?: unknown } }).result?.rich_message);
   const sent = new Map<string, SentRichMedia>();
   const matches = written.length === returned.length && written.every((line, index) => {
     const block = returned[index]!;
-    if (block.kind !== line.kind || block.fileId === null) return false;
+    if (richMediaLinkKind(block.kind) !== line.kind || block.fileId === null) return false;
     if (!sent.has(line.id)) sent.set(line.id, { fileId: block.fileId, id: line.id, kind: block.kind as SentRichMedia["kind"] });
     return true;
   });

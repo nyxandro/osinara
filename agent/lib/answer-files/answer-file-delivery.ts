@@ -41,7 +41,7 @@ import {
 } from "../telegram-final-presentation.js";
 import { fitsTelegramRichMessage } from "../telegram-rich-markdown.js";
 import { neutralizeTelegramRichLinks } from "../telegram-rich-links.js";
-import { richMediaBlockLines, type TelegramRichMediaUpload } from "../telegram-rich-messages.js";
+import { richMediaBlockLines, richMediaLinkKind, type TelegramRichMediaUpload } from "../telegram-rich-messages.js";
 import { layOutAnswerFiles, readAnswerMedia, type AnswerFileReference } from "./answer-file-references.js";
 import {
   admitAnswerFiles,
@@ -233,7 +233,7 @@ function captionText(caption: string): string {
 function mediaBlock(place: AnswerFilePlace): string {
   const caption = captionText(place.caption).replaceAll("\\", "\\\\").replaceAll("\"", "\\\"").replaceAll("<", "&lt;");
   const title = caption.length === 0 ? "" : ` "${caption}"`;
-  return `![](tg://${place.upload.kind}?id=${place.upload.id}${title})`;
+  return `![](tg://${richMediaLinkKind(place.upload.kind)}?id=${place.upload.id}${title})`;
 }
 
 /**
