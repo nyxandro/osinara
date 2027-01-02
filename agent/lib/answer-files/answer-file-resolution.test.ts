@@ -5,8 +5,8 @@
  * - A file is measured with the chat's rights before any byte is read; one over the answer limit
  *   is refused without reading it.
  * - JPEG, PNG and WebP within Telegram's photo limits are photos; any other picture is a document.
- * - MP4 is a video and MP3 an audio track, as tried in a live rich message; a GIF and anything else
- *   is a document.
+ * - MP4 is a video, MP3 an audio track and a GIF an animation, as tried in a live rich message;
+ *   anything else is a document.
  * - Workspace refusals become problems the model can fix; an unexpected failure is not hidden.
  * - One answer carries at most 50 files and 47 MiB together; a file used twice counts once.
  */
@@ -127,7 +127,8 @@ describe("answer file loading", () => {
     ["audio/mpeg", "audio"],
     // A voice note: Telegram refuses it as a document and shows it as a voice note when sent as audio (#480).
     ["audio/ogg; codecs=opus", "audio"],
-    ["image/gif", "document"],
+    // Telegram refuses a GIF as a document (live probe of 02.01.2027).
+    ["image/gif", "animation"],
     ["video/quicktime", "document"],
     ["application/pdf", "document"],
   ])("shows %s as %s", async (mediaType, kind) => {
